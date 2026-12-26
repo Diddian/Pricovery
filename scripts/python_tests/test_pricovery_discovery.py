@@ -46,6 +46,32 @@ class DiscoveryTests(unittest.TestCase):
         self.assertEqual(scope["_discover_playable"]({"formats": formats}), "https://example.org/ok.mp4")
         self.assertEqual(scope["_discover_playable"]({"formats": formats[1:]}), "")
 
+    def test_youtube_root_routes_to_public_search(self):
+        for url in ["https://youtube.com", "https://www.youtube.com/", "https://m.youtube.com/shorts"]:
+            self.assertEqual(scope["_discover_source"](url), "ytsearch30:shorts")
+        video = "https://www.youtube.com/watch?v=abc"
+        self.assertEqual(scope["_discover_source"](video), video)
+        self.assertEqual(scope["_discover_source"]("https://youtube.com", resolve=True), "https://youtube.com")
+        self.assertEqual(scope["_discover_source"]("https://youtube.com.example.org"), "https://youtube.com.example.org")
+
+    def test_homepage_uses_actual_search_route(self):
+        targets = []
+        class FakeDL:
+            def __init__(self, options): pass
+            def __enter__(self): return self
+            def __exit__(self, *args): return False
+            def extract_info(self, url, download=False):
+                targets.append(url)
+                return {"entries": [{"id": "test1", "ie_key": "Youtube", "title": "Synthetic short"}]}
+        class FakeModule:
+            YoutubeDL = FakeDL
+        scope.update(os=os, json=json, contextlib=contextlib, TailBuffer=io.StringIO,
+                     import_yt_dlp_with_plugins=lambda: FakeModule,
+                     runtime_default_options=lambda: {}, embedded_quickjs=contextlib.nullcontext)
+        result = json.loads(scope["pricovery_discover"]("https://youtube.com"))
+        self.assertEqual(targets, ["ytsearch30:shorts"])
+        self.assertEqual(result["items"][0]["url"], "https://www.youtube.com/watch?v=test1")
+
     def test_explicit_cookie_file_only(self):
         calls = []
         class FakeDL:

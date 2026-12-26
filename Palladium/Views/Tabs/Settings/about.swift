@@ -4,10 +4,10 @@ struct SettingsAboutView: View {
     @Environment(\.colorScheme) private var colorScheme
 
     private let githubURL = URL(string: "https://github.com/TfourJ")
-    private let websiteURL = URL(string: "https://getpalladium.app")
-    private let contactURL = URL(string: "https://getpalladium.app/contact")
+    private let websiteURL = URL(string: "https://github.com/Diddian/Pricovery")
+    private let contactURL = URL(string: "https://github.com/Diddian/Pricovery/issues")
     private let discordURL = URL(string: "https://discord.tfourj.com")
-    private let licenseURL = URL(string: "https://github.com/TfourJ/Palladium/blob/main/LICENSE")
+    private let licenseURL = URL(string: "https://github.com/Diddian/Pricovery/blob/main/LICENSE")
     
     private var appVersion: String {
         let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "Unknown"
@@ -24,7 +24,7 @@ struct SettingsAboutView: View {
         Form {
             Section {
                 VStack(spacing: 12) {
-                    Image(colorScheme == .dark ? "palladium_dark" : "palladium_light")
+                    Image("pricovery_mark")
                         .resizable()
                         .scaledToFit()
                         .frame(width: 80, height: 80)
@@ -36,6 +36,9 @@ struct SettingsAboutView: View {
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
                     
+                    Text("Based on Palladium · GPL-3.0")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
                     Text("about.powered_by")
                         .font(.caption)
                         .foregroundStyle(.secondary)

@@ -37,13 +37,13 @@ final class SavedDownloadLocationTests: XCTestCase {
         try store.useFolder(pickedURL)
 
         XCTAssertEqual(store.state, .custom(folderName: "iCloud Pick"))
-        XCTAssertEqual(store.directoryURL.standardizedFileURL.lastPathComponent, "Palladium")
+        XCTAssertEqual(store.directoryURL.standardizedFileURL.lastPathComponent, "Pricovery")
         XCTAssertEqual(
             store.directoryURL.deletingLastPathComponent().standardizedFileURL.resolvingSymlinksInPath(),
             pickedURL.standardizedFileURL.resolvingSymlinksInPath()
         )
         XCTAssertTrue(FileManager.default.fileExists(atPath: store.directoryURL.path))
-        XCTAssertEqual(store.displayPath, "iCloud Pick/Palladium")
+        XCTAssertEqual(store.displayPath, "iCloud Pick/Pricovery")
     }
 
     func testChosenFolderPersistsAcrossLaunches() throws {

@@ -1100,7 +1100,7 @@ struct DownloadTabView: View {
     }
 
     private var logoImageName: String {
-        isDarkMode ? "palladium_dark" : "palladium_light"
+        "pricovery_mark"
     }
 
     private var backgroundGradient: LinearGradient {

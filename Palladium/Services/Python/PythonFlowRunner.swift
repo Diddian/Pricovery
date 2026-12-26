@@ -938,7 +938,7 @@ private final class PythonExecutor: NSObject {
     private override init() {
         super.init()
         pythonThread = Thread(target: self, selector: #selector(threadMain), object: nil)
-        pythonThread.name = "com.tfourj.Palladium.python-thread"
+        pythonThread.name = "com.diddian.pricovery.python-thread"
         pythonThread.qualityOfService = .userInitiated
         pythonThread.stackSize = 8 * 1024 * 1024
         pythonThread.start()

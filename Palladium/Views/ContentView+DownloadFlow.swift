@@ -910,7 +910,7 @@ extension ContentView {
     }
 
     func handleIncomingURL(_ incomingURL: URL) {
-        guard incomingURL.scheme?.lowercased() == "palladium" else {
+        guard incomingURL.scheme?.lowercased() == "pricovery" else {
             return
         }
 
@@ -923,7 +923,7 @@ extension ContentView {
     }
 
     func handleIncomingDownloadURL(_ incomingURL: URL) {
-        guard incomingURL.scheme?.lowercased() == "palladium",
+        guard incomingURL.scheme?.lowercased() == "pricovery",
               incomingURL.host?.lowercased() == "download" else {
             return
         }

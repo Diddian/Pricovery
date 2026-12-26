@@ -3,7 +3,7 @@ import XCTest
 @testable import Palladium
 
 final class InstalledAppExporterTests: XCTestCase {
-    private let identifier = "com.tfourj.Palladium.ABCDE12345.download.*"
+    private let identifier = "com.diddian.pricovery.ABCDE12345.download.*"
     private var workURL: URL!
 
     override func setUpWithError() throws {
@@ -27,14 +27,14 @@ final class InstalledAppExporterTests: XCTestCase {
         XCTAssertTrue(archive.names.allSatisfy { $0.hasPrefix("Payload/") })
 
         let appPlist = try archive.plist(named: "Payload/Fake.app/Info.plist")
-        XCTAssertEqual(appPlist["CFBundleIdentifier"] as? String, "com.tfourj.Palladium")
+        XCTAssertEqual(appPlist["CFBundleIdentifier"] as? String, "com.diddian.pricovery")
         XCTAssertEqual(
             appPlist["BGTaskSchedulerPermittedIdentifiers"] as? [String],
-            ["com.tfourj.Palladium.download.*", identifier]
+            ["com.diddian.pricovery.download.*", identifier]
         )
 
         let pluginPlist = try archive.plist(named: "Payload/Fake.app/PlugIns/Share.appex/Info.plist")
-        XCTAssertEqual(pluginPlist["CFBundleIdentifier"] as? String, "com.tfourj.Palladium.ShareExtension")
+        XCTAssertEqual(pluginPlist["CFBundleIdentifier"] as? String, "com.diddian.pricovery.ShareExtension")
 
         XCTAssertEqual(try archive.data(named: "Payload/Fake.app/Fake"), Data("binary".utf8))
         XCTAssertEqual(archive.permissions(named: "Payload/Fake.app/Fake"), 0o755)
@@ -51,14 +51,14 @@ final class InstalledAppExporterTests: XCTestCase {
         XCTAssertEqual(pluginPlist["CFBundleIdentifier"] as? String, "com.example.Share")
     }
 
-    private func makeApp(pluginIdentifier: String = "com.tfourj.Palladium.ABCDE12345.ShareExtension") throws -> URL {
+    private func makeApp(pluginIdentifier: String = "com.diddian.pricovery.ABCDE12345.ShareExtension") throws -> URL {
         let appURL = workURL.appendingPathComponent("Source/Fake.app", isDirectory: true)
         let pluginURL = appURL.appendingPathComponent("PlugIns/Share.appex", isDirectory: true)
         try FileManager.default.createDirectory(at: pluginURL, withIntermediateDirectories: true)
 
         let appPlist: [String: Any] = [
-            "CFBundleIdentifier": "com.tfourj.Palladium.ABCDE12345",
-            "BGTaskSchedulerPermittedIdentifiers": ["com.tfourj.Palladium.download.*"],
+            "CFBundleIdentifier": "com.diddian.pricovery.ABCDE12345",
+            "BGTaskSchedulerPermittedIdentifiers": ["com.diddian.pricovery.download.*"],
         ]
         let pluginPlist: [String: Any] = ["CFBundleIdentifier": pluginIdentifier]
         try writePlist(appPlist, to: appURL.appendingPathComponent("Info.plist"))

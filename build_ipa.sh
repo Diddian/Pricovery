@@ -6,6 +6,7 @@ set -e  # Exit immediately if a command fails
 # -----------------------------
 PROJECT_NAME="Palladium"
 SCHEME_NAME="Palladium"
+APP_NAME="Pricovery"
 BUILD_DIR="build"
 XCODEBUILD_OVERRIDES=()
 
@@ -18,7 +19,7 @@ else
   echo "📦 Current commit has no tag, using commit for IPA name: ${BUILD_REF}"
 fi
 
-IPA_NAME="Palladium-${BUILD_REF}.ipa"
+IPA_NAME="Pricovery-Build-1-${BUILD_REF}.ipa"
 echo "📦 IPA will be named: ${IPA_NAME}"
 
 # -----------------------------
@@ -80,7 +81,7 @@ xcodebuild archive \
 # -----------------------------
 # Verify archive contents
 # -----------------------------
-APP_PATH="$BUILD_DIR/archive.xcarchive/Products/Applications/$PROJECT_NAME.app"
+APP_PATH="$BUILD_DIR/archive.xcarchive/Products/Applications/$APP_NAME.app"
 if [ ! -d "$APP_PATH" ]; then
   echo "❌ Missing .app file in archive!"
   exit 1
@@ -93,9 +94,15 @@ echo "--- Packaging IPA ---"
 IPA_PATH="$BUILD_DIR/${IPA_NAME}"
 mkdir -p "$BUILD_DIR/Payload"
 cp -R "$APP_PATH" "$BUILD_DIR/Payload/"
+# Include the pure Python extractor on first launch, before any manual package install.
+PKGS="$BUILD_DIR/Payload/$APP_NAME.app/python-packages"
+if [ ! -f "$PKGS/yt_dlp/__init__.py" ]; then
+  python3 -m pip install --no-deps --no-compile --only-binary=:all: --target "$PKGS" yt-dlp==2026.8.19
+fi
 cd "$BUILD_DIR"
 zip -qr "${IPA_NAME}" Payload || { echo "❌ IPA creation failed"; exit 1; }
 cd ..
 rm -rf "$BUILD_DIR/Payload"
 
+python3 scripts/verify_pricovery_ipa.py "$IPA_PATH"
 echo "✅ Unsigned IPA created at: $IPA_PATH"

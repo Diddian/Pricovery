@@ -25,7 +25,7 @@ final class PatchedIPABuilder: ObservableObject {
         }
     }
 
-    private static let latestReleaseURL = URL(string: "https://api.github.com/repos/tfourj/Palladium/releases/latest")!
+    private static let latestReleaseURL = URL(string: "https://api.github.com/repos/Diddian/Pricovery/releases/latest")!
 
     /// Builds the patched .ipa in the temporary directory and returns its location, or nil when building failed.
     func build() async -> URL? {
@@ -51,7 +51,7 @@ final class PatchedIPABuilder: ObservableObject {
     private nonisolated static func exportInstalledApp(permitting identifier: String) async throws -> URL {
         let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "installed"
         let outputURL = FileManager.default.temporaryDirectory
-            .appendingPathComponent("Palladium-v\(version)-patched.ipa")
+            .appendingPathComponent("Pricovery-v\(version)-patched.ipa")
         try await Task.detached(priority: .userInitiated) {
             try InstalledAppExporter.exportPatchedIPA(permitting: identifier, to: outputURL)
         }.value

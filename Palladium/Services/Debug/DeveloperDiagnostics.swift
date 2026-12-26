@@ -70,7 +70,7 @@ nonisolated enum DeveloperDiagnostics {
 
     // FFmpeg's CLI entry points share global state, so native runs never overlap.
     private static let nativeQueue = DispatchQueue(
-        label: "com.tfourj.Palladium.developer-diagnostics",
+        label: "com.diddian.pricovery.developer-diagnostics",
         qos: .userInitiated
     )
 

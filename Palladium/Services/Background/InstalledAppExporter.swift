@@ -5,7 +5,7 @@ import Foundation
 /// Bundle identifiers are reset to Palladium's own, so the sideloading tool adds its suffix to the original identifier
 /// again instead of to the one it already changed.
 nonisolated enum InstalledAppExporter {
-    static let originalBundleIdentifier = "com.tfourj.Palladium"
+    static let originalBundleIdentifier = "com.diddian.pricovery"
     private static let permittedIdentifiersKey = "BGTaskSchedulerPermittedIdentifiers"
 
     static func exportPatchedIPA(

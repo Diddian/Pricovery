@@ -1239,12 +1239,24 @@ def _discover_playable(info):
     return ""
 
 
+def _discover_source(value, resolve=False):
+    """Treat the YouTube landing page as a public discovery search, not a video."""
+    url = _discover_http_url(value)
+    if not url or resolve:
+        return url
+    parsed = urllib.parse.urlsplit(url)
+    if parsed.hostname.lower() in ("youtube.com", "www.youtube.com", "m.youtube.com") and parsed.path.rstrip("/") in ("", "/shorts") and not parsed.query:
+        return "ytsearch30:shorts"
+    return url
+
+
 def pricovery_discover(value, resolve=False, cookie_file_path=""):
     """Enumerate public source links or resolve a single direct playback URL."""
     try:
         value = _discover_http_url(value)
         if not value:
             return json.dumps({"error": "Enter a valid website URL."})
+        target = _discover_source(value, resolve)
         yt_dlp = import_yt_dlp_with_plugins()
         options = {
             **runtime_default_options(),
@@ -1259,11 +1271,12 @@ def pricovery_discover(value, resolve=False, cookie_file_path=""):
         output = TailBuffer()
         with contextlib.redirect_stdout(output), contextlib.redirect_stderr(output):
             with embedded_quickjs(), yt_dlp.YoutubeDL(options) as downloader:
-                info = downloader.extract_info(value, download=False) or {}
+                info = downloader.extract_info(target, download=False) or {}
         if resolve:
             stream = _discover_playable(info)
             return json.dumps({"stream": stream, "error": None if stream else "No compatible muxed video stream. Open the source instead."})
-        return json.dumps({"items": _discover_rows(info, value)})
+        rows = _discover_rows(info, value)
+        return json.dumps({"items": rows, "error": None if rows else "No media returned. Browse this source or try a playlist."})
     except Exception:
         # Do not expose source tokens/headers in public diagnostics.
         return json.dumps({"error": "This source could not be resolved. Browse the page or try another link."})

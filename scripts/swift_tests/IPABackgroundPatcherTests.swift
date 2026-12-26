@@ -3,7 +3,7 @@ import XCTest
 @testable import Palladium
 
 final class IPABackgroundPatcherTests: XCTestCase {
-    private let identifier = "com.tfourj.Palladium.ABCDE12345.download.*"
+    private let identifier = "com.diddian.pricovery.ABCDE12345.download.*"
     private let executable = Data((0..<4096).map { UInt8($0 % 251) })
 
     func testAddsIdentifierAndKeepsOtherEntries() throws {
@@ -12,8 +12,8 @@ final class IPABackgroundPatcherTests: XCTestCase {
         let result = try IPABackgroundPatcher.patch(archive, permitting: identifier)
 
         XCTAssertFalse(result.alreadyPatched)
-        XCTAssertEqual(try permittedIdentifiers(in: result.archive), ["com.tfourj.Palladium.download.*", identifier])
-        XCTAssertNotNil(result.archive.range(of: localEntry(name: "Payload/Palladium.app/Palladium", data: executable)))
+        XCTAssertEqual(try permittedIdentifiers(in: result.archive), ["com.diddian.pricovery.download.*", identifier])
+        XCTAssertNotNil(result.archive.range(of: localEntry(name: "Payload/Pricovery.app/Pricovery", data: executable)))
     }
 
     func testReportsAlreadyPatchedArchive() throws {
@@ -22,13 +22,13 @@ final class IPABackgroundPatcherTests: XCTestCase {
         let result = try IPABackgroundPatcher.patch(patched.archive, permitting: identifier)
 
         XCTAssertTrue(result.alreadyPatched)
-        XCTAssertEqual(try permittedIdentifiers(in: result.archive), ["com.tfourj.Palladium.download.*", identifier])
+        XCTAssertEqual(try permittedIdentifiers(in: result.archive), ["com.diddian.pricovery.download.*", identifier])
     }
 
     func testPatchesBinaryInfoPlist() throws {
         let result = try IPABackgroundPatcher.patch(try makeArchive(plistFormat: .binary), permitting: identifier)
 
-        XCTAssertEqual(try permittedIdentifiers(in: result.archive), ["com.tfourj.Palladium.download.*", identifier])
+        XCTAssertEqual(try permittedIdentifiers(in: result.archive), ["com.diddian.pricovery.download.*", identifier])
     }
 
     func testRejectsFileThatIsNotAnArchive() {
@@ -36,21 +36,21 @@ final class IPABackgroundPatcherTests: XCTestCase {
     }
 
     private func permittedIdentifiers(in archive: Data) throws -> [String] {
-        let data = try XCTUnwrap(ZipBuilder.storedEntry(named: "Payload/Palladium.app/Info.plist", in: archive))
+        let data = try XCTUnwrap(ZipBuilder.storedEntry(named: "Payload/Pricovery.app/Info.plist", in: archive))
         let plist = try PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any]
         return try XCTUnwrap(plist?["BGTaskSchedulerPermittedIdentifiers"] as? [String])
     }
 
     private func makeArchive(plistFormat: PropertyListSerialization.PropertyListFormat) throws -> Data {
         let plist: [String: Any] = [
-            "CFBundleIdentifier": "com.tfourj.Palladium",
-            "BGTaskSchedulerPermittedIdentifiers": ["com.tfourj.Palladium.download.*"],
+            "CFBundleIdentifier": "com.diddian.pricovery",
+            "BGTaskSchedulerPermittedIdentifiers": ["com.diddian.pricovery.download.*"],
         ]
         let infoPlist = try PropertyListSerialization.data(fromPropertyList: plist, format: plistFormat, options: 0)
         return try ZipBuilder.archive([
             ("Payload/", Data(), false),
-            ("Payload/Palladium.app/Info.plist", infoPlist, true),
-            ("Payload/Palladium.app/Palladium", executable, false),
+            ("Payload/Pricovery.app/Info.plist", infoPlist, true),
+            ("Payload/Pricovery.app/Pricovery", executable, false),
         ])
     }
 

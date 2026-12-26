@@ -16,7 +16,7 @@
             <BuildableReference
                BuildableIdentifier = "primary"
                BlueprintIdentifier = "82BF06BD2F5761E800133331"
-               BuildableName = "Palladium.app"
+               BuildableName = "Pricovery.app"
                BlueprintName = "Palladium"
                ReferencedContainer = "container:Palladium.xcodeproj">
             </BuildableReference>
@@ -73,7 +73,7 @@
          <BuildableReference
             BuildableIdentifier = "primary"
             BlueprintIdentifier = "82BF06BD2F5761E800133331"
-            BuildableName = "Palladium.app"
+            BuildableName = "Pricovery.app"
             BlueprintName = "Palladium"
             ReferencedContainer = "container:Palladium.xcodeproj">
          </BuildableReference>
@@ -90,7 +90,7 @@
          <BuildableReference
             BuildableIdentifier = "primary"
             BlueprintIdentifier = "82BF06BD2F5761E800133331"
-            BuildableName = "Palladium.app"
+            BuildableName = "Pricovery.app"
             BlueprintName = "Palladium"
             ReferencedContainer = "container:Palladium.xcodeproj">
          </BuildableReference>

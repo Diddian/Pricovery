@@ -40,7 +40,7 @@ struct ContentView: View {
     }
 
     static let logger = Logger(
-        subsystem: Bundle.main.bundleIdentifier ?? "com.tfourj.Palladium",
+        subsystem: Bundle.main.bundleIdentifier ?? "com.diddian.pricovery",
         category: "python"
     )
 
@@ -398,7 +398,7 @@ struct ContentView: View {
                     onOpenOptions: openSavedDownloadActions
                 )
                 .tabItem {
-                    Label(String(localized: "tab.downloads", bundle: .app), systemImage: "tray.and.arrow.down")
+                    Label(String(localized: "tab.downloads", bundle: .app), systemImage: "rectangle.stack")
                 }
                 .tag(AppTab.downloads)
 
@@ -1087,7 +1087,7 @@ private final class PricoveryFeedModel: ObservableObject {
     init() {
         PricoverySessions.clearStaleTemporaryFiles()
         let stored = UserDefaults.standard.data(forKey: Self.profileKey).flatMap { try? JSONDecoder().decode([PricoveryProfile].self, from: $0) } ?? []
-        let loaded = stored.isEmpty ? [PricoveryProfile(id: UUID(), name: "Personal", sources: [])] : stored
+        let loaded = stored.isEmpty ? [PricoveryProfile(id: UUID(), name: "Personal", sources: [PricoverySource(url: "https://www.youtube.com/")])] : stored
         profiles = loaded
         let previous = UserDefaults.standard.string(forKey: Self.activeKey).flatMap { UUID(uuidString: $0) }
         profileID = loaded.first(where: { $0.id == previous })?.id ?? loaded[0].id
@@ -1196,13 +1196,22 @@ private final class PricoveryFeedModel: ObservableObject {
               u.host != nil, u.user == nil, u.password == nil else { return nil }
         return u
     }
+    // Only the user-entered address may omit its scheme. Extracted links remain strict HTTP(S).
+    static func sourceInputURL(_ value: String) -> URL? {
+        let input = value.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let url = webURL(input) { return url }
+        guard !input.contains("://"), !input.contains(where: { $0.isWhitespace }),
+              let candidate = webURL("https://" + input),
+              let host = candidate.host, host.contains(".") else { return nil }
+        return candidate
+    }
     func openBrowser(_ url: URL) {
         source = url
         browserURL = url
     }
     func discover(_ text: String, busy: Bool) {
         guard !busy else { message = "Wait for the current download or package update."; return }
-        guard let url = Self.webURL(text) else { message = "Enter a complete website or playlist URL."; return }
+        guard let url = Self.sourceInputURL(text) else { message = "Enter a website or playlist URL."; return }
         addSource(url)
         source = url
         discoveryTask?.cancel()
@@ -1215,7 +1224,7 @@ private final class PricoveryFeedModel: ObservableObject {
             guard !Task.isCancelled, generation == token, profileID == account else { return }
             loading = false
             if !items.isEmpty { append(items) }
-            else { message = "Browse this site to collect media."; openBrowser(url) }
+            else { if message.isEmpty { message = "Browse this site to collect media." }; openBrowser(url) }
         }
     }
     func refresh(busy: Bool) {
@@ -1245,7 +1254,7 @@ private final class PricoveryFeedModel: ObservableObject {
             guard !Task.isCancelled, generation == token, profileID == account else { return }
             append(PricoveryProfilePolicy.interleave(batches))
             loading = false
-            if !hadResult { message = "No media found. Open Sources and browse the sites." }
+            if !hadResult { if message.isEmpty { message = "No playable media found. Try browsing a video or playlist." } }
             else if manualCount > 0 { message = "\(manualCount) source(s) need browser scanning." }
         }
     }
@@ -1256,8 +1265,7 @@ private final class PricoveryFeedModel: ObservableObject {
         if direct.isImage { return [direct] }
         let extractScore = prefs.integer(forKey: key(url, "extractor"))
         let galleryScore = prefs.integer(forKey: key(url, "gallery"))
-        let browserScore = prefs.integer(forKey: key(url, "browser"))
-        if browserScore > max(extractScore, galleryScore) { return [] }
+        // A prior browser success must not permanently suppress future extraction attempts.
         let authorized = isSessionEnabled(url.absoluteString)
         let cookieFile = await PricoverySessions.temporaryCookieFile(profileID: profile, url: url, authorized: authorized)
         defer { PricoverySessions.remove(cookieFile) }
@@ -1267,7 +1275,9 @@ private final class PricoveryFeedModel: ObservableObject {
             var items: [PricoveryClip] = []
             if route == "extractor" {
                 let raw = await PythonFlowRunner.pricoveryDiscover(url: url.absoluteString, resolve: false, cookieFilePath: cookieFile?.path)
-                items = (try? JSONDecoder().decode(PricoveryResponse.self, from: Data(raw.utf8)))?.items ?? []
+                let response = try? JSONDecoder().decode(PricoveryResponse.self, from: Data(raw.utf8))
+                items = response?.items ?? []
+                if items.isEmpty, let error = response?.error { message = error }
             } else {
                 let gallery = await PythonFlowRunner.resolveGallery(url: url.absoluteString, cookieFilePath: cookieFile?.path, packageSourceJSON: "{}", liveLogFD: nil)
                 items = gallery.items.filter { $0.mediaType == .image || $0.mediaType == .video }.prefix(40).map {
@@ -1427,10 +1437,15 @@ private struct PricoveryFeedView: View {
     @State private var showProfiles = false
     @State private var pendingBrowse: URL?
     @Environment(\.scenePhase) private var phase
-    var body: some View {
+    @State private var showAddress = false
+    private func submitSource() {
+        if PricoveryFeedModel.sourceInputURL(address) != nil && !engineBusy { showAddress = false }
+        model.discover(address, busy: engineBusy)
+    }
+    private var feedHeader: some View {
         VStack(spacing: 0) {
             HStack(spacing: 10) {
-                Image(systemName: "play.square.stack").font(.title2)
+                Image("pricovery_mark").resizable().frame(width: 32, height: 32)
                 Menu {
                     ForEach(model.profiles) { profile in
                         Button { model.selectProfile(profile.id); model.refresh(busy: engineBusy) } label: {
@@ -1456,26 +1471,46 @@ private struct PricoveryFeedView: View {
                     .tint(preferVertical ? .primary : .secondary)
                 Button { model.refresh(busy: engineBusy) } label: { Image(systemName: "arrow.clockwise").font(.title2) }
                     .accessibilityLabel("Refresh profile feed").disabled(model.loading || engineBusy || model.activeProfile.sources.isEmpty)
-                Button { if let url = PricoveryFeedModel.webURL(address) { model.addSource(url); model.openBrowser(url); showBrowser = true } }
+                Button { showAddress.toggle() } label: { Image(systemName: showAddress ? "xmark" : "plus").font(.title2) }
+                    .accessibilityLabel("Add website")
+            }.padding(.horizontal, 16).padding(.vertical, 8)
+            if showAddress {
+            HStack {
+                Button { if let url = PricoveryFeedModel.sourceInputURL(address) { model.addSource(url); model.openBrowser(url); showBrowser = true } }
                 label: { Image(systemName: "globe").font(.title2) }
                 .accessibilityLabel("Browse website")
-                .disabled(PricoveryFeedModel.webURL(address) == nil)
-            }.padding(.horizontal, 16).padding(.vertical, 8)
-            HStack {
+                .disabled(PricoveryFeedModel.sourceInputURL(address) == nil)
                 TextField("Website or playlist URL", text: $address)
                     .textInputAutocapitalization(.never).autocorrectionDisabled().keyboardType(.URL)
-                    .submitLabel(.go).onSubmit { model.discover(address, busy: engineBusy) }
-                Button { model.discover(address, busy: engineBusy) } label: {
+                    .submitLabel(.go).onSubmit { submitSource() }
+                Button { submitSource() } label: {
                     if model.loading { ProgressView() } else { Image(systemName: "arrow.right.circle.fill").font(.title2) }
                 }.accessibilityLabel("Discover media").disabled(model.loading || engineBusy)
             }.padding(12).modifier(PricoveryGlassPanel()).padding(.horizontal, 12).padding(.bottom, 8)
+
+            }
+        }
+        .background(LinearGradient(colors: [.black.opacity(0.82), .clear], startPoint: .top, endPoint: .bottom).ignoresSafeArea(edges: .top))
+    }
+    var body: some View {
+        ZStack(alignment: .top) {
+            Color.black.ignoresSafeArea()
             if model.clips.isEmpty {
-                Spacer()
-                Image(systemName: "film.stack").font(.system(size: 48, weight: .light)).foregroundStyle(.secondary)
-                Text("Find your next discovery").font(.title3.bold()).padding(.top, 12)
-                Text("Paste a page, creator, media or playlist link.").font(.subheadline).foregroundStyle(.secondary)
-                Button("Manage sources", systemImage: "globe") { showProfiles = true }.buttonStyle(.bordered).padding(.top, 8)
-                Spacer()
+                VStack(spacing: 16) {
+                    if model.loading || engineBusy {
+                        ProgressView().tint(.white)
+                        Text(engineBusy ? "Preparing media engine…" : "Finding videos…")
+                    } else {
+                        Image("pricovery_mark").resizable().frame(width: 76, height: 76)
+                        Text(model.message.isEmpty ? "Add a source to start watching" : model.message)
+                            .multilineTextAlignment(.center)
+                        Button("Add website") { showAddress = true }.buttonStyle(.borderedProminent)
+                        Button("Manage sources") { showProfiles = true }
+                        if let first = model.activeProfile.sources.first, let url = PricoveryFeedModel.webURL(first.url) {
+                            Button("Browse \(url.host ?? "source")") { model.openBrowser(url) }
+                        }
+                    }
+                }.padding(24).frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 GeometryReader { proxy in
                     ScrollView(.vertical) {
@@ -1523,14 +1558,18 @@ private struct PricoveryFeedView: View {
                     .scrollPosition(id: $model.selected)
                 }
             }
-            if model.clips.isEmpty && !model.message.isEmpty {
-                Text(model.message).font(.footnote).foregroundStyle(.secondary).padding(12)
-            }
+
+            feedHeader
         }
+        .environment(\.colorScheme, .dark)
+        .onChange(of: model.loading) { _, busy in if busy { showAddress = false } }
         .onChange(of: preferVertical) { _, value in model.preferVertical = value }
         .onChange(of: model.selected) { _, id in if !engineBusy { model.activate(id) } }
         .onChange(of: model.browserURL) { _, url in if url != nil { showBrowser = true } }
-        .onChange(of: engineBusy) { _, busy in model.setEnabled(!busy && phase == .active && !showBrowser && !showProfiles) }
+        .onChange(of: engineBusy) { _, busy in
+            model.setEnabled(!busy && phase == .active && !showBrowser && !showProfiles)
+            if !busy && model.clips.isEmpty && !model.activeProfile.sources.isEmpty && !showBrowser && !showProfiles { model.refresh(busy: false) }
+        }
         .onChange(of: phase) { _, value in model.setEnabled(value == .active && !engineBusy && !showBrowser && !showProfiles) }
         .onChange(of: showBrowser) { _, open in model.setEnabled(!open && !engineBusy && phase == .active && !showProfiles) }
         .onChange(of: showProfiles) { _, open in model.setEnabled(!open && !engineBusy && phase == .active && !showBrowser) }
@@ -1625,12 +1664,12 @@ private struct PricoveryBrowserView: View {
             add(location.href, document.title, v.poster, null, v.videoWidth, v.videoHeight);
             if (v.currentSrc && !v.currentSrc.startsWith('blob:')) add(v.currentSrc, document.title, v.poster, "directVideo", v.videoWidth, v.videoHeight);
           });
-          [...document.querySelectorAll('img')].forEach(img => {
-            if (img.naturalWidth >= 240 && img.naturalHeight >= 120) add(img.currentSrc || img.src, img.alt || document.title, null, 'image', img.naturalWidth, img.naturalHeight);
-          });
           [...document.querySelectorAll('a[href]')].forEach(a => {
             if (/\\/(watch|video|videos|shorts|reels?|clip|clips|playlist)(\\/|\\?|$)|\\.(mp4|m3u8)(\\?|$)/i.test(a.href))
               add(a.href, a.innerText || a.getAttribute('aria-label'), a.querySelector('img')?.src);
+          });
+          [...document.querySelectorAll('img')].forEach(img => {
+            if (img.naturalWidth >= 240 && img.naturalHeight >= 120) add(img.currentSrc || img.src, img.alt || document.title, null, 'image', img.naturalWidth, img.naturalHeight);
           });
           return JSON.stringify([...links.values()]);
         })()
@@ -1738,9 +1777,9 @@ private struct PricoveryProfileSheet: View {
                     HStack {
                         TextField("Website or feed URL", text: $sourceLink).textInputAutocapitalization(.never).autocorrectionDisabled().keyboardType(.URL)
                         Button {
-                            if let url = PricoveryFeedModel.webURL(sourceLink) { model.addSource(url); sourceLink = "" }
+                            if let url = PricoveryFeedModel.sourceInputURL(sourceLink) { model.addSource(url); sourceLink = "" }
                         } label: { Image(systemName: "plus.circle.fill").font(.title2) }
-                        .accessibilityLabel("Add source").disabled(PricoveryFeedModel.webURL(sourceLink) == nil)
+                        .accessibilityLabel("Add source").disabled(PricoveryFeedModel.sourceInputURL(sourceLink) == nil)
                     }
                     ForEach(model.activeProfile.sources) { source in
                         VStack(alignment: .leading, spacing: 12) {

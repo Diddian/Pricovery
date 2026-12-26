@@ -182,7 +182,7 @@ final class ConsoleLogStore: ObservableObject {
             return documentsURL.appendingPathComponent("Logs", isDirectory: true)
         }
 
-        return fileManager.temporaryDirectory.appendingPathComponent("PalladiumLogs", isDirectory: true)
+        return fileManager.temporaryDirectory.appendingPathComponent("PricoveryLogs", isDirectory: true)
     }
 
     private static func buildMetadataLogLine() -> String {
@@ -195,7 +195,7 @@ final class ConsoleLogStore: ObservableObject {
             .lowercased()
         let appFinalFlag = normalizedFinalValue == "true" || normalizedFinalValue == "1" ? "1" : "0"
 
-        return "Palladium version(\(version)/\(appFinalFlag)/\(commitID))\n"
+        return "Pricovery version(\(version)/\(appFinalFlag)/\(commitID))\n"
     }
 }
 
@@ -260,7 +260,7 @@ actor ConsoleLogFileWriter {
         formatter.locale = Locale(identifier: "en_US_POSIX")
         formatter.dateFormat = "yyyyMMdd-HHmmss"
 
-        let exportName = "Palladium-Logs-\(formatter.string(from: Date()))"
+        let exportName = "Pricovery-Logs-\(formatter.string(from: Date()))"
         let exportDirectoryURL = FileManager.default.temporaryDirectory
             .appendingPathComponent("LogExport", isDirectory: true)
         let contentsDirectoryURL = exportDirectoryURL.appendingPathComponent(exportName, isDirectory: true)

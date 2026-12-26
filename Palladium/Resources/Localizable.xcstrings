@@ -402,31 +402,31 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Palladium"
+            "value" : "Pricovery"
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Palladium"
+            "value" : "Pricovery"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Palladium"
+            "value" : "Pricovery"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Palladium"
+            "value" : "Pricovery"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Palladium"
+            "value" : "Pricovery"
           }
         }
       }
@@ -1728,31 +1728,31 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Paste Netscape cookie text below. Palladium will normalize it before saving."
+            "value" : "Paste Netscape cookie text below. Pricovery will normalize it before saving."
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Pega el texto de una cookie de Netscape debajo. Palladium lo normalizará antes de guardarlo."
+            "value" : "Pega el texto de una cookie de Netscape debajo. Pricovery lo normalizará antes de guardarlo."
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "以下にNetscape形式のクッキーテキストを貼り付けてください。Palladiumが保存する前に正規化します。"
+            "value" : "以下にNetscape形式のクッキーテキストを貼り付けてください。Pricoveryが保存する前に正規化します。"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "아래에 Netscape 쿠키 텍스트를 붙여넣으세요. Palladium이 저장하기 전에 정규화합니다."
+            "value" : "아래에 Netscape 쿠키 텍스트를 붙여넣으세요. Pricovery이 저장하기 전에 정규화합니다."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "请在下方粘贴 Netscape 格式的 Cookie 文本。Palladium 会在保存前对其进行标准化处理。"
+            "value" : "请在下方粘贴 Netscape 格式的 Cookie 文本。Pricovery 会在保存前对其进行标准化处理。"
           }
         }
       }
@@ -1898,31 +1898,31 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Cookie files are copied into Palladium storage so yt-dlp can reuse them later."
+            "value" : "Cookie files are copied into Pricovery storage so yt-dlp can reuse them later."
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Los archivos de cookies se copian en el almacenamiento de Palladium para que yt-dlp pueda reusarlas después"
+            "value" : "Los archivos de cookies se copian en el almacenamiento de Pricovery para que yt-dlp pueda reusarlas después"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Cookieファイルは、yt-dlpが後で再利用できるようにPalladiumストレージにコピーされます。"
+            "value" : "Cookieファイルは、yt-dlpが後で再利用できるようにPricoveryストレージにコピーされます。"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "yt-dlp가 나중에 재사용할 수 있도록 쿠키 파일이 Palladium 저장 공간에 복사됩니다."
+            "value" : "yt-dlp가 나중에 재사용할 수 있도록 쿠키 파일이 Pricovery 저장 공간에 복사됩니다."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Cookie 文件会被复制到 Palladium 存储区，以便 yt-dlp 稍后重复使用。"
+            "value" : "Cookie 文件会被复制到 Pricovery 存储区，以便 yt-dlp 稍后重复使用。"
           }
         }
       }
@@ -2204,31 +2204,31 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "The login opens in a private browser session. Palladium saves its cookies only when you tap Import."
+            "value" : "The login opens in a private browser session. Pricovery saves its cookies only when you tap Import."
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "El inicio de sesión se abre en una sesión del navegador privado. Palladium guarda sus cookies solo cuando tocas Importar."
+            "value" : "El inicio de sesión se abre en una sesión del navegador privado. Pricovery guarda sus cookies solo cuando tocas Importar."
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "ログイン画面はプライベートブラウザセッションで開きます。Palladiumは、「インポート」をタップしたときにのみ、Cookieを保存します。"
+            "value" : "ログイン画面はプライベートブラウザセッションで開きます。Pricoveryは、「インポート」をタップしたときにのみ、Cookieを保存します。"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "로그인 페이지는 개인 브라우징 세션에서 열립니다. '가져오기'를 탭해야만 Palladium에 쿠키가 저장됩니다."
+            "value" : "로그인 페이지는 개인 브라우징 세션에서 열립니다. '가져오기'를 탭해야만 Pricovery에 쿠키가 저장됩니다."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "登录操作将在隐私浏览会话中进行。只有在您点击“导入”时，Palladium 才会保存其 Cookie。"
+            "value" : "登录操作将在隐私浏览会话中进行。只有在您点击“导入”时，Pricovery 才会保存其 Cookie。"
           }
         }
       }
@@ -2646,31 +2646,31 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Downloading with Palladium"
+            "value" : "Downloading with Pricovery"
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Descargando con Palladium"
+            "value" : "Descargando con Pricovery"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Palladiumでダウンロード中"
+            "value" : "Pricoveryでダウンロード中"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Palladium으로 다운로드 중"
+            "value" : "Pricovery으로 다운로드 중"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "正在使用 Palladium 下载"
+            "value" : "正在使用 Pricovery 下载"
           }
         }
       }
@@ -6765,31 +6765,31 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Media saved to Palladium/Saved will appear here."
+            "value" : "Media saved to Pricovery/Saved will appear here."
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Los archivos multimedia guardados en Palladium/Saved aparecerán aquí."
+            "value" : "Los archivos multimedia guardados en Pricovery/Saved aparecerán aquí."
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Palladium/Savedに保存されたメディアがここに表示されます。"
+            "value" : "Pricovery/Savedに保存されたメディアがここに表示されます。"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Palladium/Saved에 저장된 미디어가 여기에 표시됩니다."
+            "value" : "Pricovery/Saved에 저장된 미디어가 여기에 표시됩니다."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "保存到Palladium/Saved的媒体内容将显示在此处。"
+            "value" : "保存到Pricovery/Saved的媒体内容将显示在此处。"
           }
         }
       }
@@ -9519,31 +9519,31 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Reset to Palladium Default"
+            "value" : "Reset to Pricovery Default"
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Restablecer Palladium a por defecto"
+            "value" : "Restablecer Pricovery a por defecto"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Palladiumのデフォルトにリセット"
+            "value" : "Pricoveryのデフォルトにリセット"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Palladium 기본값으로 재설정"
+            "value" : "Pricovery 기본값으로 재설정"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "重置为 Palladium 默认设置"
+            "value" : "重置为 Pricovery 默认设置"
           }
         }
       }
@@ -11967,31 +11967,31 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Keep the whole download folder in Palladium/Saved"
+            "value" : "Keep the whole download folder in Pricovery/Saved"
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Mantener toda la carpeta de descarga en Palladium/Saved"
+            "value" : "Mantener toda la carpeta de descarga en Pricovery/Saved"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "ダウンロードフォルダ全体を Palladium/Saved に維持します"
+            "value" : "ダウンロードフォルダ全体を Pricovery/Saved に維持します"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "전체 다운로드 폴더를 Palladium/Saved에 유지"
+            "value" : "전체 다운로드 폴더를 Pricovery/Saved에 유지"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "将整个下载文件夹保留在 Palladium/Saved 目录下"
+            "value" : "将整个下载文件夹保留在 Pricovery/Saved 目录下"
           }
         }
       }
@@ -12071,31 +12071,31 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Keep a copy in Palladium/Saved"
+            "value" : "Keep a copy in Pricovery/Saved"
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Mantener una copia en Palladium/Saved"
+            "value" : "Mantener una copia en Pricovery/Saved"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Palladium/Saved にコピーを保存する"
+            "value" : "Pricovery/Saved にコピーを保存する"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Palladium/Saved에 복사본 유지"
+            "value" : "Pricovery/Saved에 복사본 유지"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "在 Palladium/Saved 中保留一份副本"
+            "value" : "在 Pricovery/Saved 中保留一份副本"
           }
         }
       }
@@ -13876,31 +13876,31 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Support Palladium on Ko-fi"
+            "value" : "Support Pricovery on Ko-fi"
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Apoya a Palladium en Ko-fi"
+            "value" : "Apoya a Pricovery en Ko-fi"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Ko-FiでPalladiumをサポートする"
+            "value" : "Ko-FiでPricoveryをサポートする"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Ko-fi에서 Palladium 후원하기"
+            "value" : "Ko-fi에서 Pricovery 후원하기"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "在 Ko-fi 上支持 Palladium"
+            "value" : "在 Ko-fi 上支持 Pricovery"
           }
         }
       }
@@ -14284,31 +14284,31 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Restart Palladium to apply the patch setting safely."
+            "value" : "Restart Pricovery to apply the patch setting safely."
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Reinicia Palladium para aplicar los ajustes del parche de forma segura."
+            "value" : "Reinicia Pricovery para aplicar los ajustes del parche de forma segura."
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "パッチ設定を安全に適用するには、Palladiumを再起動してください。"
+            "value" : "パッチ設定を安全に適用するには、Pricoveryを再起動してください。"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "패치 설정을 안전하게 적용하려면 Palladium을 재시작하세요."
+            "value" : "패치 설정을 안전하게 적용하려면 Pricovery을 재시작하세요."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "重启 Palladium 以安全应用补丁设置。"
+            "value" : "重启 Pricovery 以安全应用补丁设置。"
           }
         }
       }
@@ -14624,31 +14624,31 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Keep downloads running after you leave Palladium"
+            "value" : "Keep downloads running after you leave Pricovery"
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Mantener descargas ejecutándose después de irse de Palladium"
+            "value" : "Mantener descargas ejecutándose después de irse de Pricovery"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Palladiumを離れた後もダウンロードを続けます"
+            "value" : "Pricoveryを離れた後もダウンロードを続けます"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Palladium을 떠난 후에도 다운로드를 계속합니다"
+            "value" : "Pricovery을 떠난 후에도 다운로드를 계속합니다"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "离开 Palladium 后继续下载"
+            "value" : "离开 Pricovery 后继续下载"
           }
         }
       }
@@ -14828,31 +14828,31 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Checks the clipboard for a link when you open Palladium and starts a download with the selected mode. Ask shows the download mode picker. iOS may ask for permission to paste."
+            "value" : "Checks the clipboard for a link when you open Pricovery and starts a download with the selected mode. Ask shows the download mode picker. iOS may ask for permission to paste."
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Revisa el portapapeles por un enlace cuando abres Palladium y empieza una descarga con el modo seleccionado. Preguntar muestra el selector de descargas. iOS puede que te pida permiso para pegar."
+            "value" : "Revisa el portapapeles por un enlace cuando abres Pricovery y empieza una descarga con el modo seleccionado. Preguntar muestra el selector de descargas. iOS puede que te pida permiso para pegar."
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Palladiumを開いて選択したモードでダウンロードを開始すると、クリップボードのリンクを確認します。「Ask」はダウンロードモードピッカーを表示します。iOSはペーストする権限を求める場合があります。"
+            "value" : "Pricoveryを開いて選択したモードでダウンロードを開始すると、クリップボードのリンクを確認します。「Ask」はダウンロードモードピッカーを表示します。iOSはペーストする権限を求める場合があります。"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Palladium을 열 때 클립보드에서 링크를 확인하고 선택한 모드로 다운로드를 시작합니다. 묻기를 선택하면 다운로드 모드 선택기가 표시됩니다. iOS에서 붙여넣기 권한을 요청할 수 있습니다."
+            "value" : "Pricovery을 열 때 클립보드에서 링크를 확인하고 선택한 모드로 다운로드를 시작합니다. 묻기를 선택하면 다운로드 모드 선택기가 표시됩니다. iOS에서 붙여넣기 권한을 요청할 수 있습니다."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "打开 Palladium 时检查剪贴板中的链接，并使用所选模式开始下载。选择“请求”会显示下载模式选择器。iOS 可能会请求粘贴权限。"
+            "value" : "打开 Pricovery 时检查剪贴板中的链接，并使用所选模式开始下载。选择“请求”会显示下载模式选择器。iOS 可能会请求粘贴权限。"
           }
         }
       }
@@ -15032,31 +15032,31 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Keeps downloads running after you leave Palladium."
+            "value" : "Keeps downloads running after you leave Pricovery."
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Keeps downloads running after you leave Palladium and shows their progress in system UI. Requires iOS 26 or later."
+            "value" : "Keeps downloads running after you leave Pricovery and shows their progress in system UI. Requires iOS 26 or later."
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Palladiumを離れた後もダウンロードを続けます。"
+            "value" : "Pricoveryを離れた後もダウンロードを続けます。"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Palladium을 떠난 후에도 다운로드를 계속합니다."
+            "value" : "Pricovery을 떠난 후에도 다운로드를 계속합니다."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "离开 Palladium 后继续下载。"
+            "value" : "离开 Pricovery 后继续下载。"
           }
         }
       }
@@ -15100,31 +15100,31 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "System Task uses iOS 26 background tasks and shows progress in system UI. Silent Audio plays silent audio to keep Palladium running, which also works in LiveContainer and on older iOS versions but uses more battery."
+            "value" : "System Task uses iOS 26 background tasks and shows progress in system UI. Silent Audio plays silent audio to keep Pricovery running, which also works in LiveContainer and on older iOS versions but uses more battery."
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Tarea del sistema usa las tareas en segundo plano de iOS 26 y muestra el progreso en la interfaz. Audio silencioso reproduce un audio inaudible que mantiene a Palladium ejecutándose, que también funciona en LiveContainer y en versiones antiguas de iOS pero usa más batería."
+            "value" : "Tarea del sistema usa las tareas en segundo plano de iOS 26 y muestra el progreso en la interfaz. Audio silencioso reproduce un audio inaudible que mantiene a Pricovery ejecutándose, que también funciona en LiveContainer y en versiones antiguas de iOS pero usa más batería."
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "システムタスクはiOS 26のバックグラウンドタスクを使用し、システムUIに進行状況を表示します。無音オーディオは無音の音声を再生してPalladiumの実行を維持します。LiveContainerや古いiOSバージョンでも動作しますが、バッテリーの消費が増えます。"
+            "value" : "システムタスクはiOS 26のバックグラウンドタスクを使用し、システムUIに進行状況を表示します。無音オーディオは無音の音声を再生してPricoveryの実行を維持します。LiveContainerや古いiOSバージョンでも動作しますが、バッテリーの消費が増えます。"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "시스템 작업은 iOS 26 백그라운드 작업을 사용하며 시스템 UI에 진행 상황을 표시합니다. 무음 오디오는 무음 오디오를 재생해 Palladium을 계속 실행하며, LiveContainer와 이전 iOS 버전에서도 작동하지만 배터리를 더 많이 사용합니다."
+            "value" : "시스템 작업은 iOS 26 백그라운드 작업을 사용하며 시스템 UI에 진행 상황을 표시합니다. 무음 오디오는 무음 오디오를 재생해 Pricovery을 계속 실행하며, LiveContainer와 이전 iOS 버전에서도 작동하지만 배터리를 더 많이 사용합니다."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "系统任务使用 iOS 26 后台任务，并在系统界面中显示进度。静音音频会播放无声音频以保持 Palladium 运行，也适用于 LiveContainer 和旧版 iOS，但耗电更多。"
+            "value" : "系统任务使用 iOS 26 后台任务，并在系统界面中显示进度。静音音频会播放无声音频以保持 Pricovery 运行，也适用于 LiveContainer 和旧版 iOS，但耗电更多。"
           }
         }
       }
@@ -15134,31 +15134,31 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Palladium is running in LiveContainer, which does not support system background tasks. Use Silent Audio instead."
+            "value" : "Pricovery is running in LiveContainer, which does not support system background tasks. Use Silent Audio instead."
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Palladium se está ejecutando en LiveContainer, que no soporta las tareas del sistema en segundo plano. Usa Audio silencioso en su lugar."
+            "value" : "Pricovery se está ejecutando en LiveContainer, que no soporta las tareas del sistema en segundo plano. Usa Audio silencioso en su lugar."
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "PalladiumはLiveContainerで実行されています。LiveContainerはシステムのバックグラウンドタスクに対応していないため、代わりに無音オーディオを使用してください。"
+            "value" : "PricoveryはLiveContainerで実行されています。LiveContainerはシステムのバックグラウンドタスクに対応していないため、代わりに無音オーディオを使用してください。"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Palladium이 LiveContainer에서 실행 중이며, LiveContainer는 시스템 백그라운드 작업을 지원하지 않습니다. 대신 무음 오디오를 사용하세요."
+            "value" : "Pricovery이 LiveContainer에서 실행 중이며, LiveContainer는 시스템 백그라운드 작업을 지원하지 않습니다. 대신 무음 오디오를 사용하세요."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Palladium 正在 LiveContainer 中运行，LiveContainer 不支持系统后台任务。请改用静音音频。"
+            "value" : "Pricovery 正在 LiveContainer 中运行，LiveContainer 不支持系统后台任务。请改用静音音频。"
           }
         }
       }
@@ -15406,31 +15406,31 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "The downloaded file isn't a Palladium IPA that can be patched."
+            "value" : "The downloaded file isn't a Pricovery IPA that can be patched."
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "El archivo descargado no es un IPA de Palladium que puede ser parcheado."
+            "value" : "El archivo descargado no es un IPA de Pricovery que puede ser parcheado."
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "ダウンロードしたファイルはパッチを適用できるPalladiumのIPAではありません。"
+            "value" : "ダウンロードしたファイルはパッチを適用できるPricoveryのIPAではありません。"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "다운로드한 파일은 패치할 수 있는 Palladium IPA가 아닙니다."
+            "value" : "다운로드한 파일은 패치할 수 있는 Pricovery IPA가 아닙니다."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "下载的文件不是可修补的 Palladium IPA。"
+            "value" : "下载的文件不是可修补的 Pricovery IPA。"
           }
         }
       }
@@ -15440,31 +15440,31 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "The latest Palladium release has no .ipa file."
+            "value" : "The latest Pricovery release has no .ipa file."
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "La última versión de Palladium no tiene un archivo .ipa."
+            "value" : "La última versión de Pricovery no tiene un archivo .ipa."
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "最新のPalladiumリリースに.ipaファイルがありません。"
+            "value" : "最新のPricoveryリリースに.ipaファイルがありません。"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "최신 Palladium 릴리스에 .ipa 파일이 없습니다."
+            "value" : "최신 Pricovery 릴리스에 .ipa 파일이 없습니다."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "最新的 Palladium 版本没有 .ipa 文件。"
+            "value" : "最新的 Pricovery 版本没有 .ipa 文件。"
           }
         }
       }
@@ -16501,31 +16501,31 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Controls the mode used when a link is sent to Palladium from another app."
+            "value" : "Controls the mode used when a link is sent to Pricovery from another app."
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Controla el modo usado cuando un enlace es enviado de Palladium a otra aplicación."
+            "value" : "Controla el modo usado cuando un enlace es enviado de Pricovery a otra aplicación."
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "リンクが別のアプリからPalladium に送信されるときに使用されるモードを制御します。"
+            "value" : "リンクが別のアプリからPricovery に送信されるときに使用されるモードを制御します。"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "다른 앱에서 Palladium으로 링크를 보낼 때 사용할 모드를 제어합니다."
+            "value" : "다른 앱에서 Pricovery으로 링크를 보낼 때 사용할 모드를 제어합니다."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "控制当链接从其他应用程序发送到 Palladium 时所使用的模式。"
+            "value" : "控制当链接从其他应用程序发送到 Pricovery 时所使用的模式。"
           }
         }
       }
@@ -18953,31 +18953,31 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "This only affects Palladium's temporary download folder. Use it to remove stale run folders without touching Saved Files."
+            "value" : "This only affects Pricovery's temporary download folder. Use it to remove stale run folders without touching Saved Files."
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Esto solo afecta a la carpeta de descargas temporales de Palladium. Úsalo para quitar carpetas obsoletas de ejecuciones sin tocar los archivos guardados."
+            "value" : "Esto solo afecta a la carpeta de descargas temporales de Pricovery. Úsalo para quitar carpetas obsoletas de ejecuciones sin tocar los archivos guardados."
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "これはPalladiumの一時的なダウンロードフォルダにのみ影響します。保存されたファイルに触れずに古い実行フォルダを削除するために使用します。"
+            "value" : "これはPricoveryの一時的なダウンロードフォルダにのみ影響します。保存されたファイルに触れずに古い実行フォルダを削除するために使用します。"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "이는 Palladium의 임시 다운로드 폴더에만 영향을 줍니다. '저장된 파일'을 건드리지 않고 오래된 실행 폴더를 삭제하려면 이 기능을 사용하세요."
+            "value" : "이는 Pricovery의 임시 다운로드 폴더에만 영향을 줍니다. '저장된 파일'을 건드리지 않고 오래된 실행 폴더를 삭제하려면 이 기능을 사용하세요."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "这仅影响 Palladium 的临时下载文件夹。可利用此功能清理过期的运行文件夹，而不会触动已保存的文件。"
+            "value" : "这仅影响 Pricovery 的临时下载文件夹。可利用此功能清理过期的运行文件夹，而不会触动已保存的文件。"
           }
         }
       }
@@ -19123,7 +19123,7 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Saved Files contains downloads you explicitly kept. Clearing this section removes those copies from Palladium storage."
+            "value" : "Saved Files contains downloads you explicitly kept. Clearing this section removes those copies from Pricovery storage."
           }
         },
         "es" : {
@@ -19135,19 +19135,19 @@
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "保存されたファイルには、明示的に保存したダウンロードが含まれています。このセクションをクリアすると、Palladiumストレージからそれらのコピーが削除されます。"
+            "value" : "保存されたファイルには、明示的に保存したダウンロードが含まれています。このセクションをクリアすると、Pricoveryストレージからそれらのコピーが削除されます。"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "'저장된 파일'에는 사용자가 명시적으로 보관한 다운로드 파일이 포함되어 있습니다. 이 섹션을 지우면 Palladium 저장 공간에서 해당 복사본이 제거됩니다."
+            "value" : "'저장된 파일'에는 사용자가 명시적으로 보관한 다운로드 파일이 포함되어 있습니다. 이 섹션을 지우면 Pricovery 저장 공간에서 해당 복사본이 제거됩니다."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "“已保存文件”包含您明确保留的下载内容。清除此部分将从 Palladium 存储空间中移除这些副本。"
+            "value" : "“已保存文件”包含您明确保留的下载内容。清除此部分将从 Pricovery 存储空间中移除这些副本。"
           }
         }
       }
@@ -19158,31 +19158,31 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Palladium Folder"
+            "value" : "Pricovery Folder"
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Carpeta de Palladium"
+            "value" : "Carpeta de Pricovery"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Palladium フォルダ"
+            "value" : "Pricovery フォルダ"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Palladium 폴더"
+            "value" : "Pricovery 폴더"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Palladium 文件夹"
+            "value" : "Pricovery 文件夹"
           }
         }
       }
@@ -19228,31 +19228,31 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Choose a folder in Files, like iCloud Drive. Palladium saves into a Palladium folder inside it. Existing saved files are not moved."
+            "value" : "Choose a folder in Files, like iCloud Drive. Pricovery saves into a Pricovery folder inside it. Existing saved files are not moved."
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Escoge una carpeta en Archivos, como iCloud Drive. Palladium se guarda en una carpeta Palladium dentro de esta. Los archivos guardados existentes no se moverán."
+            "value" : "Escoge una carpeta en Archivos, como iCloud Drive. Pricovery se guarda en una carpeta Pricovery dentro de esta. Los archivos guardados existentes no se moverán."
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "iCloud Driveなどの「ファイル」アプリ内でフォルダを選択してください。Palladiumはその中に「Palladium」フォルダを作成して保存します。既存の保存済みファイルは移動されません。"
+            "value" : "iCloud Driveなどの「ファイル」アプリ内でフォルダを選択してください。Pricoveryはその中に「Pricovery」フォルダを作成して保存します。既存の保存済みファイルは移動されません。"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "iCloud Drive와 같은 '파일' 앱 내의 폴더를 선택하세요. Palladium이 해당 폴더 내부의 Palladium 폴더에 파일을 저장합니다. 기존에 저장된 파일은 이동되지 않습니다."
+            "value" : "iCloud Drive와 같은 '파일' 앱 내의 폴더를 선택하세요. Pricovery이 해당 폴더 내부의 Pricovery 폴더에 파일을 저장합니다. 기존에 저장된 파일은 이동되지 않습니다."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "在“文件”中选择一个文件夹，例如 iCloud 云盘。Palladium 会保存到其中的 Palladium 文件夹内。已保存的现有文件不会被移动。"
+            "value" : "在“文件”中选择一个文件夹，例如 iCloud 云盘。Pricovery 会保存到其中的 Pricovery 文件夹内。已保存的现有文件不会被移动。"
           }
         }
       }
@@ -19263,31 +19263,31 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Use Palladium Folder"
+            "value" : "Use Pricovery Folder"
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Usar carpeta de Palladium"
+            "value" : "Usar carpeta de Pricovery"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Palladium フォルダを使用"
+            "value" : "Pricovery フォルダを使用"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Palladium 폴더 사용"
+            "value" : "Pricovery 폴더 사용"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "使用 Palladium 文件夹"
+            "value" : "使用 Pricovery 文件夹"
           }
         }
       }
@@ -19776,31 +19776,31 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "When enabled, Palladium keeps completed downloads in Palladium/Temp and shows them in the Downloads tab. Saving to Saved Files copies them without removing the temporary originals."
+            "value" : "When enabled, Pricovery keeps completed downloads in Pricovery/Temp and shows them in the Downloads tab. Saving to Saved Files copies them without removing the temporary originals."
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Cuando está activado, Palladium mantiene las descargas completadas en Palladium/Temp y las muestra en la pestaña Descargas. Guardando en Archivos Guardados los copia sin eliminar los originales temporales."
+            "value" : "Cuando está activado, Pricovery mantiene las descargas completadas en Pricovery/Temp y las muestra en la pestaña Descargas. Guardando en Archivos Guardados los copia sin eliminar los originales temporales."
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "有効にすると、Palladiumは完了したダウンロードをPalladium/Tempフォルダに保持し、ダウンロードタブに表示します。Saved Filesへの保存は、一時保存されたオリジナルファイルを削除せずにコピーします。"
+            "value" : "有効にすると、Pricoveryは完了したダウンロードをPricovery/Tempフォルダに保持し、ダウンロードタブに表示します。Saved Filesへの保存は、一時保存されたオリジナルファイルを削除せずにコピーします。"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "활성화하면 완료된 다운로드를 Palladium/Temp에 보관하고 '다운로드' 탭에 표시합니다. '저장된 파일'로 저장하면 임시 원본을 삭제하지 않고 복사합니다."
+            "value" : "활성화하면 완료된 다운로드를 Pricovery/Temp에 보관하고 '다운로드' 탭에 표시합니다. '저장된 파일'로 저장하면 임시 원본을 삭제하지 않고 복사합니다."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "启用该功能后，Palladium 会将已完成的下载内容保留在 Palladium/Temp 文件夹中，并将其显示在“下载”选项卡内。将其保存到“已保存文件”时，系统会进行复制，而不会删除临时的原始文件。"
+            "value" : "启用该功能后，Pricovery 会将已完成的下载内容保留在 Pricovery/Temp 文件夹中，并将其显示在“下载”选项卡内。将其保存到“已保存文件”时，系统会进行复制，而不会删除临时的原始文件。"
           }
         }
       }
@@ -20456,31 +20456,31 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Shows most live yt-dlp, Palladium, and downloader log lines in the main progress label while a download is running."
+            "value" : "Shows most live yt-dlp, Pricovery, and downloader log lines in the main progress label while a download is running."
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Muestra la mayoría de las líneas en vivo de yt-dlp, Palladium y del registro de descargas en la etiqueta de progreso principal mientras se ejecuta una descarga."
+            "value" : "Muestra la mayoría de las líneas en vivo de yt-dlp, Pricovery y del registro de descargas en la etiqueta de progreso principal mientras se ejecuta una descarga."
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "ダウンロードが実行されている間、ほとんどのyt-dlp、Palladium、およびダウンローダーのログ行をメインの進行ラベルに表示します。"
+            "value" : "ダウンロードが実行されている間、ほとんどのyt-dlp、Pricovery、およびダウンローダーのログ行をメインの進行ラベルに表示します。"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "다운로드가 진행되는 동안 실시간 yt-dlp, Palladium 및 다운로더 로그의 대부분을 메인 진행 상태 레이블에 표시합니다."
+            "value" : "다운로드가 진행되는 동안 실시간 yt-dlp, Pricovery 및 다운로더 로그의 대부분을 메인 진행 상태 레이블에 표시합니다."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "在下载进行期间，于主进度标签中显示大部分实时的 yt-dlp、Palladium 及下载器日志行。"
+            "value" : "在下载进行期间，于主进度标签中显示大部分实时的 yt-dlp、Pricovery 及下载器日志行。"
           }
         }
       }
@@ -21640,31 +21640,31 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Palladium is already downloading. Try again when the current download finishes."
+            "value" : "Pricovery is already downloading. Try again when the current download finishes."
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Palladium ya está descargando algo más. Inténtalo de nuevo cuando termine la descarga."
+            "value" : "Pricovery ya está descargando algo más. Inténtalo de nuevo cuando termine la descarga."
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Palladiumは既にダウンロードされています。現在のダウンロードが終了したら、もう一度お試しください。"
+            "value" : "Pricoveryは既にダウンロードされています。現在のダウンロードが終了したら、もう一度お試しください。"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Palladium이 이미 다운로드 중입니다. 현재 다운로드가 완료된 후 다시 시도하세요."
+            "value" : "Pricovery이 이미 다운로드 중입니다. 현재 다운로드가 완료된 후 다시 시도하세요."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Palladium 已在下载中。请在当前下载完成后重试。"
+            "value" : "Pricovery 已在下载中。请在当前下载完成后重试。"
           }
         }
       }
@@ -21675,31 +21675,31 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Download with the selected preset and save destination without opening Palladium."
+            "value" : "Download with the selected preset and save destination without opening Pricovery."
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Descarga con la configuración seleccionada y guardalo sin abrir Palladium."
+            "value" : "Descarga con la configuración seleccionada y guardalo sin abrir Pricovery."
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "選択したプリセットでダウンロードし、Palladiumを開かずに保存します。"
+            "value" : "選択したプリセットでダウンロードし、Pricoveryを開かずに保存します。"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Palladium을 열지 않고 선택한 프리셋과 저장 위치로 다운로드합니다."
+            "value" : "Pricovery을 열지 않고 선택한 프리셋과 저장 위치로 다운로드합니다."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "无需打开 Palladium，使用选定的预设和保存位置进行下载。"
+            "value" : "无需打开 Pricovery，使用选定的预设和保存位置进行下载。"
           }
         }
       }
@@ -21745,31 +21745,31 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Download failed. See background-shortcut.log in Palladium's Logs folder."
+            "value" : "Download failed. See background-shortcut.log in Pricovery's Logs folder."
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "La descarga ha fallado. Vea background-shortcut.log en la carpeta de registros de Palladium."
+            "value" : "La descarga ha fallado. Vea background-shortcut.log en la carpeta de registros de Pricovery."
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "ダウンロードに失敗しました。PalladiumのLogsフォルダのbackground-shortcut.logを参照してください。"
+            "value" : "ダウンロードに失敗しました。PricoveryのLogsフォルダのbackground-shortcut.logを参照してください。"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "다운로드에 실패했습니다. Palladium의 Logs 폴더에서 background-shortcut.log를 확인하세요."
+            "value" : "다운로드에 실패했습니다. Pricovery의 Logs 폴더에서 background-shortcut.log를 확인하세요."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "下载失败。请查看 Palladium 的 Logs 文件夹中的 background-shortcut.log。"
+            "value" : "下载失败。请查看 Pricovery 的 Logs 文件夹中的 background-shortcut.log。"
           }
         }
       }
@@ -21815,37 +21815,37 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Image downloads need Palladium open. Use Start Download instead."
+            "value" : "Image downloads need Pricovery open. Use Start Download instead."
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Las descargas de imagen necesitan Palladium abierto. Usa Empezar descarga en su lugar."
+            "value" : "Las descargas de imagen necesitan Pricovery abierto. Usa Empezar descarga en su lugar."
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "画像のダウンロードにはPalladiumが開いている必要があります。代わりにダウンロードを開始してください。"
+            "value" : "画像のダウンロードにはPricoveryが開いている必要があります。代わりにダウンロードを開始してください。"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "이미지 다운로드는 Palladium이 열려 있어야 합니다. 대신 '다운로드 시작'을 사용하세요."
+            "value" : "이미지 다운로드는 Pricovery이 열려 있어야 합니다. 대신 '다운로드 시작'을 사용하세요."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "下载图片需要打开 Palladium。请改用“开始下载”。"
+            "value" : "下载图片需要打开 Pricovery。请改用“开始下载”。"
           }
         }
       }
     },
     "shortcuts.background_download.title" : {
-      "comment" : "Title of the shortcut action that downloads without opening Palladium.",
+      "comment" : "Title of the shortcut action that downloads without opening Pricovery.",
       "localizations" : {
         "en" : {
           "stringUnit" : {
@@ -21918,31 +21918,31 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Another download or package task is already running. Palladium filled in the shortcut URL, but you need to start it again after the current task finishes."
+            "value" : "Another download or package task is already running. Pricovery filled in the shortcut URL, but you need to start it again after the current task finishes."
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Otra descarga o tarea de un paquete se está ejecutando. Palladium rellenó el acceso directo URL, pero necesitas empezarlo de nuevo después de que la tarea actual termine."
+            "value" : "Otra descarga o tarea de un paquete se está ejecutando. Pricovery rellenó el acceso directo URL, pero necesitas empezarlo de nuevo después de que la tarea actual termine."
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "別のダウンロードまたはパッケージタスクが既に実行されています。 ショートカットURLに記入されたPalladium ですが、現在のタスクが完了した後に再度起動する必要があります。"
+            "value" : "別のダウンロードまたはパッケージタスクが既に実行されています。 ショートカットURLに記入されたPricovery ですが、現在のタスクが完了した後に再度起動する必要があります。"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "다른 다운로드 또는 패키지 작업이 이미 실행 중입니다. Palladium에 단축어 URL이 입력되었지만, 현재 작업이 완료된 후 다시 시작해야 합니다."
+            "value" : "다른 다운로드 또는 패키지 작업이 이미 실행 중입니다. Pricovery에 단축어 URL이 입력되었지만, 현재 작업이 완료된 후 다시 시작해야 합니다."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "已有其他下载或安装任务正在运行。Palladium 已填入快捷方式 URL，但您需要在当前任务完成后重新启动它。"
+            "value" : "已有其他下载或安装任务正在运行。Pricovery 已填入快捷方式 URL，但您需要在当前任务完成后重新启动它。"
           }
         }
       }
@@ -22088,31 +22088,31 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Open Palladium and start a download with the selected preset and save destination."
+            "value" : "Open Pricovery and start a download with the selected preset and save destination."
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Abrir Palladium y empezar una descarga con los preajustes seleccionados y guardar destino."
+            "value" : "Abrir Pricovery y empezar una descarga con los preajustes seleccionados y guardar destino."
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Palladium を開き、選択したプリセットでダウンロードを開始し、保存先を保存します。"
+            "value" : "Pricovery を開き、選択したプリセットでダウンロードを開始し、保存先を保存します。"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Palladium을 열고 선택한 프리셋 및 저장 위치로 다운로드를 시작합니다."
+            "value" : "Pricovery을 열고 선택한 프리셋 및 저장 위치로 다운로드를 시작합니다."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "打开 Palladium，使用选定的预设和保存位置开始下载。"
+            "value" : "打开 Pricovery，使用选定的预设和保存位置开始下载。"
           }
         }
       }
@@ -22122,31 +22122,31 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Opening Palladium to start the download."
+            "value" : "Opening Pricovery to start the download."
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Abriendo Palladium para empezar la descarga."
+            "value" : "Abriendo Pricovery para empezar la descarga."
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Palladium を開いてダウンロードを開始します。"
+            "value" : "Pricovery を開いてダウンロードを開始します。"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "다운로드를 시작하기 위해 Palladium을 여는 중입니다."
+            "value" : "다운로드를 시작하기 위해 Pricovery을 여는 중입니다."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "打开 Palladium 以开始下载。"
+            "value" : "打开 Pricovery 以开始下载。"
           }
         }
       }
@@ -22190,31 +22190,31 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Shortcut URL loaded into Palladium."
+            "value" : "Shortcut URL loaded into Pricovery."
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Acceso directo URL cargado a Palladium."
+            "value" : "Acceso directo URL cargado a Pricovery."
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Palladiumに読み込まれたショートカットURL。"
+            "value" : "Pricoveryに読み込まれたショートカットURL。"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "단축어 URL을 Palladium에 불러왔습니다."
+            "value" : "단축어 URL을 Pricovery에 불러왔습니다."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "快捷方式 URL 已加载到 Palladium 中。"
+            "value" : "快捷方式 URL 已加载到 Pricovery 中。"
           }
         }
       }
@@ -22326,31 +22326,31 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "This removes everything in Palladium/Documents/Temp, including old run folders."
+            "value" : "This removes everything in Pricovery/Documents/Temp, including old run folders."
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Esto elimina todo en Palladium/Documents/Temp, incluyendo antiguas carpetas de ejecución."
+            "value" : "Esto elimina todo en Pricovery/Documents/Temp, incluyendo antiguas carpetas de ejecución."
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "これは古いランフォルダを含むPalladium/Documents/Tempのすべてを削除します。"
+            "value" : "これは古いランフォルダを含むPricovery/Documents/Tempのすべてを削除します。"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "이전 실행 폴더를 포함하여 Palladium/Documents/Temp의 모든 항목이 삭제됩니다."
+            "value" : "이전 실행 폴더를 포함하여 Pricovery/Documents/Temp의 모든 항목이 삭제됩니다."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "这将删除 Palladium/Documents/Temp 中的所有内容，包括旧的运行文件夹。"
+            "value" : "这将删除 Pricovery/Documents/Temp 中的所有内容，包括旧的运行文件夹。"
           }
         }
       }
@@ -22429,31 +22429,31 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "This removes everything in Palladium/Documents/Saved."
+            "value" : "This removes everything in Pricovery/Documents/Saved."
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Esto elimina todo en Palladium/Documents/Saved."
+            "value" : "Esto elimina todo en Pricovery/Documents/Saved."
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "これは、Palladium/Documents/Savedのすべてを削除します。"
+            "value" : "これは、Pricovery/Documents/Savedのすべてを削除します。"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Palladium/Documents/Saved의 모든 항목이 삭제됩니다."
+            "value" : "Pricovery/Documents/Saved의 모든 항목이 삭제됩니다."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "这将删除 Palladium/Documents/Saved 中的所有内容。"
+            "value" : "这将删除 Pricovery/Documents/Saved 中的所有内容。"
           }
         }
       }
@@ -23854,35 +23854,35 @@
       }
     },
     "tab.downloads" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Downloads"
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Library"
           }
         },
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Descargas"
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Biblioteca"
           }
         },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "ダウンロード済"
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ライブラリ"
           }
         },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "다운로드"
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "보관함"
           }
         },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "下载项"
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "媒体库"
           }
         }
       }

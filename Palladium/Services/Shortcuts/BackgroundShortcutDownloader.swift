@@ -503,7 +503,7 @@ private final class BackgroundShortcutLogWriter {
     private let fileURL = URL.documentsDirectory
         .appendingPathComponent("Logs", isDirectory: true)
         .appendingPathComponent("background-shortcut.log")
-    private let queue = DispatchQueue(label: "com.tfourj.Palladium.background-shortcut-log")
+    private let queue = DispatchQueue(label: "com.diddian.pricovery.background-shortcut-log")
 
     func startSession() {
         let header = "\n===== \(Date().formatted(.iso8601)) =====\n"

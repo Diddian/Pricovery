@@ -14,7 +14,7 @@ final class SavedDownloadLocationStore {
     static let shared = SavedDownloadLocationStore()
     static let bookmarkKey = "palladium.savedDownloads.locationBookmark"
     static let folderNameKey = "palladium.savedDownloads.locationName"
-    static let customSubfolderName = "Palladium"
+    static let customSubfolderName = "Pricovery"
 
     private(set) var state: State = .appFolder
     private(set) var directoryURL: URL
@@ -35,7 +35,7 @@ final class SavedDownloadLocationStore {
         state != .appFolder
     }
 
-    /// Short path shown in storage settings, such as "Documents/Saved" or "iCloud Folder/Palladium".
+    /// Short path shown in storage settings, such as "Documents/Saved" or "iCloud Folder/Pricovery".
     var displayPath: String {
         switch state {
         case .appFolder, .unavailable:

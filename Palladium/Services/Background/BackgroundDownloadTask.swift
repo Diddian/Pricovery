@@ -13,7 +13,7 @@ final class BackgroundDownloadTask {
 
     /// Built from the running bundle identifier, which the scheduler requires as a prefix. Sideloading tools that
     /// append a suffix to it need a matching entry in Info.plist's permitted identifiers.
-    private static let identifierPrefix = "\(Bundle.main.bundleIdentifier ?? "com.tfourj.Palladium").download."
+    private static let identifierPrefix = "\(Bundle.main.bundleIdentifier ?? "com.diddian.pricovery").download."
     /// Time to wait before ending the task so the next queued download can reuse it.
     private static let queueGracePeriod: Duration = .seconds(10)
     /// yt-dlp reports 100% for each stream and side file, and the system shows a full bar as finished.
@@ -369,7 +369,7 @@ final class BackgroundDownloadTask {
     }
 
     private func beginLegacyTask() {
-        legacyTaskID = UIApplication.shared.beginBackgroundTask(withName: "Palladium download") { [weak self] in
+        legacyTaskID = UIApplication.shared.beginBackgroundTask(withName: "Pricovery download") { [weak self] in
             DispatchQueue.main.async {
                 guard let self, self.legacyTaskID != .invalid else { return }
                 self.log("[palladium] background time expired; pausing until the app returns\n")
