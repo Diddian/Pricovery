@@ -3,10 +3,15 @@ import ast
 import pathlib
 import unittest
 import urllib.parse
+import contextlib
+import io
+import json
+import os
+import tempfile
 
 SOURCE = pathlib.Path(__file__).resolve().parents[2] / "Palladium/Services/Python/palladium_ytdlp/ytdlp.py"
 tree = ast.parse(SOURCE.read_text())
-functions = [x for x in tree.body if isinstance(x, ast.FunctionDef) and (x.name.startswith("_discover_") or x.name == "_preview_thumbnail_url")]
+functions = [x for x in tree.body if isinstance(x, ast.FunctionDef) and (x.name.startswith("_discover_") or x.name in ("_preview_thumbnail_url", "pricovery_discover"))]
 scope = {"urllib": urllib}
 exec(compile(ast.Module(body=functions, type_ignores=[]), str(SOURCE), "exec"), scope)
 
@@ -24,6 +29,10 @@ class DiscoveryTests(unittest.TestCase):
         rows = scope["_discover_rows"]({"entries": [{"url":"https://example.org/reel/1","width":720,"height":1280}]})
         self.assertEqual((rows[0]["width"], rows[0]["height"]), (720, 1280))
 
+    def test_metadata_tags_preserved(self):
+        rows = scope["_discover_rows"]({"entries": [{"url":"https://example.org/science","tags":["astronomy", "physics"],"categories":["education"]}]})
+        self.assertEqual(rows[0]["tags"], ["astronomy", "physics", "education"])
+
     def test_rejects_credentials_and_non_http(self):
         for value in ["file:///tmp/private", "https://user:pass@example.org", "data:text/html,hi"]:
             self.assertEqual(scope["_discover_http_url"](value), "")
@@ -36,6 +45,30 @@ class DiscoveryTests(unittest.TestCase):
         ]
         self.assertEqual(scope["_discover_playable"]({"formats": formats}), "https://example.org/ok.mp4")
         self.assertEqual(scope["_discover_playable"]({"formats": formats[1:]}), "")
+
+    def test_explicit_cookie_file_only(self):
+        calls = []
+        class FakeDL:
+            def __init__(self, options):
+                calls.append(options)
+            def __enter__(self):
+                return self
+            def __exit__(self, *args):
+                return False
+            def extract_info(self, url, download=False):
+                return {"webpage_url": url, "title": "Synthetic media"}
+        class FakeModule:
+            YoutubeDL = FakeDL
+        scope.update(os=os, json=json, contextlib=contextlib, TailBuffer=io.StringIO,
+                     import_yt_dlp_with_plugins=lambda: FakeModule,
+                     runtime_default_options=lambda: {}, embedded_quickjs=contextlib.nullcontext)
+        with tempfile.NamedTemporaryFile() as cookie:
+            json.loads(scope["pricovery_discover"]("https://example.org", False, cookie.name))
+            self.assertEqual(calls[-1]["cookiefile"], cookie.name)
+            json.loads(scope["pricovery_discover"]("https://example.org", False))
+            self.assertNotIn("cookiefile", calls[-1])
+            json.loads(scope["pricovery_discover"]("https://example.org", False, cookie.name + ".missing"))
+            self.assertNotIn("cookiefile", calls[-1])
 
 if __name__ == "__main__":
     unittest.main()

@@ -1215,7 +1215,8 @@ def _discover_rows(info, fallback="", limit=30):
         rows.append({"url": page, "title": str(entry.get("title") or page),
                      "thumbnail": _discover_http_url(_preview_thumbnail_url(entry)),
                      "width": entry.get("width") if isinstance(entry.get("width"), int) else None,
-                     "height": entry.get("height") if isinstance(entry.get("height"), int) else None})
+                     "height": entry.get("height") if isinstance(entry.get("height"), int) else None,
+                     "tags": [str(tag)[:60] for tag in (list(entry.get("tags") or []) + list(entry.get("categories") or []))[:24]]})
         if len(rows) >= limit:
             break
     return rows
@@ -1238,7 +1239,7 @@ def _discover_playable(info):
     return ""
 
 
-def pricovery_discover(value, resolve=False):
+def pricovery_discover(value, resolve=False, cookie_file_path=""):
     """Enumerate public source links or resolve a single direct playback URL."""
     try:
         value = _discover_http_url(value)
@@ -1253,6 +1254,8 @@ def pricovery_discover(value, resolve=False):
             "extract_flat": False if resolve else "in_playlist",
             "format": "best[ext=mp4]/best",
         }
+        if cookie_file_path and os.path.isfile(cookie_file_path):
+            options["cookiefile"] = cookie_file_path
         output = TailBuffer()
         with contextlib.redirect_stdout(output), contextlib.redirect_stderr(output):
             with embedded_quickjs(), yt_dlp.YoutubeDL(options) as downloader:

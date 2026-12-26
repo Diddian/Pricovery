@@ -133,3 +133,7 @@ Help translate Palladium on [Crowdin](https://crowdin.com/project/palladium).
 This project is licensed under the GPLv3 - see the [License](LICENSE) file for details.
 
 Pricovery's mixed feed prefers portrait content by default, using available dimensions and short/reel URL hints; landscape content remains available.
+
+Named feed profiles keep distinct persistent WebKit sessions and selected sources. Enable session extraction for a source after signing in via the browser. Refresh mixes sources incrementally; authenticated recommendations remain site-dependent. No credentials, account names, or session data are uploaded or synced by Pricovery.
+
+Each profile also has manual interest tags and a local positive/negative tag map. More/Less feedback trains only Pricovery, not third-party accounts.
