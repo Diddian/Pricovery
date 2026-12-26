@@ -16,6 +16,7 @@ with zipfile.ZipFile(ipa) as archive:
         "CFBundleIdentifier": "com.diddian.pricovery",
     }.items():
         assert app.get(key) == expected, (key, app.get(key))
+    assert {"UIInterfaceOrientationLandscapeLeft", "UIInterfaceOrientationLandscapeRight", "UIInterfaceOrientationPortrait"} <= set(app["UISupportedInterfaceOrientations"])
     assert ipa.name.startswith("Pricovery-")
     assert archive.getinfo(root + "Pricovery").file_size > 0
     assert archive.getinfo(root + "Assets.car").file_size > 0

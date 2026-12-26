@@ -11,7 +11,7 @@ on:
       - "build_ipa.sh"
       - "scripts/**"
   push:
-    branches: [main]
+    branches: [main, discover]
     tags: ["*"]
     paths:
       - ".github/workflows/build_ipa.yml"
@@ -239,6 +239,9 @@ jobs:
     - name: Show Swift Version
       run: swift --version
 
+    - name: Test short video routing
+      run: python3 scripts/test_short_routes.py
+
     - name: Make script executable
       run: chmod +x build_ipa.sh
 
@@ -250,6 +253,6 @@ jobs:
     - name: Upload IPA artifact
       uses: actions/upload-artifact@v4
       with:
-        name: Pricovery-Build-1
+        name: Pricovery-Build-2
         path: build/Pricovery-*.ipa
         if-no-files-found: error

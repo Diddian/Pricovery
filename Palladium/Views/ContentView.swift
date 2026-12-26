@@ -1031,6 +1031,29 @@ private enum PricoverySessions {
     static func remove(_ file: URL?) { if let file { try? FileManager.default.removeItem(at: file) } }
 }
 
+private struct ShortDestination: Identifiable {
+    let name: String
+    let address: String
+    var id: String { address }
+    static func match(_ url: URL) -> Self? {
+        guard url.path.isEmpty || url.path == "/", url.query == nil, url.fragment == nil,
+              url.port == nil, url.user == nil, url.password == nil else { return nil }
+        switch url.host?.lowercased() {
+        case "www.youtube.com", "youtube.com", "m.youtube.com":
+            return Self(name: "YouTube Shorts", address: "https://www.youtube.com/shorts/")
+        case "instagram.com", "www.instagram.com":
+            return Self(name: "Instagram Reels", address: "https://www.instagram.com/reels/")
+        case "facebook.com", "www.facebook.com", "m.facebook.com":
+            return Self(name: "Facebook Reels", address: "https://www.facebook.com/reel/")
+        case "tiktok.com", "www.tiktok.com", "m.tiktok.com":
+            return Self(name: "TikTok For You", address: "https://www.tiktok.com/foryou")
+        case "snapchat.com", "www.snapchat.com":
+            return Self(name: "Snapchat Spotlight", address: "https://www.snapchat.com/spotlight")
+        default: return nil
+        }
+    }
+}
+
 private struct PricoveryClip: Codable, Identifiable, Hashable {
     let url: String
     let title: String
@@ -1177,7 +1200,56 @@ private final class PricoveryFeedModel: ObservableObject {
     private var discoveryTask: Task<Void, Never>?
     private var playbackTask: Task<Void, Never>?
     private var generation = UUID()
+    private var startupTask: Task<Void, Never>?
+    @Published var waitingID: String?
+    @Published var failedID: String?
+    @Published var pausedID: String?
     private var activeID: String?
+    func togglePlayback(_ clip: PricoveryClip) {
+        guard enabled, selected == clip.id else { return }
+        if let player = players[clip.id], player.status != .failed, player.currentItem?.status != .failed {
+            if player.timeControlStatus == .playing {
+                pausedID = clip.id
+                player.pause()
+            } else {
+                if let item = player.currentItem, item.duration.isNumeric && player.currentTime() >= item.duration {
+                    player.seek(to: .zero)
+                }
+                pausedID = nil
+                player.play()
+                monitorStart(clip.id)
+            }
+        } else {
+            stop()
+            players.removeValue(forKey: clip.id)
+            activate(clip.id)
+        }
+    }
+    private func monitorStart(_ id: String) {
+        startupTask?.cancel()
+        waitingID = id
+        startupTask = Task { [weak self] in
+            for _ in 0..<80 {
+                do { try await Task.sleep(nanoseconds: 250_000_000) } catch { return }
+                guard let self, self.activeID == id else { return }
+                if let player = self.players[id] {
+                    if player.status == .failed || player.currentItem?.status == .failed { break }
+                    if player.timeControlStatus == .playing || self.pausedID == id {
+                        self.waitingID = nil
+                        return
+                    }
+                }
+            }
+            self?.failPlayback(id)
+        }
+    }
+    func failPlayback(_ id: String) {
+        guard activeID == id else { return }
+        stop()
+        players.removeValue(forKey: id)
+        failedID = id
+        message = "Couldn’t start video. Retry or use the website player."
+    }
     private var enabled = false
     private var source: URL?
     private let prefs = UserDefaults.standard
@@ -1263,6 +1335,10 @@ private final class PricoveryFeedModel: ObservableObject {
         var direct = PricoveryClip(url: url.absoluteString, title: url.lastPathComponent, thumbnail: nil)
         direct.accountSource = url.absoluteString
         if direct.isImage { return [direct] }
+        if ["mp4", "m4v", "mov", "m3u8"].contains(url.pathExtension.lowercased()) {
+            direct.kind = "directVideo"
+            return [direct]
+        }
         let extractScore = prefs.integer(forKey: key(url, "extractor"))
         let galleryScore = prefs.integer(forKey: key(url, "gallery"))
         // A prior browser success must not permanently suppress future extraction attempts.
@@ -1333,6 +1409,9 @@ private final class PricoveryFeedModel: ObservableObject {
         if value { activate(selected) } else { stop() }
     }
     func stop() {
+        startupTask?.cancel()
+        waitingID = nil
+        pausedID = nil
         playbackTask?.cancel()
         playbackTask = nil
         for player in players.values { player.pause(); player.cancelPendingPrerolls() }
@@ -1343,12 +1422,14 @@ private final class PricoveryFeedModel: ObservableObject {
         if activeID == id { return }
         stop()
         activeID = id
+        failedID = nil
         message = ""
         let next = index + 1 < clips.count ? clips[index + 1] : nil
         let retain = Set([id, next?.id].compactMap { $0 })
         players = players.filter { retain.contains($0.key) }
         images = images.filter { retain.contains($0.key) }
         let current = clips[index]
+        if !current.isImage { monitorStart(id) }
         let started = Date()
         let wasWarm = players[id] != nil || images[id] != nil
         playbackTask = Task {
@@ -1356,6 +1437,9 @@ private final class PricoveryFeedModel: ObservableObject {
             else if let player = await prepare(current, active: true), !Task.isCancelled, activeID == id {
                 player.cancelPendingPrerolls()
                 player.play()
+            } else if !Task.isCancelled && activeID == id {
+                failPlayback(id)
+                return
             }
             guard !Task.isCancelled, activeID == id else { return }
             let ms = Int(Date().timeIntervalSince(started) * 1000)
@@ -1431,6 +1515,8 @@ private struct PricoveryFeedView: View {
     let engineBusy: Bool
     let onDownload: (String) -> Void
     @StateObject private var model = PricoveryFeedModel()
+    @Environment(\.verticalSizeClass) private var verticalSize
+    private var landscape: Bool { verticalSize == .compact }
     @State private var address = ""
     @AppStorage("pricovery.preferVertical") private var preferVertical = true
     @State private var showBrowser = false
@@ -1438,9 +1524,60 @@ private struct PricoveryFeedView: View {
     @State private var pendingBrowse: URL?
     @Environment(\.scenePhase) private var phase
     @State private var showAddress = false
+    @State private var suggestion: ShortDestination?
+    @AppStorage("pricovery.suggestShorts.v2") private var suggested = false
+    private func offerFeed(_ url: URL) {
+        address = url.absoluteString
+        suggestion = ShortDestination.match(url)
+    }
     private func submitSource() {
-        if PricoveryFeedModel.sourceInputURL(address) != nil && !engineBusy { showAddress = false }
+        if let url = PricoveryFeedModel.sourceInputURL(address), !engineBusy {
+            showAddress = false
+            if ShortDestination.match(url) != nil { offerFeed(url); return }
+        }
         model.discover(address, busy: engineBusy)
+    }
+    @ViewBuilder private func media(_ clip: PricoveryClip) -> some View {
+        ZStack {
+            if let image = model.images[clip.id] {
+                PricoveryImageSurface(image: image).allowsHitTesting(false)
+            } else if let player = model.players[clip.id] {
+                if landscape {
+                    VideoPlayer(player: player)
+                } else {
+                    PricoveryPlayerSurface(player: player)
+                        .contentShape(Rectangle())
+                        .onTapGesture { model.togglePlayback(clip) }
+                        .onReceive(NotificationCenter.default.publisher(for: AVPlayerItem.didPlayToEndTimeNotification, object: player.currentItem)) { _ in
+                            if model.selected == clip.id { model.pausedID = clip.id }
+                        }
+                }
+            } else if let thumbnail = clip.thumbnail, let u = PricoveryFeedModel.webURL(thumbnail) {
+                AsyncImage(url: u) { image in image.resizable().scaledToFit() }
+                    placeholder: { ProgressView().tint(.white) }
+            }
+            if model.selected == clip.id && !clip.isImage {
+                if model.failedID == clip.id {
+                    HStack {
+                        Button("Retry") { model.togglePlayback(clip) }
+                        Button("Play on website") {
+                            if let url = PricoveryFeedModel.webURL(clip.sourceURL) { model.openBrowser(url) }
+                        }
+                    }.buttonStyle(.borderedProminent).padding(8).background(.thinMaterial, in: Capsule())
+                } else if model.waitingID == clip.id {
+                    VStack {
+                        ProgressView().tint(.white)
+                        Button("Play on website") {
+                            if let url = PricoveryFeedModel.webURL(clip.sourceURL) { model.openBrowser(url) }
+                        }
+                    }.padding().background(.thinMaterial, in: RoundedRectangle(cornerRadius: 16))
+                } else if model.players[clip.id] == nil || (!landscape && model.pausedID == clip.id) {
+                    Button { model.togglePlayback(clip) } label: {
+                        Image(systemName: "play.circle.fill").font(.system(size: 60)).foregroundStyle(.white)
+                    }.accessibilityLabel("Play video")
+                }
+            }
+        }
     }
     private var feedHeader: some View {
         VStack(spacing: 0) {
@@ -1518,20 +1655,9 @@ private struct PricoveryFeedView: View {
                             ForEach(model.clips) { clip in
                                 ZStack(alignment: .bottomLeading) {
                                     Rectangle().fill(.black)
-                                    if let image = model.images[clip.id] {
-                                        PricoveryImageSurface(image: image).allowsHitTesting(false)
-                                    } else if let player = model.players[clip.id] {
-                                        PricoveryPlayerSurface(player: player)
-                                            .onTapGesture {
-                                                if player.timeControlStatus == .playing { player.pause() }
-                                                else { player.play() }
-                                            }
-                                    } else if let thumbnail = clip.thumbnail, let u = PricoveryFeedModel.webURL(thumbnail) {
-                                        AsyncImage(url: u) { image in image.resizable().scaledToFit() }
-                                            placeholder: { ProgressView().tint(.white) }
-                                    } else {
-                                        Image(systemName: "play.rectangle").font(.system(size: 54)).foregroundStyle(.white.opacity(0.35)).frame(maxWidth: .infinity, maxHeight: .infinity)
-                                    }
+                                    media(clip)
+                                        .frame(width: proxy.size.width, height: proxy.size.height, alignment: .center)
+                                    if !landscape || model.failedID == clip.id {
                                     LinearGradient(colors: [.clear, .black.opacity(0.85)], startPoint: .center, endPoint: .bottom).allowsHitTesting(false)
                                     HStack(alignment: .bottom) {
                                         VStack(alignment: .leading, spacing: 6) {
@@ -1551,6 +1677,7 @@ private struct PricoveryFeedView: View {
                                             Button { onDownload(clip.sourceURL) } label: { Image(systemName: "arrow.down.circle").font(.title2) }.accessibilityLabel("Open download options")
                                         }.buttonStyle(.plain)
                                     }.foregroundStyle(.white).padding(20)
+                                    }
                                 }.frame(width: proxy.size.width, height: proxy.size.height).clipped().id(clip.id)
                             }
                         }.scrollTargetLayout()
@@ -1559,16 +1686,19 @@ private struct PricoveryFeedView: View {
                 }
             }
 
-            feedHeader
+            if !landscape || model.clips.isEmpty { feedHeader }
         }
+        .toolbar(landscape && !model.clips.isEmpty ? .hidden : .automatic, for: .tabBar)
+        .statusBarHidden(landscape && !model.clips.isEmpty)
+        .ignoresSafeArea(.container, edges: landscape && !model.clips.isEmpty ? .all : [])
         .environment(\.colorScheme, .dark)
         .onChange(of: model.loading) { _, busy in if busy { showAddress = false } }
         .onChange(of: preferVertical) { _, value in model.preferVertical = value }
-        .onChange(of: model.selected) { _, id in if !engineBusy { model.activate(id) } }
+        .onChange(of: model.selected) { _, id in if !engineBusy, let id { model.activate(id) } }
         .onChange(of: model.browserURL) { _, url in if url != nil { showBrowser = true } }
         .onChange(of: engineBusy) { _, busy in
             model.setEnabled(!busy && phase == .active && !showBrowser && !showProfiles)
-            if !busy && model.clips.isEmpty && !model.activeProfile.sources.isEmpty && !showBrowser && !showProfiles { model.refresh(busy: false) }
+            if !busy && suggestion == nil && model.clips.isEmpty && !model.activeProfile.sources.isEmpty && !showBrowser && !showProfiles { model.refresh(busy: false) }
         }
         .onChange(of: phase) { _, value in model.setEnabled(value == .active && !engineBusy && !showBrowser && !showProfiles) }
         .onChange(of: showBrowser) { _, open in model.setEnabled(!open && !engineBusy && phase == .active && !showProfiles) }
@@ -1577,7 +1707,21 @@ private struct PricoveryFeedView: View {
         .onAppear {
             model.preferVertical = preferVertical
             model.setEnabled(!engineBusy && phase == .active && !showBrowser && !showProfiles)
-            if model.clips.isEmpty && !model.activeProfile.sources.isEmpty { model.refresh(busy: engineBusy) }
+            if !suggested, let first = model.activeProfile.sources.first,
+               let url = PricoveryFeedModel.webURL(first.url), ShortDestination.match(url) != nil {
+                suggested = true
+                offerFeed(url)
+            } else if model.clips.isEmpty && !model.activeProfile.sources.isEmpty { model.refresh(busy: engineBusy) }
+        }
+        .alert(item: $suggestion) { choice in
+            Alert(title: Text("Open \(choice.name)?"),
+                  message: Text("Watch the site's feed in Pricovery or keep using the mixed feed. The site may require sign-in."),
+                  primaryButton: .default(Text("Open \(choice.name)")) {
+                      if let url = URL(string: choice.address) { model.openBrowser(url) }
+                  },
+                  secondaryButton: .cancel(Text("Use mixed feed")) {
+                      model.discover(address, busy: engineBusy)
+                  })
         }
         .sheet(isPresented: $showProfiles, onDismiss: {
             if let url = pendingBrowse { pendingBrowse = nil; model.openBrowser(url); showBrowser = true }
@@ -1585,7 +1729,10 @@ private struct PricoveryFeedView: View {
         }) {
             PricoveryProfileSheet(model: model) { url in pendingBrowse = url; showProfiles = false }
         }
-        .sheet(isPresented: $showBrowser, onDismiss: { model.browserURL = nil }) {
+        .fullScreenCover(isPresented: $showBrowser, onDismiss: {
+            model.browserURL = nil
+            if model.clips.isEmpty && !model.activeProfile.sources.isEmpty { model.refresh(busy: engineBusy) }
+        }) {
             if let url = model.browserURL {
                 PricoveryBrowserView(url: url, profileID: model.profileID) { links in
                     model.appendBrowserLinks(links)
@@ -1626,6 +1773,30 @@ private struct PricoveryBrowserView: View {
         self.onCollect = onCollect
         let config = WKWebViewConfiguration()
         config.websiteDataStore = PricoverySessions.store(profileID: profileID)
+        config.allowsInlineMediaPlayback = true
+        config.mediaTypesRequiringUserActionForPlayback = []
+        let playback = """
+        (() => {
+          const attempted = new WeakSet();
+          function start() {
+            if (document.hidden) return;
+            const candidate = [...document.querySelectorAll('video')].filter(v => {
+              const r = v.getBoundingClientRect();
+              return r.width > 140 && r.height > 100 && r.top < innerHeight && r.bottom > 0;
+            }).sort((a,b) => b.clientWidth*b.clientHeight - a.clientWidth*a.clientHeight)[0];
+            if (!candidate || attempted.has(candidate) || !candidate.paused) return;
+            attempted.add(candidate);
+            candidate.playsInline = true;
+            candidate.muted = true;
+            candidate.controls = true;
+            candidate.play().catch(() => { candidate.controls = true; });
+          }
+          document.addEventListener('loadedmetadata', start, true);
+          window.addEventListener('load', start);
+          start();
+        })();
+        """
+        config.userContentController.addUserScript(WKUserScript(source: playback, injectionTime: .atDocumentEnd, forMainFrameOnly: true))
         _web = State(initialValue: WKWebView(frame: .zero, configuration: config))
     }
     var body: some View {
@@ -1634,7 +1805,7 @@ private struct PricoveryBrowserView: View {
                 PricoveryWebSurface(web: web, url: url)
                 if scanned { Text("No candidate media on this page. Navigate to a media page or playlist.").font(.footnote).padding(8) }
             }
-            .navigationTitle("Browse")
+            .navigationTitle(url.host ?? "Browse")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Close") { dismiss() } }
@@ -1785,6 +1956,11 @@ private struct PricoveryProfileSheet: View {
                         VStack(alignment: .leading, spacing: 12) {
                             Text(URL(string: source.url)?.host ?? source.url).font(.headline)
                             Text(source.url).font(.caption).foregroundStyle(.secondary).lineLimit(2)
+                            if let root = PricoveryFeedModel.webURL(source.url), let choice = ShortDestination.match(root) {
+                                Button("Open \(choice.name)") {
+                                    if let url = URL(string: choice.address) { onBrowse(url) }
+                                }.buttonStyle(.borderless)
+                            }
                             Toggle("Use signed-in session for extraction", isOn: Binding(
                                 get: { model.isSessionEnabled(source.url) },
                                 set: { model.setSession($0, source: source) }
