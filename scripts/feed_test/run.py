@@ -1,0 +1,79 @@
+"""Run an isolated iOS feed model against local HTTP media with byte ranges."""
+from pathlib import Path
+import base64, json, platform, plistlib, re, subprocess, tempfile, threading, time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+here = Path(__file__).resolve().parent
+fixtures = {k:base64.b64decode(v) for k,v in json.loads((here / "media.json").read_text()).items()}
+
+class Handler(BaseHTTPRequestHandler):
+    def do_HEAD(self):
+        self.serve(False)
+    def do_GET(self):
+        self.serve(True)
+    def serve(self, body):
+        if self.path == '/slow.mp4':
+            time.sleep(1)
+        key = self.path.rsplit('.',1)[-1]
+        if self.path == '/invalid.mp4':
+            key = 'html'
+        data = fixtures[key]
+        request = re.fullmatch(r'bytes=(\d+)-(\d*)', self.headers.get("Range",""))
+        start, end = 0, len(data)-1
+        if request:
+            start = int(request[1])
+            end = min(end, int(request[2] or end))
+            if start > end:
+                self.send_error(416)
+                return
+        self.send_response(206 if request else 200)
+        if request:
+            self.send_header('Content-Range',f'bytes {start}-{end}/{len(data)}')
+        self.send_header('Accept-Ranges','bytes')
+        self.send_header('Content-Type',{'mp4':'video/mp4','html':'text/html'}.get(key,'image/'+key))
+        self.send_header('Content-Length',str(end-start+1))
+        self.end_headers()
+        if body:
+            self.wfile.write(data[start:end+1])
+
+def cmd(*args):
+    return subprocess.check_output(args, text=True).strip()
+
+def run():
+    sim = ('xcrun','simctl')
+    devices = json.loads(cmd(*sim,'list','devices','available','-j'))['devices']
+    candidates = [(tuple(map(int, key.split('iOS-')[1].split('-'))), d['udid'])
+                  for key, group in devices.items() if 'iOS-' in key
+                  for d in group if d['name'].startswith('iPhone')]
+    version, device = max(candidates)
+    print('Simulator iOS', version, flush=True)
+    with tempfile.TemporaryDirectory() as folder, ThreadingHTTPServer(('127.0.0.1',0),Handler) as server:
+        threading.Thread(target=server.serve_forever,daemon=True).start()
+        app = Path(folder)/'FeedProbe.app'
+        app.mkdir()
+        bundle = 'org.pricovery.qa.feedprobe'
+        (app/'Info.plist').write_bytes(plistlib.dumps(dict(CFBundleIdentifier=bundle,CFBundleName='FeedProbe',
+            CFBundleExecutable='FeedProbe',CFBundlePackageType='APPL',CFBundleVersion='1',CFBundleShortVersionString='1.0',
+            UILaunchScreen={},MinimumOSVersion='17.0',NSAppTransportSecurity={'NSAllowsLocalNetworking':True})))
+        source = (here.parents[1]/'Palladium/Views/ContentView.swift').read_text()
+        probe = Path(folder)/'Probe.swift'
+        probe.write_text((here/'Probe.swift').read_text().replace('PROBEPORT',str(server.server_port))+'\n'+source[source.index('struct PricoverySource:'):])
+        sdk = cmd('xcrun','--sdk','iphonesimulator','--show-sdk-path')
+        cmd('xcrun','swiftc','-parse-as-library','-sdk',sdk,'-target',platform.machine()+'-apple-ios17.0-simulator',str(probe),'-o',str(app/'FeedProbe'))
+        cmd('codesign','--force','--sign','-',str(app))
+        cmd(*sim,'bootstatus',device,'-b')
+        cmd(*sim,'install',device,str(app))
+        home = Path(cmd(*sim,'get_app_container',device,bundle,'data'))
+        verdict = home/'Documents/verdict'
+        verdict.unlink(missing_ok=True)
+        cmd(*sim,'launch','--stdout='+str(home/'Documents/log'),device,bundle)
+        for _ in range(100):
+            if verdict.exists(): break
+            time.sleep(1)
+        log = home/'Documents/log'
+        if log.exists(): print(log.read_text()[-4000:])
+        if not verdict.exists(): raise RuntimeError("Probe stopped without a verdict")
+        print(verdict.read_text())
+        if verdict.read_text() != 'PASS': raise RuntimeError("Device model gate failed")
+if __name__ == '__main__':
+    run()

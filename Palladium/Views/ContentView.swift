@@ -249,7 +249,7 @@ struct ContentView: View {
         let visiblePresets = DownloadOptions.visiblePresets(from: downloadPresetSettings)
         let selectedPreset = Self.loadSelectedPreset(rememberSelection: rememberPreset)
         let shareSheetDownloadMode = Self.loadShareSheetDownloadMode()
-        _urlText = State(initialValue: Self.isDebuggerAttached() ? "https://www.youtube.com/watch?v=jNQXAC9IVRw" : "")
+        _urlText = State(initialValue: "")
         _selectedPreset = State(initialValue: visiblePresets.contains(selectedPreset) ? selectedPreset : (visiblePresets.first ?? .autoVideo))
         _customArgsText = State(initialValue: Self.loadCustomArgs())
         _downloadPresetSettings = State(initialValue: downloadPresetSettings)
@@ -1377,9 +1377,11 @@ private final class PricoveryFeedModel: ObservableObject {
         sampler?.cancel()
         sampler = Task { [weak self] in
             var previous: [Int] = []
-            for _ in 0..<60 {
+            var ticks = 0
+            while !Task.isCancelled {
                 do { try await Task.sleep(nanoseconds: 500_000_000) } catch { return }
                 guard let self, self.activeID == id, let index = self.clips.firstIndex(where: { $0.id == id }) else { return }
+                ticks += 1
                 var depths: [Int] = []
                 var ready = 0
                 for slot in PlaybackPolicy.upcoming(index: index, count: self.clips.count) {
@@ -1393,11 +1395,12 @@ private final class PricoveryFeedModel: ObservableObject {
                     let remaining = item.duration.seconds - position
                     if PlaybackPolicy.buffered(depth, remaining: remaining) { ready += 1 }
                 }
-                if depths != previous {
+                if depths != previous || ticks == 1 {
                     for (slot, ms) in depths.enumerated() { Diagnostics.note("buffer.slot.\(slot + 1).ms", ms) }
                     Diagnostics.note("buffer.ready.count", ready)
                     previous = depths
                 }
+                if ticks >= 60 && !self.validating { return }
             }
         }
     }
@@ -1407,7 +1410,7 @@ private final class PricoveryFeedModel: ObservableObject {
         pump()
     }
     private func pump() {
-        guard enabled, preloadTask == nil, !pending.isEmpty || !pageOffsets.isEmpty else { return }
+        guard enabled, preloadTask == nil, !clips.isEmpty || !pending.isEmpty || !pageOffsets.isEmpty else { return }
         validating = true
         preloadTask = Task(priority: .utility) { [weak self] in
             guard let self else { return }
@@ -1420,6 +1423,21 @@ private final class PricoveryFeedModel: ObservableObject {
             }
             while !Task.isCancelled && self.enabled {
                 let index = self.clips.firstIndex { $0.id == self.selected } ?? -1
+                // Reverse navigation and memory pruning can leave an admitted item cold.
+                if let missing = PlaybackPolicy.upcoming(index: index, count: self.clips.count).first(where: {
+                    let key = self.clips[$0].id
+                    return self.players[key] == nil && self.images[key] == nil
+                }) {
+                    let clip = self.clips[missing]
+                    if clip.isImage { await self.prepareImage(clip, active: false) }
+                    else { _ = await self.prepare(clip, active: false) }
+                    guard !Task.isCancelled else { return }
+                    if self.players[clip.id] == nil && self.images[clip.id] == nil {
+                        self.clips.removeAll { $0.id == clip.id }
+                        Diagnostics.note("preload.expired")
+                    }
+                    continue
+                }
                 guard self.clips.count - index - 1 < PlaybackPolicy.ahead else { break }
                 if self.pending.isEmpty {
                     guard !self.loading, let url = self.pageOffsets.min(by: { a, b in a.value == b.value ? a.key.absoluteString < b.key.absoluteString : a.value < b.value })?.key,
@@ -1509,7 +1527,13 @@ private final class PricoveryFeedModel: ObservableObject {
     private var source: URL?
     private let prefs = UserDefaults.standard
     private static let performanceLog = Logger(subsystem: "Pricovery", category: "performance")
-    private let mediaSession = URLSession(configuration: .ephemeral)
+    private let mediaSession: URLSession = {
+        let config = URLSessionConfiguration.ephemeral
+        config.httpShouldSetCookies = false
+        config.httpCookieStorage = nil
+        config.urlCache = nil
+        return URLSession(configuration: config)
+    }()
     private func key(_ url: URL, _ route: String) -> String {
         "pricovery.route." + profileID.uuidString + "." + (url.host?.lowercased() ?? "unknown") + "." + route
     }
@@ -1777,25 +1801,30 @@ private final class PricoveryFeedModel: ObservableObject {
         let id = clip.id
         guard let item = player.currentItem else { return false }
         var started = false
-        for _ in 0..<(active ? 48 : 32) {
+        for _ in 0..<48 {
             guard !Task.isCancelled, enabled, !active || activeID == id else { return false }
             if item.status == .failed || player.status == .failed {
                 Diagnostics.note("player.error", (item.error as NSError?)?.code ?? -1)
                 return false
             }
             if item.status == .readyToPlay && player.status == .readyToPlay {
-                if !active && (item.presentationSize.width <= 0 || item.presentationSize.height <= 0) {
-                    do { try await Task.sleep(nanoseconds: 125_000_000) } catch { return false }
-                    continue
-                }
-                if !started {
+                if !active {
+                    // HLS dimensions can remain unknown until the decoder starts.
+                    if !started {
+                        player.preroll(atRate: 1) { _ in }
+                        started = true
+                    }
+                    if item.presentationSize.width > 0 && item.presentationSize.height > 0 {
+                        players[id] = player
+                        return true
+                    }
+                } else if !started {
                     players[id] = player
-                    if !active { player.preroll(atRate: 1) { _ in }; return true }
                     player.cancelPendingPrerolls()
                     player.playImmediately(atRate: 1)
                     started = true
                 }
-                if pausedID == id || (player.timeControlStatus == .playing && player.currentTime().seconds > 0) { return true }
+                if active && (pausedID == id || (player.timeControlStatus == .playing && player.currentTime().seconds > 0)) { return true }
             }
             do { try await Task.sleep(nanoseconds: 125_000_000) } catch { return false }
         }
@@ -2042,6 +2071,11 @@ private struct PricoveryFeedView: View {
                             }
                         }.scrollTargetLayout()
                     }.scrollIndicators(.hidden).scrollTargetBehavior(.viewAligned(limitBehavior: .always))
+                    .accessibilityScrollAction { direction in
+                        guard let index = model.clips.firstIndex(where: { $0.id == model.selected }) else { return }
+                        let next = index + (direction == .down ? 1 : direction == .up ? -1 : 0)
+                        if model.clips.indices.contains(next) { model.selected = model.clips[next].id }
+                    }
                     .scrollPosition(id: $model.selected)
                     .simultaneousGesture(DragGesture(minimumDistance: 24).onEnded { value in
                         Diagnostics.note("drag.vertical", Int(value.translation.height))
@@ -2282,6 +2316,18 @@ private final class PortraitScanner: NSObject, WKNavigationDelegate {
             }
             guard let result, !Task.isCancelled else { break }
             candidates += result.items.filter { !$0.isImage }
+            // Bound lazy-list expansion. Never click links or play the site's player.
+            if !candidates.isEmpty && candidates.count < 12 {
+                for _ in 0..<3 {
+                    guard !Task.isCancelled else { return [] }
+                    let moved = try? await web.evaluateJavaScript("(() => {const y=scrollY; window.scrollBy(0,innerHeight);return y!==scrollY})()")
+                    guard moved as? Bool == true else { break }
+                    do { try await Task.sleep(nanoseconds: 350_000_000) } catch { return [] }
+                    guard let next = await Self.read(web) else { break }
+                    candidates += next.items.filter { !$0.isImage }
+                    if Set(candidates.map(\.id)).count >= 20 { break }
+                }
+            }
             guard depth == 0, let next = result.directories.compactMap({ URL(string: $0.url) }).first(where: {
                 $0.host?.lowercased() == host && $0.scheme == "https" && $0.query == nil &&
                 ["shorts", "reels", "spotlight", "short-videos", "shortvideos", "clips", "vertical"].contains($0.lastPathComponent.lowercased())

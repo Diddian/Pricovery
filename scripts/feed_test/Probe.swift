@@ -1,0 +1,117 @@
+// Compiled in a disposable simulator app alongside the production model.
+// Only extraction, diagnostic collection and cookie serialization are test doubles.
+import Foundation
+import UIKit
+import WebKit
+import SwiftUI
+import Combine
+import AVKit
+import OSLog
+
+@MainActor private enum Diagnostics {
+    static var events: [(String, Int)] = []
+    static func note(_ name: String, _ value: Int = 0) { events.append((name, value)) }
+}
+private enum NetscapeCookieExporter {
+    static func text(from cookies: [HTTPCookie]) throws -> String { fatalError("unexpected signed-in extraction") }
+}
+private enum PythonFlowRunner {
+    struct Gallery {
+        enum Kind { case image, video }
+        struct Row { let mediaType: Kind; let url, title: String; let thumbnailURL: String? }
+        let items: [Row] = []
+    }
+    static func pricoveryDiscover(url: String, resolve: Bool, cookieFilePath: String?, pageOffset: Int = 0, cachePath: String = "") async -> String {
+        precondition(cookieFilePath == nil)
+        return "{}"
+    }
+    static func resolveGallery(url: String, cookieFilePath: String?, packageSourceJSON: String, liveLogFD: Int?) async -> Gallery { Gallery() }
+}
+@main
+struct FeedProbe: App {
+    var body: some Scene { WindowGroup { ProbeScreen() } }
+}
+
+@MainActor private struct ProbeScreen: View {
+    @StateObject private var model = PricoveryFeedModel()
+    var body: some View {
+        ZStack {
+            Color.black
+            if let id = model.selected, let player = model.players[id] {
+                PricoveryPlayerSurface(player: player, tap: {}, hold: { _ in })
+            }
+        }.task { await run() }
+    }
+    func expect(_ label: String, seconds: Int = 10, _ check: () -> Bool) async {
+        for _ in 0..<(seconds * 10) {
+            if check() { print("PASS", label); return }
+            try? await Task.sleep(nanoseconds: 100_000_000)
+        }
+        print("FAIL", label, Diagnostics.events.suffix(24))
+        finish("FAIL " + label)
+    }
+    func finish(_ result: String) {
+        try! result.write(to: URL.documentsDirectory.appendingPathComponent("verdict"), atomically: true, encoding: .utf8)
+    }
+    func run() async {
+        let base = "http://127.0.0.1:PROBEPORT/"
+        func clip(_ path: String, _ kind: String = "directVideo") -> PricoveryClip {
+            PricoveryClip(url: base + path, title: "Science", thumbnail: nil, kind: kind)
+        }
+        precondition(!model.chosen && model.activeProfile.sources.isEmpty)
+        model.createProfile("Science")
+        let first = model.profileID
+        model.addSource(URL(string: base + "1.mp4")!)
+        model.setDefault(true)
+        precondition(PricoveryFeedModel().defaultProfile == first)
+        model.createProfile("Art")
+        precondition(model.activeProfile.sources.isEmpty && PricoveryFeedModel().profileID == first)
+        model.selectProfile(first)
+        model.setDefault(false)
+        precondition(!PricoveryFeedModel().chosen)
+        print("PASS blank, default persistence and profile isolation")
+        model.setEnabled(true)
+        let items = (1...9).map { clip(String($0) + ".mp4") }
+        model.append([clip("invalid.mp4")] + items + items)
+        await expect("reject HTML and start video", seconds: 25) {
+            model.selected == items[0].id && (model.players[items[0].id]?.currentTime().seconds ?? 0) > 0
+        }
+        guard let player = model.players[items[0].id] else { return }
+        model.togglePlayback(items[0])
+        precondition(player.rate == 0)
+        model.togglePlayback(items[0])
+        await expect("resume") { player.timeControlStatus == .playing }
+        model.hold(items[0].id, down: true)
+        precondition(player.rate == 2)
+        model.hold(items[0].id, down: false)
+        precondition(player.rate == 1)
+        await expect("promotion") { player.currentItem?.preferredForwardBufferDuration == 30 }
+        await expect("six measured ready buffers", seconds: 20) {
+            Diagnostics.events.contains { $0.0 == "buffer.ready.count" && $0.1 == 6 }
+        }
+        precondition(model.clips.count == 7)
+        for i in [1,2,1,2] {
+            model.selected = items[i].id
+            model.activate(items[i].id)
+            await expect("selection and exclusive playback") {
+                model.players[items[i].id]?.timeControlStatus == .playing &&
+                    model.players.values.filter { $0.rate > 0 }.count == 1
+            }
+        }
+        await expect("refill after reverse navigation") { model.clips.count == 9 && model.players.count == 7 }
+        model.setEnabled(false)
+        precondition(model.players.values.allSatisfy { $0.rate == 0 })
+        model.createProfile("Pictures")
+        model.setEnabled(true)
+        let images = ["png","gif","webp"].map { clip("test." + $0, "image") }
+        model.append(images)
+        await expect("image decode") { model.images.count == 3 }
+        model.createProfile("Switch")
+        model.append([clip("slow.mp4")])
+        try? await Task.sleep(nanoseconds: 100_000_000)
+        model.selectProfile(first)
+        try? await Task.sleep(nanoseconds: 1_500_000_000)
+        precondition(model.clips.isEmpty && model.players.isEmpty && model.images.isEmpty)
+        finish("PASS")
+    }
+}

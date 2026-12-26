@@ -23,7 +23,22 @@ on:
   workflow_dispatch:
 
 jobs:
+  playback:
+    runs-on: macos-26
+    timeout-minutes: 18
+    steps:
+    - uses: actions/checkout@v4
+    - name: Validate discovery and privacy policies
+      run: |
+        python3 -m unittest scripts.python_tests.test_feed_contract scripts.python_tests.test_pricovery_discovery
+        node scripts/test_portrait_scan.cjs
+        python3 scripts/test_short_routes.py
+        python3 scripts/test_diagnostics.py
+    - name: Exercise playback with local media on iOS Simulator
+      run: python3 scripts/feed_test/run.py
+
   build:
+    needs: playback
     runs-on: xcode-27
     timeout-minutes: 60
     env:
