@@ -50,3 +50,9 @@ The extended simulator check also uses the same silent video as an HLS test stre
 WebKit loads a local third-party ad network list before browsing or scanning. Reject only explicit optional-cookie choices in recognized consent panels. Leave ambiguous choices, forms, payments and verification to the person using the site. Site-specific promotion selectors supplement common heuristics for YouTube, TikTok, Reddit, Instagram and Facebook. These rules cannot classify every ad or cover third-party frames. They do not filter yt-dlp or native player requests.
 
 In the website browser, open the shield to hide an element, remember a media location, reset selections, disable filtering or explicitly enable the profile session and retry. The picker stores structural paths per profile UUID and exact standard HTTPS host. It never saves text, input values or scripts. Layout changes can invalidate a path or match a different element. Reset and reselect if the site changes. Session reuse is a separate choice. No automatic verification or fabricated answers.
+
+### Shared discovery fallback
+
+The scanner recognizes structured VideoObject and ImageObject records, nested media sources and lazy-loaded URLs independently of the platform list. Public scans allow common www, m and mobile aliases with an otherwise identical domain. Signed-in navigation, rule keys and cookie export stay scoped to the authorized host. When extraction yields no stream, scan the individual same-site page once for direct media. Never display that page in Discover. The native player must still validate each result. A site may expose no compatible media.
+
+The added JavaScript fixtures reproduced the missing structured data on three synthetic hosts before the change and passed after it. Live-site coverage and the iOS workflow need separate verification.

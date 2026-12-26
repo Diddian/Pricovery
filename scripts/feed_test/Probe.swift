@@ -121,6 +121,11 @@ struct FeedProbe: App {
         let otherCookies = await secondStore.httpCookieStore.allCookies()
         precondition(ownerCookies.contains { $0.name == "fixture" } && !otherCookies.contains { $0.name == "fixture" })
         await firstStore.httpCookieStore.deleteCookie(fixture)
+        precondition(PortraitScanner.sameSite("www.video.example", "m.video.example"))
+        precondition(PortraitScanner.sameSite("mobile.site.co.uk", "site.co.uk"))
+        precondition(!PortraitScanner.sameSite("www.site.example", "m.site.example.attacker.test"))
+        precondition(!PortraitScanner.sameSite("one.site.example", "two.site.example"))
+        precondition(!PortraitScanner.sameSite("m.test", "www.test"))
         let origin = URL(string:"https://media.example/shorts")!
         let found = await PortraitScanner.collect(origin, profile: first, signedIn: false) { web, url in
             web.loadHTMLString("<a href='/shorts/42'>Science</a><a href='/news'>News</a>", baseURL: url)

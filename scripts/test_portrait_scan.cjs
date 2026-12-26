@@ -60,3 +60,22 @@ const late=doc();
 late.querySelector=s=>s==='link[rel="canonical"]'?{href:'https://video.example/reel/123'}:null;
 assert.equal(JSON.parse(scan(late,{href:'https://video.example/reels/'})).items[0]?.url,'https://video.example/reel/123');
 console.log('Passed single-media permalink and directory separation checks.');
+const schemaPage = doc();
+schemaPage.querySelectorAll = selector => selector.includes('ld+json') ? [
+  {textContent:'broken'},
+  {textContent:JSON.stringify({'@graph':[
+    {'@type':'VideoObject',contentUrl:'/assets/stream?file=7',name:'Portrait',width:720,height:1280},
+    {'@type':'ImageObject',contentUrl:'/photos/img.webp',name:'Photo'},
+    {'@type':'VideoObject',contentUrl:'javascript:void(0)'},
+    {'@type':'Article',contentUrl:'/not-media'}
+  ]})}
+] : [];
+for (const host of ['science.example','photos.example.net','unknown.test']) {
+  const page=JSON.parse(scan(schemaPage,{href:'https://'+host+'/topic/'}));
+  assert.deepEqual(page.items.map(v=>v.kind),['directVideo','image']);
+  assert.equal(page.items[0].url,'https://'+host+'/assets/stream?file=7');
+}
+const lazy = {currentSrc:'blob:https://video.example/id',videoWidth:0,videoHeight:0,closest:()=>null,
+  getAttribute:k=>k==='data-src'?'/movie.m3u8':null,querySelector:()=>null};
+assert.equal(run([], [lazy]).items[0].url,'https://video.example/movie.m3u8');
+console.log('Passed cross-site structured and lazy media cases.');

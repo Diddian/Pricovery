@@ -1103,6 +1103,7 @@ private struct PricoveryClip: Codable, Identifiable, Hashable {
     var width: Int? = nil
     var height: Int? = nil
     var portraitHint: Bool? = nil
+    var mediaEvidence: Bool? = nil
     var portraitRank: Int {
         if let width, let height, width > 0, height > 0 { return height > width ? 0 : (height == width ? 1 : 2) }
         if portraitHint == true { return 0 }
@@ -1658,6 +1659,7 @@ private final class PricoveryFeedModel: ObservableObject {
             scanned = found.map { item in var copy = item; copy.accountSource = url.absoluteString; return copy }
             Diagnostics.note("scan", scanned.count)
             if SitePrivacy.rules(url, profile).media != nil && !scanned.isEmpty { return scanned }
+            if scanned.contains(where: { $0.mediaEvidence == true }) { return order(scanned) }
             if shortSection {
                 let vertical = scanned.filter { $0.portraitRank == 0 && $0.url != url.absoluteString }
                 if !vertical.isEmpty { return order(vertical + scanned.filter { $0.kind == "directVideo" && $0.portraitRank != 0 }) }
@@ -1870,11 +1872,22 @@ private final class PricoveryFeedModel: ObservableObject {
             warm.pause()
             players.removeValue(forKey: id)
         }
-        let urls: [URL]
+        var urls: [URL]
         if clip.kind == "directVideo" { urls = [Self.webURL(clip.url)].compactMap { $0 } }
         else {
             let result = await resolve(clip)
             urls = (result?.streams ?? []).compactMap { Self.webURL($0) }
+            // One bounded retry of this exact permalink. No link traversal or page playback.
+            if urls.isEmpty, !Task.isCancelled, let page = Self.webURL(clip.url),
+               let origin = Self.webURL(clip.accountSource ?? clip.sourceURL),
+               let a = page.host, let b = origin.host, PortraitScanner.sameSite(a, b) {
+                let profile = profileID
+                let direct = await PortraitScanner.collect(page, profile: profile,
+                    signedIn: a == b && isSessionEnabled(origin.absoluteString), singlePage: true)
+                guard !Task.isCancelled, profileID == profile else { return nil }
+                urls = direct.filter { $0.kind == "directVideo" }.compactMap { Self.webURL($0.url) }
+                Diagnostics.note("resolution.dom", urls.count)
+            }
         }
         guard !Task.isCancelled else { return nil }
         Diagnostics.note(active ? "variants" : "preload.variants", urls.count)
@@ -2395,7 +2408,7 @@ private final class PortraitScanner: NSObject, WKNavigationDelegate {
   const short = /(?:^|\/)(?:shorts?|reels?|spotlight|short[-_]?videos?|vertical|moments|stori(?:es|y)|clips?)(?:\/|$)/i;
   const category = /^(?:shorts?|reels?|spotlight|short videos?|vertical videos?|clips?|短片|短視頻|短视频|短影音|ショート|릴스|Kurzvideos)$/i;
   const clean = raw => {
-    if (!raw) return null;
+    if (typeof raw!=="string" || !raw.trim()) return null;
     try {
       const u = new URL(raw, page);
       if (!/^https?:$/.test(u.protocol) || u.username || u.password) return null;
@@ -2403,12 +2416,12 @@ private final class PortraitScanner: NSObject, WKNavigationDelegate {
       return u;
     } catch { return null; }
   };
-  function add(raw, title, thumbnail, kind, w, h, score, hint=false) {
+  function add(raw, title, thumbnail, kind, w, h, score, hint=false, evidence=false) {
     const u = clean(raw);
     if (!u || links.get(u.href)?.score >= score) return;
     links.set(u.href, {url:u.href,title:String(title || document.title || u.hostname).slice(0,250),
       thumbnail:clean(thumbnail)?.href || null,kind,originalPage:kind ? page.href : u.href,
-      width:w || null,height:h || null,portraitHint:hint,tags,score});
+      width:Number.isSafeInteger(w)?w:null,height:Number.isSafeInteger(h)?h:null,portraitHint:hint,mediaEvidence:evidence,tags,score});
   }
   // A short-feed route can replace its URL without creating video links.
   for(const raw of [page.href,document.querySelector('link[rel="canonical"]')?.href,
@@ -2421,6 +2434,35 @@ private final class PortraitScanner: NSObject, WKNavigationDelegate {
     const u=clean(document.querySelector(m)?.content);
     if(u && /\.(?:mp4|m4v|mov|m3u8)$/i.test(u.pathname)) add(u.href,document.title,null,'directVideo',0,0,115);
   }
+  // Read declared media only. Never execute embedded structured data.
+  let budget=250;
+  function collectSchema(item,depth=0){
+    if(depth>6 || !item || typeof item!=='object' || budget--<=0) return;
+    if(Array.isArray(item)){for(const child of item.slice(0,80)) collectSchema(child,depth+1);return;}
+    const types=[item['@type']].flat().map(x=>String(x).split('/').pop());
+    const video=types.includes('VideoObject'), photo=types.includes('ImageObject');
+    if(video || photo){
+      const u=clean(item.contentUrl||item.contentURL);
+      const w=Number(item.width?.value||item.width), h=Number(item.height?.value||item.height);
+      if(u && u.protocol==='https:') add(u.href,item.name,item.thumbnailUrl,video?'directVideo':'image',w,h,video?118:65,h>w,true);
+      else if(video){
+        const link=clean(item.url);
+        if(link && link.origin===page.origin && link.href!==page.href) add(link.href,item.name,item.thumbnailUrl,null,w,h,80,h>w);
+      }
+    }
+    for(const k of ['@graph','mainEntity','itemListElement','item','video','associatedMedia','hasPart'])
+      if(item[k]) collectSchema(item[k],depth+1);
+  }
+  for(const node of Array.from(document.querySelectorAll('script[type="application/ld+json"]')).slice(0,16)){
+    if(budget<=0) break;
+    const raw=node.textContent||'';
+    if(raw.length<=262144) try{collectSchema(JSON.parse(raw));}catch{}
+  }
+  for(const node of Array.from(document.querySelectorAll('video source,source[type^="video/"]')).slice(0,60)){
+    if(node.closest?.('[data-pricovery-hidden]')) continue;
+    const u=clean(node.src||node.getAttribute?.('data-src'));
+    if(u) add(u.href,node.title,null,'directVideo',0,0,85);
+  }
   const picked=globalThis.__pricoveryMedia && document.querySelector(globalThis.__pricoveryMedia);
   if(picked && picked.getClientRects().length){
     const type=picked.localName;
@@ -2428,13 +2470,13 @@ private final class PortraitScanner: NSObject, WKNavigationDelegate {
     const u=clean(raw);
     if(u && (type!=='a'||u.origin===page.origin))
       add(u.href,picked.alt||picked.title,null,type==='img'?'image':type==='video'?'directVideo':null,
-        picked.naturalWidth||picked.videoWidth,picked.naturalHeight||picked.videoHeight,500);
+        picked.naturalWidth||picked.videoWidth,picked.naturalHeight||picked.videoHeight,500,false,true);
   }
   function hidden(e) {return e.closest?.('[data-pricovery-hidden]') || (e.getClientRects && !e.getClientRects().length);}
   for (const v of Array.from(document.querySelectorAll('video')).slice(0,80)) {
     if(v.closest?.("[data-pricovery-hidden]")) continue;
     const w=v.videoWidth, h=v.videoHeight, vertical=h>w && w>0;
-    const direct=clean(v.currentSrc || v.src || v.querySelector('source')?.src);
+    const direct=[v.currentSrc,v.src,v.getAttribute?.('data-src'),v.getAttribute?.('data-video-src'),v.querySelector?.('source')?.src].map(clean).find(Boolean);
     const link=v.closest('a[href]')?.href || page.href;
     if (direct) add(direct.href,v.title,v.poster,'directVideo',w,h,vertical?110:45);
     else if (v.currentSrc || v.poster || w) add(link,v.title,v.poster,null,w,h,vertical?105:42);
@@ -2480,12 +2522,25 @@ private final class PortraitScanner: NSObject, WKNavigationDelegate {
             return parsed
         } catch { Diagnostics.note("scan.error", (error as NSError).code); return nil }
     }
+    // Anonymous navigation only. Never use this comparison as a cookie or rule key.
     static func sameSite(_ a: String, _ b: String) -> Bool {
+        guard !a.isEmpty, !b.isEmpty else { return false }
         if a == b { return true }
-        return ["youtube.com", "reddit.com", "tiktok.com", "instagram.com", "facebook.com"].contains { domain in
-            let hosts = [domain, "www." + domain, "m." + domain]
-            return hosts.contains(a) && hosts.contains(b)
+        func base(_ host: String) -> String? {
+            var labels = host.lowercased().split(separator: ".", omittingEmptySubsequences: false)
+            if let prefix = labels.first, ["www", "m", "mobile"].contains(String(prefix)) {
+                labels.removeFirst()
+            }
+            guard labels.count >= 2, !labels.contains(where: { $0.isEmpty }),
+                  let last = labels.last, last.contains(where: { $0.isLetter }) else { return nil }
+            return labels.joined(separator: ".")
         }
+        guard let left = base(a), let right = base(b) else { return false }
+        return left == right
+    }
+    private var useSession = false
+    private func permits(_ host: String) -> Bool {
+        host == allowedHost || (!useSession && Self.sameSite(host, allowedHost))
     }
     private var allowedHost = ""
     private var finished = false
@@ -2494,7 +2549,7 @@ private final class PortraitScanner: NSObject, WKNavigationDelegate {
                  decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
         guard let url = action.request.url, url.scheme == "https",
               action.targetFrame?.isMainFrame == true,
-              let host = url.host?.lowercased(), Self.sameSite(host, allowedHost),
+              let host = url.host?.lowercased(), permits(host),
               url.user == nil, url.password == nil, url.port == nil,
               action.request.httpMethod == "GET" else {
             if action.targetFrame?.isMainFrame == true { Diagnostics.note("scan.navigation.denied") }
@@ -2506,20 +2561,21 @@ private final class PortraitScanner: NSObject, WKNavigationDelegate {
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) { failed = true }
     func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) { failed = true }
     static func collect(_ url: URL, profile: UUID, signedIn: Bool,
-                        onGate: () -> Void = {},
+                        singlePage: Bool = false, onGate: () -> Void = {},
                         load: @MainActor (WKWebView, URL) -> Void = { web, target in
                             web.load(URLRequest(url: target, timeoutInterval: 5))
                         }) async -> [PricoveryClip] {
         // WKWebView keeps its delegate weakly. Own it across every suspension.
         let scanner = PortraitScanner()
         defer { withExtendedLifetime(scanner) {} }
-        return await scanner.scan(url, profile: profile, signedIn: signedIn, onGate: onGate, load: load)
+        return await scanner.scan(url, profile: profile, signedIn: signedIn, singlePage: singlePage, onGate: onGate, load: load)
     }
     private func scan(_ url: URL, profile: UUID, signedIn: Bool,
-                      onGate: () -> Void,
+                      singlePage: Bool, onGate: () -> Void,
                       load: @MainActor (WKWebView, URL) -> Void) async -> [PricoveryClip] {
         guard let host = url.host?.lowercased(), url.scheme == "https", url.port == nil else { return [] }
         allowedHost = host
+        useSession = signedIn
         let config = WKWebViewConfiguration()
         config.websiteDataStore = signedIn ? PricoverySessions.store(profileID: profile) : .nonPersistent()
         config.mediaTypesRequiringUserActionForPlayback = .all
@@ -2541,7 +2597,7 @@ private final class PortraitScanner: NSObject, WKNavigationDelegate {
             }
             guard finished, !failed, !Task.isCancelled else { Diagnostics.note("scan.navigation.failed", failed ? 1 : 0); break }
             let landed = web.url ?? target
-            guard let landedHost = landed.host?.lowercased(), Self.sameSite(host, landedHost) else {
+            guard let landedHost = landed.host?.lowercased(), permits(landedHost) else {
                 Diagnostics.note("scan.unexpected.origin"); break
             }
             var overlay = await SitePrivacy.apply(web, url: landed, profile: profile)
@@ -2552,15 +2608,15 @@ private final class PortraitScanner: NSObject, WKNavigationDelegate {
             if overlay == 2 || overlay == 3 { onGate(); return [] }
             var result = await Self.read(web)
             for delay in [350, 700, 1200, 1700] {
-                if result?.items.contains(where: { !$0.isImage && $0.portraitRank == 0 }) == true { break }
+                if result?.items.contains(where: { singlePage ? $0.kind == "directVideo" : ($0.mediaEvidence == true || $0.kind == "directVideo" || $0.portraitRank == 0) }) == true { break }
                 do { try await Task.sleep(nanoseconds: UInt64(delay) * 1_000_000) } catch { return [] }
                 let late = await SitePrivacy.apply(web, url: landed, profile: profile)
                 if late == 2 || late == 3 { onGate(); return [] }
                 result = await Self.read(web) ?? result
             }
             guard let result, !Task.isCancelled else { break }
-            let picked = SitePrivacy.rules(landed, profile).media != nil
-            candidates += result.items.filter { !$0.isImage || (picked && $0.id == result.items.first?.id) }
+            candidates += result.items.filter { !$0.isImage || $0.mediaEvidence == true }
+            if singlePage { break }
             // Bound lazy-list expansion. Never click links or play the site's player.
             if !candidates.isEmpty && candidates.count < 12 {
                 for _ in 0..<3 {
@@ -2569,12 +2625,12 @@ private final class PortraitScanner: NSObject, WKNavigationDelegate {
                     guard moved as? Bool == true else { break }
                     do { try await Task.sleep(nanoseconds: 350_000_000) } catch { return [] }
                     guard let next = await Self.read(web) else { break }
-                    candidates += next.items.filter { !$0.isImage }
+                    candidates += next.items.filter { !$0.isImage || $0.mediaEvidence == true }
                     if Set(candidates.map(\.id)).count >= 20 { break }
                 }
             }
             guard depth == 0, let next = result.directories.compactMap({ URL(string: $0.url) }).first(where: {
-                $0.host?.lowercased() == host && $0.scheme == "https" && $0.query == nil &&
+                $0.host?.lowercased() == landedHost && $0.scheme == "https" && $0.query == nil &&
                 ["shorts", "reels", "spotlight", "short-videos", "shortvideos", "clips", "vertical"].contains($0.lastPathComponent.lowercased())
             }) else { break }
             target = next
