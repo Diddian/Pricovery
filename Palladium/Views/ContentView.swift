@@ -2018,7 +2018,52 @@ private struct PricoveryFeedView: View {
         }
         .background(LinearGradient(colors: [.black.opacity(0.82), .clear], startPoint: .top, endPoint: .bottom).ignoresSafeArea(edges: .top))
     }
-    var body: some View {
+    private var pager: some View {
+        GeometryReader { proxy in
+            ScrollView(.vertical) {
+                LazyVStack(spacing: 0) {
+                    ForEach(model.clips) { clip in
+                        ZStack(alignment: .bottomLeading) {
+                            Rectangle().fill(.black)
+                            media(clip)
+                                .frame(width: proxy.size.width, height: proxy.size.height, alignment: .center)
+                            if !landscape || model.failedID == clip.id {
+                            LinearGradient(colors: [.clear, .black.opacity(0.85)], startPoint: .center, endPoint: .bottom).allowsHitTesting(false)
+                            HStack(alignment: .bottom) {
+                                VStack(alignment: .leading, spacing: 6) {
+                                    Text(clip.title).font(.headline).lineLimit(3)
+                                    Text(URL(string: clip.sourceURL)?.host ?? "Website").font(.caption).foregroundStyle(.white.opacity(0.7))
+                                    if model.selected == clip.id && !model.message.isEmpty {
+                                        Text(model.message).font(.caption).foregroundStyle(.white)
+                                    }
+                                }.frame(maxWidth: .infinity, alignment: .leading)
+                                VStack(spacing: 20) {
+                                    Button { model.feedback(clip, delta: 3) } label: { Image(systemName: "hand.thumbsup").font(.title2) }
+                                        .accessibilityLabel("More like this in Pricovery")
+                                    Button { model.feedback(clip, delta: -3) } label: { Image(systemName: "hand.thumbsdown").font(.title2) }
+                                        .accessibilityLabel("Less like this in Pricovery")
+                                    Button { if let u = URL(string: clip.sourceURL) { model.openBrowser(u); showBrowser = true } }
+                                    label: { Image(systemName: "safari").font(.title2) }.accessibilityLabel("Open original website")
+                                    Button { onDownload(clip.sourceURL) } label: { Image(systemName: "arrow.down.circle").font(.title2) }.accessibilityLabel("Open download options")
+                                }.buttonStyle(.plain)
+                            }.foregroundStyle(.white).padding(20)
+                            }
+                        }.frame(width: proxy.size.width, height: proxy.size.height).clipped().id(clip.id)
+                    }
+                }.scrollTargetLayout()
+            }.scrollIndicators(.hidden).scrollTargetBehavior(.viewAligned(limitBehavior: .always))
+            .accessibilityScrollAction { direction in
+                guard let index = model.clips.firstIndex(where: { $0.id == model.selected }) else { return }
+                let next = index + (direction == .down ? 1 : direction == .up ? -1 : 0)
+                if model.clips.indices.contains(next) { model.selected = model.clips[next].id }
+            }
+            .scrollPosition(id: $model.selected)
+            .simultaneousGesture(DragGesture(minimumDistance: 24).onEnded { value in
+                Diagnostics.note("drag.vertical", Int(value.translation.height))
+            })
+        }
+    }
+    private var feedContent: some View {
         ZStack(alignment: .top) {
             Color.black.ignoresSafeArea()
             if model.clips.isEmpty {
@@ -2038,49 +2083,7 @@ private struct PricoveryFeedView: View {
                     }
                 }.padding(24).frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
-                GeometryReader { proxy in
-                    ScrollView(.vertical) {
-                        LazyVStack(spacing: 0) {
-                            ForEach(model.clips) { clip in
-                                ZStack(alignment: .bottomLeading) {
-                                    Rectangle().fill(.black)
-                                    media(clip)
-                                        .frame(width: proxy.size.width, height: proxy.size.height, alignment: .center)
-                                    if !landscape || model.failedID == clip.id {
-                                    LinearGradient(colors: [.clear, .black.opacity(0.85)], startPoint: .center, endPoint: .bottom).allowsHitTesting(false)
-                                    HStack(alignment: .bottom) {
-                                        VStack(alignment: .leading, spacing: 6) {
-                                            Text(clip.title).font(.headline).lineLimit(3)
-                                            Text(URL(string: clip.sourceURL)?.host ?? "Website").font(.caption).foregroundStyle(.white.opacity(0.7))
-                                            if model.selected == clip.id && !model.message.isEmpty {
-                                                Text(model.message).font(.caption).foregroundStyle(.white)
-                                            }
-                                        }.frame(maxWidth: .infinity, alignment: .leading)
-                                        VStack(spacing: 20) {
-                                            Button { model.feedback(clip, delta: 3) } label: { Image(systemName: "hand.thumbsup").font(.title2) }
-                                                .accessibilityLabel("More like this in Pricovery")
-                                            Button { model.feedback(clip, delta: -3) } label: { Image(systemName: "hand.thumbsdown").font(.title2) }
-                                                .accessibilityLabel("Less like this in Pricovery")
-                                            Button { if let u = URL(string: clip.sourceURL) { model.openBrowser(u); showBrowser = true } }
-                                            label: { Image(systemName: "safari").font(.title2) }.accessibilityLabel("Open original website")
-                                            Button { onDownload(clip.sourceURL) } label: { Image(systemName: "arrow.down.circle").font(.title2) }.accessibilityLabel("Open download options")
-                                        }.buttonStyle(.plain)
-                                    }.foregroundStyle(.white).padding(20)
-                                    }
-                                }.frame(width: proxy.size.width, height: proxy.size.height).clipped().id(clip.id)
-                            }
-                        }.scrollTargetLayout()
-                    }.scrollIndicators(.hidden).scrollTargetBehavior(.viewAligned(limitBehavior: .always))
-                    .accessibilityScrollAction { direction in
-                        guard let index = model.clips.firstIndex(where: { $0.id == model.selected }) else { return }
-                        let next = index + (direction == .down ? 1 : direction == .up ? -1 : 0)
-                        if model.clips.indices.contains(next) { model.selected = model.clips[next].id }
-                    }
-                    .scrollPosition(id: $model.selected)
-                    .simultaneousGesture(DragGesture(minimumDistance: 24).onEnded { value in
-                        Diagnostics.note("drag.vertical", Int(value.translation.height))
-                    })
-                }
+                pager
             }
 
             if !landscape || model.clips.isEmpty { feedHeader }
@@ -2089,6 +2092,9 @@ private struct PricoveryFeedView: View {
         .statusBarHidden(landscape && !model.clips.isEmpty)
         .ignoresSafeArea(.container, edges: landscape && !model.clips.isEmpty ? .all : [])
         .environment(\.colorScheme, .dark)
+    }
+    private var observedContent: some View {
+        feedContent
         .onChange(of: model.loading) { _, busy in if busy { showAddress = false } }
         .onChange(of: preferVertical) { _, value in model.preferVertical = value; Diagnostics.note("vertical", value ? 1 : 0) }
         .onChange(of: landscape) { _, value in Diagnostics.note("landscape", value ? 1 : 0) }
@@ -2098,6 +2104,9 @@ private struct PricoveryFeedView: View {
             if !engineBusy, let id { model.activate(id) }
         }
         .onChange(of: model.browserURL) { _, url in if url != nil { showBrowser = true } }
+    }
+    private var lifecycleContent: some View {
+        observedContent
         .onChange(of: engineBusy) { _, busy in
             model.setEnabled(visible && !busy && phase == .active && !showBrowser && !showProfiles)
             if visible && !busy && suggestion == nil && model.clips.isEmpty && !model.activeProfile.sources.isEmpty && !showBrowser && !showProfiles { model.refresh(busy: false) }
@@ -2105,13 +2114,16 @@ private struct PricoveryFeedView: View {
         .onChange(of: phase) { _, value in model.setEnabled(visible && value == .active && !engineBusy && !showBrowser && !showProfiles) }
         .onChange(of: showBrowser) { _, open in model.setEnabled(visible && !open && !engineBusy && phase == .active && !showProfiles) }
         .onChange(of: showProfiles) { _, open in model.setEnabled(visible && !open && !engineBusy && phase == .active && !showBrowser) }
-        .onDisappear { visible = false; model.setEnabled(false) }
+        .onDisappear { self.visible = false; self.model.setEnabled(false) }
         .onAppear {
             visible = true
             model.preferVertical = preferVertical
             model.setEnabled(visible && !engineBusy && phase == .active && !showBrowser && !showProfiles)
             if model.clips.isEmpty && !model.validating && !model.activeProfile.sources.isEmpty { model.refresh(busy: engineBusy) }
         }
+    }
+    var body: some View {
+        lifecycleContent
         .alert(item: $suggestion) { choice in
             Alert(title: Text("Open \(choice.name)?"),
                   message: Text("Watch the site's feed in Pricovery or keep using the mixed feed. The site may require sign-in."),
