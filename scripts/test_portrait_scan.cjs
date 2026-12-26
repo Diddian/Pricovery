@@ -1,0 +1,25 @@
+const fs = require('node:fs');
+const assert = require('node:assert/strict');
+const source = fs.readFileSync('Palladium/Views/ContentView.swift', 'utf8');
+const body = source.split('static let script = #"""')[1].split('"""#')[0];
+const scan = new Function("document","location","return " + body.trim());
+const anchor = (path,title='',img=null) => ({href:new URL(path,'https://video.example').href,textContent:title,getAttribute:()=>null,querySelector:q=>q==='img'?img:null});
+const doc = (links=[],videos=[])=>({querySelector:()=>null,querySelectorAll:s=>s==='a[href]'?links:s==='video'?videos:[]});
+function run(...args){return JSON.parse(scan(doc(...args),{href:'https://video.example/'}))}
+const links = Array.from({length:60},(_,i)=>anchor('/watch?v='+i));
+links.push(anchor('/shorts/ABC'),anchor('/shorts/ABC'),anchor('/reels/','Reels'),anchor('https://elsewhere.example/reels/','Reels'),anchor('/delete/clips','Clips'),anchor('javascript:void(0)'));
+let r=run(links);
+assert.equal(r.items.length,40);
+assert.equal(r.items[0].url,'https://video.example/shorts/ABC');
+assert.equal(r.items.filter(x=>x.url.endsWith('ABC')).length,1);
+assert.deepEqual(r.directories.map(x=>x.url),['https://video.example/reels/']);
+const video=(w,h)=>({videoWidth:w,videoHeight:h,currentSrc:'https://cdn.example/'+w+'.mp4',closest:()=>null});
+r=run([], [video(1920,1080),video(720,1280)]);
+assert.deepEqual(r.items.map(x=>x.width),[720,1920]);
+assert.equal(r.items[0].kind,'directVideo');
+r=run([anchor('/watch?v=1','',{naturalWidth:360,naturalHeight:640}),anchor('/news','news'),anchor('/explore','短影音')]);
+assert.equal(r.items.length,1);
+assert.equal(r.items[0].portraitHint,true);
+assert.equal(r.directories[0].name,'短影音');
+assert.equal(run().items.length,0);
+console.log("Passed scanner tests for portrait priority, fallback, limits, same-origin navigation, deduplication and multilingual labels.");

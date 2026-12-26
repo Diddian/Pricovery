@@ -1064,8 +1064,10 @@ private struct PricoveryClip: Codable, Identifiable, Hashable {
     var tags: [String]? = nil
     var width: Int? = nil
     var height: Int? = nil
+    var portraitHint: Bool? = nil
     var portraitRank: Int {
         if let width, let height, width > 0, height > 0 { return height > width ? 0 : (height == width ? 1 : 2) }
+        if portraitHint == true { return 0 }
         let link = URL(string: url)
         let path = link?.path.lowercased() ?? ""
         if path.contains("/shorts/") || path.contains("/reel/") || path.contains("/reels/") { return 0 }
@@ -1343,6 +1345,15 @@ private final class PricoveryFeedModel: ObservableObject {
         let galleryScore = prefs.integer(forKey: key(url, "gallery"))
         // A prior browser success must not permanently suppress future extraction attempts.
         let authorized = isSessionEnabled(url.absoluteString)
+        var scanned: [PricoveryClip] = []
+        let parts = url.pathComponents.filter { $0 != "/" }
+        let listing = parts.isEmpty || parts.first?.hasPrefix("@") == true || ["videos", "shorts", "reels", "feed", "explore", "clips", "trending", "spotlight", "popular", "gallery", "discover", "home"].contains(url.lastPathComponent.lowercased()) || (parts.count == 2 && ["r", "channel", "user", "tag", "topics"].contains(parts.first?.lowercased() ?? ""))
+        if preferVertical && listing && url.query == nil {
+            let found = await PortraitScanner().scan(url, profile: profile, signedIn: authorized)
+            guard !Task.isCancelled, profileID == profile, generation == token else { return [] }
+            scanned = found.map { item in var copy = item; copy.accountSource = url.absoluteString; return copy }
+            if scanned.contains(where: { $0.portraitRank == 0 }) { return order(scanned) }
+        }
         let cookieFile = await PricoverySessions.temporaryCookieFile(profileID: profile, url: url, authorized: authorized)
         defer { PricoverySessions.remove(cookieFile) }
         guard !Task.isCancelled, profileID == profile, generation == token else { return [] }
@@ -1367,9 +1378,9 @@ private final class PricoveryFeedModel: ObservableObject {
                 return item
             }
             reward(url, route, valid.isEmpty ? -1 : 1)
-            if !valid.isEmpty { return order(valid) }
+            if !valid.isEmpty { return order(valid + scanned) }
         }
-        return []
+        return order(scanned)
     }
     private func order(_ clips: [PricoveryClip]) -> [PricoveryClip] {
         let scores = clips.map(interestScore)
@@ -1762,11 +1773,144 @@ private struct PricoveryPlayerSurface: UIViewRepresentable {
 }
 
 @MainActor
+private final class PortraitScanner: NSObject, WKNavigationDelegate {
+    struct SectionLink: Decodable, Identifiable {
+        let name: String
+        let url: String
+        var id: String { url }
+    }
+    struct Result: Decodable {
+        let items: [PricoveryClip]
+        let directories: [SectionLink]
+    }
+    static let script = #"""
+(() => {
+  const page = new URL(location.href);
+  const links = new Map(), directories = new Map();
+  const tags = (document.querySelector('meta[name="keywords"]')?.content || '').split(',').map(t=>t.trim()).filter(Boolean).slice(0,20);
+  const short = /(?:^|\/)(?:shorts?|reels?|spotlight|short[-_]?videos?|vertical|moments|stori(?:es|y)|clips?)(?:\/|$)/i;
+  const category = /^(?:shorts?|reels?|spotlight|short videos?|vertical videos?|clips?|短片|短視頻|短视频|短影音|ショート|릴스|Kurzvideos)$/i;
+  const clean = raw => {
+    if (!raw) return null;
+    try {
+      const u = new URL(raw, page);
+      if (!/^https?:$/.test(u.protocol) || u.username || u.password) return null;
+      u.hash = '';
+      return u;
+    } catch { return null; }
+  };
+  function add(raw, title, thumbnail, kind, w, h, score, hint=false) {
+    const u = clean(raw);
+    if (!u || links.get(u.href)?.score >= score) return;
+    links.set(u.href, {url:u.href,title:String(title || document.title || u.hostname).slice(0,250),
+      thumbnail:clean(thumbnail)?.href || null,kind,originalPage:kind ? page.href : u.href,
+      width:w || null,height:h || null,portraitHint:hint,tags,score});
+  }
+  for (const v of Array.from(document.querySelectorAll('video')).slice(0,80)) {
+    const w=v.videoWidth, h=v.videoHeight, vertical=h>w && w>0;
+    const direct=clean(v.currentSrc || v.src || v.querySelector('source')?.src);
+    const link=v.closest('a[href]')?.href || page.href;
+    if (direct) add(direct.href,v.title,v.poster,'directVideo',w,h,vertical?110:45);
+    else if (v.currentSrc || v.poster || w) add(link,v.title,v.poster,null,w,h,vertical?105:42);
+  }
+  for (const a of Array.from(document.querySelectorAll('a[href]')).slice(0,800)) {
+    const u=clean(a.href);
+    if (!u) continue;
+    const title=(a.getAttribute('aria-label') || a.textContent || a.title || '').trim();
+    const path=u.pathname.replace(/\/+$/,'');
+    const img=a.querySelector('img');
+    const w=img?.naturalWidth || 0, h=img?.naturalHeight || 0;
+    const portrait=h>w*1.12 && w>=100;
+    const parts=path.split('/').filter(Boolean);
+    const last=parts[parts.length-1] || '';
+    const isDirectory=short.test(last) || (category.test(title) && !img && !a.querySelector('video'));
+    if (isDirectory && u.origin===page.origin && u.href!==page.href && !u.search && parts.length<=3 && !/logout|delete|remove|signout|unsubscribe/i.test(path)) {
+      directories.set(u.href,{url:u.href,name:title.slice(0,60)||last});
+      continue;
+    }
+    const direct=/\.(mp4|mov|m4v|m3u8)$/i.test(path);
+    const marked=short.test(path) && !isDirectory;
+    const media=direct || marked || /\/(watch|videos?|play|playlist|v|view|player)(\/|$)/i.test(path)
+      || a.querySelector('video,[itemprop="duration"],[data-duration]') || /\b\d{1,2}:\d{2}\b/.test(title);
+    if (!media || (!direct && u.origin!==page.origin) || isDirectory) continue;
+    add(u.href,title || img?.alt,img?.currentSrc || img?.src,direct?'directVideo':null,0,0,
+      marked?95:portrait?75:30,marked||portrait);
+  }
+  for (const img of Array.from(document.querySelectorAll('img')).slice(0,200)) {
+    if (img.closest('a[href]') && links.has(clean(img.closest('a[href]').href)?.href)) continue;
+    if (img.naturalWidth>=240 && img.naturalHeight>=120)
+      add(img.currentSrc||img.src,img.alt,null,'image',img.naturalWidth,img.naturalHeight,5);
+  }
+  return JSON.stringify({items:[...links.values()].sort((a,b)=>b.score-a.score).slice(0,40),directories:[...directories.values()].slice(0,4)});
+})()
+"""#
+    static func read(_ web: WKWebView) async -> Result? {
+        guard let json = try? await web.evaluateJavaScript(script) as? String else { return nil }
+        return try? JSONDecoder().decode(Result.self, from: Data(json.utf8))
+    }
+    private var allowedHost = ""
+    private var finished = false
+    private var failed = false
+    func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction,
+                 decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
+        guard let url = action.request.url, url.scheme == "https",
+              action.targetFrame?.isMainFrame == true,
+              url.host?.lowercased() == allowedHost,
+              url.user == nil, url.password == nil, url.port == nil,
+              action.request.httpMethod == "GET" else { decisionHandler(.cancel); return }
+        decisionHandler(.allow)
+    }
+    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) { finished = true }
+    func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) { failed = true }
+    func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) { failed = true }
+    func scan(_ url: URL, profile: UUID, signedIn: Bool) async -> [PricoveryClip] {
+        guard let host = url.host?.lowercased(), url.scheme == "https", url.port == nil else { return [] }
+        allowedHost = host
+        let config = WKWebViewConfiguration()
+        config.websiteDataStore = signedIn ? PricoverySessions.store(profileID: profile) : .nonPersistent()
+        config.mediaTypesRequiringUserActionForPlayback = .all
+        config.preferences.javaScriptCanOpenWindowsAutomatically = false
+        let web = WKWebView(frame: CGRect(x: 0, y: 0, width: 390, height: 844), configuration: config)
+        web.navigationDelegate = self
+        defer { web.stopLoading(); web.navigationDelegate = nil }
+        var target = url
+        var candidates: [PricoveryClip] = []
+        for depth in 0...1 {
+            guard !Task.isCancelled else { return [] }
+            finished = false
+            failed = false
+            web.load(URLRequest(url: target, timeoutInterval: 5))
+            for _ in 0..<20 {
+                do { try await Task.sleep(nanoseconds: 200_000_000) } catch { return [] }
+                if finished || failed { break }
+            }
+            guard finished, !failed, !Task.isCancelled else { break }
+            var result = await Self.read(web)
+            if result?.items.contains(where: { !$0.isImage && $0.portraitRank == 0 }) != true {
+                do { try await Task.sleep(nanoseconds: 700_000_000) } catch { return [] }
+                result = await Self.read(web) ?? result
+            }
+            guard let result, !Task.isCancelled else { break }
+            candidates += result.items.filter { !$0.isImage }
+            guard depth == 0, let next = result.directories.compactMap({ URL(string: $0.url) }).first(where: {
+                $0.host?.lowercased() == host && $0.scheme == "https" && $0.query == nil &&
+                ["shorts", "reels", "spotlight", "short-videos", "shortvideos", "clips", "vertical"].contains($0.lastPathComponent.lowercased())
+            }) else { break }
+            target = next
+        }
+        var seen = Set<String>()
+        return candidates.filter { seen.insert($0.id).inserted }
+    }
+}
+
+@MainActor
 private struct PricoveryBrowserView: View {
     let url: URL
     let onCollect: ([PricoveryClip]) -> Void
     @Environment(\.dismiss) private var dismiss
     @State private var scanned = false
+    @State private var suggestedSection: PortraitScanner.SectionLink?
+    @State private var pendingItems: [PricoveryClip] = []
     @State private var web: WKWebView
     init(url: URL, profileID: UUID, onCollect: @escaping ([PricoveryClip]) -> Void) {
         self.url = url
@@ -1805,6 +1949,16 @@ private struct PricoveryBrowserView: View {
                 PricoveryWebSurface(web: web, url: url)
                 if scanned { Text("No candidate media on this page. Navigate to a media page or playlist.").font(.footnote).padding(8) }
             }
+            .alert(item: $suggestedSection) { section in
+                Alert(title: Text("Explore \(section.name)?"),
+                      message: Text("This site links to a possible short-video section."),
+                      primaryButton: .default(Text("Open section")) {
+                          if let url = URL(string: section.url) { web.load(URLRequest(url: url)) }
+                      },
+                      secondaryButton: .cancel(Text("Stay here")) {
+                          if !pendingItems.isEmpty { onCollect(pendingItems) } else { scanned = true }
+                      })
+            }
             .navigationTitle(url.host ?? "Browse")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -1821,34 +1975,14 @@ private struct PricoveryBrowserView: View {
     }
     private func scan() {
         // Only observe media and public links in the page which the user chose.
-        let js = """
-        (() => {
-          const links = new Map();
-          const add = (url, title, thumbnail, kind, width, height) => {
-            try {
-              const u = new URL(url, location.href);
-              if (!['https:', 'http:'].includes(u.protocol) || u.username || u.password) return;
-              if (!links.has(u.href) && links.size < 40) links.set(u.href, {url:u.href,title:String(title || document.title || u.hostname).slice(0,250),thumbnail:thumbnail || null,kind:kind || null,originalPage:kind ? location.href : u.href,width:width || null,height:height || null,tags:(document.querySelector('meta[name="keywords"]')?.content || "").split(",").map(x=>x.trim()).filter(Boolean).slice(0,20)});
-            } catch (_) {}
-          };
-          [...document.querySelectorAll('video')].forEach(v => {
-            add(location.href, document.title, v.poster, null, v.videoWidth, v.videoHeight);
-            if (v.currentSrc && !v.currentSrc.startsWith('blob:')) add(v.currentSrc, document.title, v.poster, "directVideo", v.videoWidth, v.videoHeight);
-          });
-          [...document.querySelectorAll('a[href]')].forEach(a => {
-            if (/\\/(watch|video|videos|shorts|reels?|clip|clips|playlist)(\\/|\\?|$)|\\.(mp4|m3u8)(\\?|$)/i.test(a.href))
-              add(a.href, a.innerText || a.getAttribute('aria-label'), a.querySelector('img')?.src);
-          });
-          [...document.querySelectorAll('img')].forEach(img => {
-            if (img.naturalWidth >= 240 && img.naturalHeight >= 120) add(img.currentSrc || img.src, img.alt || document.title, null, 'image', img.naturalWidth, img.naturalHeight);
-          });
-          return JSON.stringify([...links.values()]);
-        })()
-        """
         Task { @MainActor in
-            let value = try? await web.evaluateJavaScript(js)
-            let data = (value as? String ?? "[]").data(using: .utf8) ?? Data()
-            let links = (try? JSONDecoder().decode([PricoveryClip].self, from: data)) ?? []
+            let result = await PortraitScanner.read(web)
+            let links = result?.items ?? []
+            if let directory = result?.directories.first, !links.contains(where: { !$0.isImage && $0.portraitRank == 0 }) {
+                suggestedSection = directory
+                pendingItems = links
+                return
+            }
             if links.isEmpty { scanned = true } else { onCollect(links) }
         }
     }
