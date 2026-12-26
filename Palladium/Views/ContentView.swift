@@ -1031,6 +1031,20 @@ private enum PricoverySessions {
     static func remove(_ file: URL?) { if let file { try? FileManager.default.removeItem(at: file) } }
 }
 
+private enum PlaybackPolicy {
+    static let ahead = 6
+    static let bufferSeconds = 5.0
+    static func upcoming(index: Int, count: Int) -> Range<Int> {
+        guard index >= 0, index < count else { return 0..<0 }
+        return (index + 1)..<min(count, index + 1 + ahead)
+    }
+    static func edge(x: CGFloat, width: CGFloat) -> Bool {
+        guard width > 0, x >= 0, x <= width else { return false }
+        let margin = min(90, width * 0.18)
+        return x <= margin || x >= width - margin
+    }
+}
+
 private struct ShortDestination: Identifiable {
     let name: String
     let address: String
@@ -1202,7 +1216,47 @@ private final class PricoveryFeedModel: ObservableObject {
     private var discoveryTask: Task<Void, Never>?
     private var playbackTask: Task<Void, Never>?
     private var generation = UUID()
+    private var preloadTask: Task<Void, Never>?
     private var startupTask: Task<Void, Never>?
+    @Published private(set) var fastID: String?
+    func hold(_ id: String, down: Bool) {
+        guard activeID == id, let player = players[id] else { return }
+        if down {
+            guard fastID == nil, pausedID == nil, player.timeControlStatus == .playing else { return }
+            fastID = id
+            player.rate = 2
+            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        } else if fastID == id {
+            fastID = nil
+            if player.rate > 0 { player.rate = 1 }
+        }
+    }
+    func loop(_ id: String, player: AVPlayer) {
+        guard enabled, activeID == id, pausedID != id, players[id] === player else { return }
+        player.seek(to: .zero, toleranceBefore: .zero, toleranceAfter: .zero) { [weak self, weak player] done in
+            Task { @MainActor in
+                guard done, let self, let player, self.activeID == id, self.enabled,
+                      self.pausedID != id, self.players[id] === player else { return }
+                player.playImmediately(atRate: self.fastID == id ? 2 : 1)
+            }
+        }
+    }
+    private func fillWindow(_ id: String) {
+        guard enabled, activeID == id, let index = clips.firstIndex(where: { $0.id == id }) else { return }
+        preloadTask?.cancel()
+        let upcoming = PlaybackPolicy.upcoming(index: index, count: clips.count).map { clips[$0] }
+        preloadTask = Task(priority: .utility) { [weak self] in
+            for clip in upcoming {
+                guard let self, !Task.isCancelled, self.activeID == id else { return }
+                while self.waitingID == id || self.players[id]?.timeControlStatus == .waitingToPlayAtSpecifiedRate {
+                    do { try await Task.sleep(nanoseconds: 150_000_000) } catch { return }
+                    guard self.activeID == id else { return }
+                }
+                if clip.isImage { await self.prepareImage(clip, active: false) }
+                else { _ = await self.prepare(clip, active: false) }
+            }
+        }
+    }
     @Published var waitingID: String?
     @Published var failedID: String?
     @Published var pausedID: String?
@@ -1210,7 +1264,8 @@ private final class PricoveryFeedModel: ObservableObject {
     func togglePlayback(_ clip: PricoveryClip) {
         guard enabled, selected == clip.id else { return }
         if let player = players[clip.id], player.status != .failed, player.currentItem?.status != .failed {
-            if player.timeControlStatus == .playing {
+            if player.timeControlStatus == .playing || player.rate > 0 {
+                hold(clip.id, down: false)
                 pausedID = clip.id
                 player.pause()
             } else {
@@ -1397,6 +1452,7 @@ private final class PricoveryFeedModel: ObservableObject {
         // Never reorder the visible feed while a user is swiping.
         clips.append(contentsOf: new.prefix(max(0, 120 - clips.count)))
         if let selected, activeID == nil { activate(selected) }
+        else if let id = activeID { fillWindow(id) }
     }
     func replace(_ items: [PricoveryClip]) {
         var seen = Set<String>()
@@ -1420,6 +1476,9 @@ private final class PricoveryFeedModel: ObservableObject {
         if value { activate(selected) } else { stop() }
     }
     func stop() {
+        preloadTask?.cancel()
+        preloadTask = nil
+        fastID = nil
         startupTask?.cancel()
         waitingID = nil
         pausedID = nil
@@ -1435,8 +1494,7 @@ private final class PricoveryFeedModel: ObservableObject {
         activeID = id
         failedID = nil
         message = ""
-        let next = index + 1 < clips.count ? clips[index + 1] : nil
-        let retain = Set([id, next?.id].compactMap { $0 })
+        let retain = Set([id] + PlaybackPolicy.upcoming(index: index, count: clips.count).map { clips[$0].id })
         players = players.filter { retain.contains($0.key) }
         images = images.filter { retain.contains($0.key) }
         let current = clips[index]
@@ -1447,7 +1505,7 @@ private final class PricoveryFeedModel: ObservableObject {
             if current.isImage { await prepareImage(current, active: true) }
             else if let player = await prepare(current, active: true), !Task.isCancelled, activeID == id {
                 player.cancelPendingPrerolls()
-                player.play()
+                player.playImmediately(atRate: 1)
             } else if !Task.isCancelled && activeID == id {
                 failPlayback(id)
                 return
@@ -1455,10 +1513,7 @@ private final class PricoveryFeedModel: ObservableObject {
             guard !Task.isCancelled, activeID == id else { return }
             let ms = Int(Date().timeIntervalSince(started) * 1000)
             Self.performanceLog.info("media preparation ms: \(ms, privacy: .public); warm: \(wasWarm, privacy: .public)")
-            if let next {
-                if next.isImage { await prepareImage(next, active: false) }
-                else { _ = await prepare(next, active: false) }
-            }
+            fillWindow(id)
         }
     }
     private func prepareImage(_ clip: PricoveryClip, active: Bool) async {
@@ -1478,7 +1533,10 @@ private final class PricoveryFeedModel: ObservableObject {
         } catch { if active && !Task.isCancelled { message = "Could not load this image." } }
     }
     private func prepare(_ clip: PricoveryClip, active: Bool) async -> AVPlayer? {
-        if let player = players[clip.id] { return player }
+        if let player = players[clip.id], player.status != .failed, player.currentItem?.status != .failed {
+            if !active && player.status == .readyToPlay { player.preroll(atRate: 1) { _ in } }
+            return player
+        }
         let result: PricoveryResponse?
         if clip.kind == "directVideo" {
             result = PricoveryResponse(items: nil, stream: clip.url, error: nil)
@@ -1498,14 +1556,14 @@ private final class PricoveryFeedModel: ObservableObject {
             return nil
         }
         let item = AVPlayerItem(url: url)
-        item.preferredForwardBufferDuration = 5
+        item.preferredForwardBufferDuration = PlaybackPolicy.bufferSeconds
         let player = AVPlayer(playerItem: item)
         player.automaticallyWaitsToMinimizeStalling = true
         players[clip.id] = player
         if !active {
-            // Warm at most one future player. AVFoundation manages actual bytes.
+            // AVFoundation manages the actual buffered duration for each upcoming item.
             for _ in 0..<40 {
-                if Task.isCancelled { player.cancelPendingPrerolls(); return nil }
+                if Task.isCancelled { return nil }
                 if player.status == .readyToPlay { break }
                 if player.status == .failed || item.status == .failed {
                     players.removeValue(forKey: clip.id)
@@ -1553,15 +1611,25 @@ private struct PricoveryFeedView: View {
             if let image = model.images[clip.id] {
                 PricoveryImageSurface(image: image).allowsHitTesting(false)
             } else if let player = model.players[clip.id] {
-                if landscape {
-                    VideoPlayer(player: player)
-                } else {
-                    PricoveryPlayerSurface(player: player)
-                        .contentShape(Rectangle())
-                        .onTapGesture { model.togglePlayback(clip) }
-                        .onReceive(NotificationCenter.default.publisher(for: AVPlayerItem.didPlayToEndTimeNotification, object: player.currentItem)) { _ in
-                            if model.selected == clip.id { model.pausedID = clip.id }
-                        }
+                Group {
+                    if landscape {
+                        VideoPlayer(player: player)
+                    } else {
+                        PricoveryPlayerSurface(player: player, tap: { model.togglePlayback(clip) },
+                            hold: { down in model.hold(clip.id, down: down) })
+                    }
+                }
+                .onReceive(NotificationCenter.default.publisher(for: AVPlayerItem.didPlayToEndTimeNotification, object: player.currentItem)) { _ in
+                    model.loop(clip.id, player: player)
+                }
+                .onDisappear { model.hold(clip.id, down: false) }
+                if model.fastID == clip.id {
+                    VStack {
+                        Label("2×", systemImage: "forward.fill").font(.headline)
+                            .padding(.horizontal, 16).padding(.vertical, 8)
+                            .background(.ultraThinMaterial, in: Capsule())
+                        Spacer()
+                    }.padding(.top, 76).allowsHitTesting(false)
                 }
             } else if let thumbnail = clip.thumbnail, let u = PricoveryFeedModel.webURL(thumbnail) {
                 AsyncImage(url: u) { image in image.resizable().scaledToFit() }
@@ -1757,18 +1825,53 @@ private struct PricoveryFeedView: View {
 @MainActor
 private struct PricoveryPlayerSurface: UIViewRepresentable {
     let player: AVPlayer
-    final class Surface: UIView {
+    let tap: () -> Void
+    let hold: (Bool) -> Void
+    final class Surface: UIView, UIGestureRecognizerDelegate {
+        var tapAction: (() -> Void)?
+        var holdAction: ((Bool) -> Void)?
+        func install() {
+            let press = UILongPressGestureRecognizer(target: self, action: #selector(pressed(_:)))
+            press.minimumPressDuration = 0.32
+            press.allowableMovement = 12
+            press.delegate = self
+            let tap = UITapGestureRecognizer(target: self, action: #selector(tapped))
+            tap.require(toFail: press)
+            addGestureRecognizer(press)
+            addGestureRecognizer(tap)
+        }
+        func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+            PlaybackPolicy.edge(x: touch.location(in: self).x, width: bounds.width)
+        }
+        @objc private func tapped() { tapAction?() }
+        @objc private func pressed(_ gesture: UILongPressGestureRecognizer) {
+            switch gesture.state {
+            case .began: holdAction?(true)
+            case .ended, .cancelled, .failed: holdAction?(false)
+            default: break
+            }
+        }
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            if window == nil { holdAction?(false) }
+        }
         override class var layerClass: AnyClass { AVPlayerLayer.self }
     }
     func makeUIView(context: Context) -> Surface {
         let v = Surface()
+        v.tapAction = tap
+        v.holdAction = hold
+        v.install()
         let layer = v.layer as! AVPlayerLayer
         layer.videoGravity = .resizeAspect
         layer.player = player
         return v
     }
     func updateUIView(_ uiView: Surface, context: Context) {
-        (uiView.layer as! AVPlayerLayer).player = player
+        uiView.tapAction = tap
+        uiView.holdAction = hold
+        let layer = uiView.layer as! AVPlayerLayer
+        if layer.player !== player { layer.player = player }
     }
 }
 
@@ -1922,6 +2025,38 @@ private struct PricoveryBrowserView: View {
         let playback = """
         (() => {
           const attempted = new WeakSet();
+          let pending, fast, badge, origin;
+          function release() {
+            clearTimeout(pending);
+            if (fast) { fast.playbackRate = 1; fast = null; }
+            badge?.remove(); badge = null; origin = null;
+          }
+          document.addEventListener('pointerdown', e => {
+            release();
+            if (!(e.target instanceof HTMLVideoElement) || e.target.paused || !e.isPrimary) return;
+            const video = e.target, rect = video.getBoundingClientRect();
+            const margin = Math.min(90, rect.width * .18);
+            if (e.clientY > rect.bottom - 48 || Math.min(e.clientX-rect.left,rect.right-e.clientX) > margin) return;
+            origin = [e.clientX,e.clientY];
+            pending = setTimeout(() => {
+              if (video.paused || !video.isConnected) return;
+              fast = video; video.playbackRate = 2;
+              badge = document.createElement('span');
+              badge.textContent = '▶▶ 2×';
+              badge.style.cssText = 'position:fixed;top:10%;left:50%;transform:translateX(-50%);background:#000b;color:white;padding:8px 16px;border-radius:22px;z-index:2147483647;pointer-events:none';
+              document.body.appendChild(badge);
+            },320);
+          },true);
+          document.addEventListener('pointermove', e => {
+            if (origin && Math.hypot(e.clientX-origin[0], e.clientY-origin[1]) > 12) release();
+          },true);
+          for (const event of ['pointerup','pointercancel','visibilitychange','scroll']) document.addEventListener(event,release,true);
+          window.addEventListener('blur',release);
+          document.addEventListener('ended', e => {
+            if (e.target instanceof HTMLVideoElement && !document.hidden && e.target.getBoundingClientRect().bottom > 0 && e.target.getBoundingClientRect().top < innerHeight) {
+              e.target.currentTime = 0; e.target.play().catch(()=>{});
+            }
+          },true);
           function start() {
             if (document.hidden) return;
             const candidate = [...document.querySelectorAll('video')].filter(v => {

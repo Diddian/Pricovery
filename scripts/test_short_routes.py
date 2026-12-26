@@ -4,9 +4,17 @@ import tempfile
 import subprocess
 
 source = Path("Palladium/Views/ContentView.swift").read_text()
-start = source.index("private struct ShortDestination:")
+start = source.index("private enum PlaybackPolicy")
 end = source.index("private struct PricoveryClip:", start)
 checks = """
+precondition(Array(PlaybackPolicy.upcoming(index: 0, count: 10)) == [1,2,3,4,5,6])
+precondition(Array(PlaybackPolicy.upcoming(index: 3, count: 6)) == [4,5])
+precondition(PlaybackPolicy.upcoming(index: 2, count: 3).isEmpty)
+precondition(PlaybackPolicy.bufferSeconds == 5)
+precondition(PlaybackPolicy.edge(x: 24, width: 390))
+precondition(PlaybackPolicy.edge(x: 360, width: 390))
+precondition(!PlaybackPolicy.edge(x: 200, width: 390))
+print("Verified six-item lookahead, feed boundaries, five-second buffer target and both hold zones.")
 for (host, path) in [("youtube.com", "/shorts"), ("www.instagram.com", "/reels"), ("facebook.com", "/reel"), ("www.tiktok.com", "/foryou"), ("snapchat.com", "/spotlight")] {
     let choice = ShortDestination.match(URL(string: "https://" + host + "/")!)
     precondition(URL(string: choice!.address)!.path.trimmingCharacters(in: CharacterSet(charactersIn: "/")) == String(path.dropFirst()))

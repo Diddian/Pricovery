@@ -256,6 +256,6 @@ jobs:
     - name: Upload IPA artifact
       uses: actions/upload-artifact@v4
       with:
-        name: Pricovery-Build-3
+        name: Pricovery-Build-4
         path: build/Pricovery-*.ipa
         if-no-files-found: error
