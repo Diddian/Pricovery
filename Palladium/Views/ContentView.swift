@@ -2054,7 +2054,7 @@ private struct PricoveryFeedView: View {
             }.scrollIndicators(.hidden).scrollTargetBehavior(.viewAligned(limitBehavior: .always))
             .accessibilityScrollAction { direction in
                 guard let index = model.clips.firstIndex(where: { $0.id == model.selected }) else { return }
-                let next = index + (direction == .down ? 1 : direction == .up ? -1 : 0)
+                let next = index + (direction == .bottom ? 1 : direction == .top ? -1 : 0)
                 if model.clips.indices.contains(next) { model.selected = model.clips[next].id }
             }
             .scrollPosition(id: $model.selected)
