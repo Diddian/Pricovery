@@ -1034,6 +1034,11 @@ private enum PricoverySessions {
 private enum PlaybackPolicy {
     static let ahead = 6
     static let bufferSeconds = 5.0
+    static let sustainedBufferSeconds = 30.0
+    static func watchCredit(elapsed: Double, playing: Bool, advanced: Bool) -> Double {
+        playing && advanced && elapsed > 0 && elapsed <= 0.5 ? elapsed : 0
+    }
+    static func shouldPromote(watched: Double) -> Bool { watched >= 2.5 }
     static func upcoming(index: Int, count: Int) -> Range<Int> {
         guard index >= 0, index < count else { return 0..<0 }
         return (index + 1)..<min(count, index + 1 + ahead)
@@ -1216,6 +1221,33 @@ private final class PricoveryFeedModel: ObservableObject {
     private var discoveryTask: Task<Void, Never>?
     private var playbackTask: Task<Void, Never>?
     private var generation = UUID()
+    private var watchTask: Task<Void, Never>?
+    private func trackWatch(_ id: String, player: AVPlayer) {
+        watchTask?.cancel()
+        watchTask = Task { [weak self, weak player] in
+            var watched = 0.0
+            var previous = ProcessInfo.processInfo.systemUptime
+            var position = player?.currentTime().seconds ?? 0
+            while !Task.isCancelled {
+                do { try await Task.sleep(nanoseconds: 100_000_000) } catch { return }
+                guard let self, let player, self.enabled, self.activeID == id,
+                      self.players[id] === player, let item = player.currentItem,
+                      item.status != .failed else { return }
+                let now = ProcessInfo.processInfo.systemUptime
+                let current = player.currentTime().seconds
+                watched += PlaybackPolicy.watchCredit(elapsed: now - previous,
+                    playing: player.timeControlStatus == .playing && self.pausedID != id,
+                    advanced: current.isFinite && current > position && current - position < 1)
+                position = current
+                previous = now
+                if PlaybackPolicy.shouldPromote(watched: watched) {
+                    // Keep the existing stream and playhead. Never enqueue a file download.
+                    item.preferredForwardBufferDuration = PlaybackPolicy.sustainedBufferSeconds
+                    return
+                }
+            }
+        }
+    }
     private var preloadTask: Task<Void, Never>?
     private var startupTask: Task<Void, Never>?
     @Published private(set) var fastID: String?
@@ -1476,6 +1508,9 @@ private final class PricoveryFeedModel: ObservableObject {
         if value { activate(selected) } else { stop() }
     }
     func stop() {
+        watchTask?.cancel()
+        watchTask = nil
+        if let id = activeID { players[id]?.currentItem?.preferredForwardBufferDuration = PlaybackPolicy.bufferSeconds }
         preloadTask?.cancel()
         preloadTask = nil
         fastID = nil
@@ -1506,6 +1541,7 @@ private final class PricoveryFeedModel: ObservableObject {
             else if let player = await prepare(current, active: true), !Task.isCancelled, activeID == id {
                 player.cancelPendingPrerolls()
                 player.playImmediately(atRate: 1)
+                trackWatch(id, player: player)
             } else if !Task.isCancelled && activeID == id {
                 failPlayback(id)
                 return
