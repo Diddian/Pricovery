@@ -23,3 +23,40 @@ assert.equal(r.items[0].portraitHint,true);
 assert.equal(r.directories[0].name,'短影音');
 assert.equal(run().items.length,0);
 console.log("Passed scanner tests for portrait priority, fallback, limits, same-origin navigation, deduplication and multilingual labels.");
+
+const policy = source.split('static let overlayPolicy = #"""')[1].split('"""#')[0];
+const examine = new Function('document','location','getComputedStyle','return ' + policy.trim());
+function decision(hostname,text,label,opts={}) {
+  let clicks=0,hidden=false;
+  const button={innerText:label, disabled:false,form:opts.form,getAttribute:()=>null,
+    getClientRects:()=>[1],click:()=>clicks++};
+  const box={innerText:text, getClientRects:()=>[1], getAttribute:()=>null,
+    querySelector:()=>opts.sensitive||null,querySelectorAll:()=>[button],
+    style:{setProperty:()=>{hidden=true}},matches:s=>s.includes(opts.site||'NEVER')};
+  const document={querySelectorAll:()=>[box],querySelector:()=>null};
+  const result=examine(document,{hostname},()=>({visibility:'visible',display:'block',opacity:'1'}));
+  return [result,clicks,hidden];
+}
+for(const label of ['Reject all','Alle ablehnen','拒絕全部','Refuser tout'])
+  assert.deepEqual(decision('example.org','Optional cookies',label),[1,1,false]);
+for(const label of ['Accept all','Agree','Buy now','Reject all and subscribe'])
+  assert.deepEqual(decision('example.org','We use cookies',label),[2,0,false]);
+for(const text of ['Verify your age','Altersprüfung','年齡驗證','Are you 18 or older?','Sign in to continue','CAPTCHA','Paywall'])
+  assert.deepEqual(decision('example.org',text+' cookies','Reject all'),[3,0,false]);
+assert.deepEqual(decision('example.org','Newsletter','Close'),[4,0,true]);
+assert.deepEqual(decision('example.org','Cookies','Reject all',{sensitive:true}),[3,0,false]);
+assert.deepEqual(decision('example.org','Cookies','Reject all',{form:true}),[2,0,false]);
+for(const [host,site] of [['youtube.com','ytm-mealbar-renderer'],['tiktok.com','app-download'],['reddit.com','xpromo'],['instagram.com','app-banner'],['facebook.com','app-banner']]) {
+  assert.deepEqual(decision('www.'+host,'Try now','Close',{site}),[4,0,true]);
+  assert.deepEqual(decision(host+'.example.org','Try now','Close',{site}),[0,0,false]);
+  assert.deepEqual(decision(host,'Verify your age','Close',{site}),[3,0,false]);
+}
+console.log('Passed consent, promotion, host boundary and manual gates tests.');
+const shorts = JSON.parse(scan(doc(),{href:'https://m.youtube.com/shorts/abcdEFG1234'}));
+assert.equal(shorts.items[0]?.url,'https://m.youtube.com/shorts/abcdEFG1234');
+assert.equal(shorts.items[0]?.portraitHint,true);
+assert.equal(JSON.parse(scan(doc(),{href:'https://m.youtube.com/shorts/'})).items.length,0);
+const late=doc();
+late.querySelector=s=>s==='link[rel="canonical"]'?{href:'https://video.example/reel/123'}:null;
+assert.equal(JSON.parse(scan(late,{href:'https://video.example/reels/'})).items[0]?.url,'https://video.example/reel/123');
+console.log('Passed single-media permalink and directory separation checks.');

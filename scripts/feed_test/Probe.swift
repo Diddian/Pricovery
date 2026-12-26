@@ -125,7 +125,18 @@ struct FeedProbe: App {
         let found = await PortraitScanner.collect(origin, profile: first, signedIn: false) { web, url in
             web.loadHTMLString("<a href='/shorts/42'>Science</a><a href='/news'>News</a>", baseURL: url)
         }
-        guard found.count == 1, found.first?.portraitRank == 0 else { finish("FAIL WebKit scan"); return }
+        guard found.count == 1, found.first?.portraitRank == 0 else { finish("FAIL WebKit scan count " + String(found.count) + " events " + String(describing: Diagnostics.events.suffix(6))); return }
+        guard !Diagnostics.events.contains(where: { $0.0 == "privacy.blocker.failed" }) else { finish("FAIL blocker compilation"); return }
+        var gate = false
+        let blocked = await PortraitScanner.collect(origin, profile: first, signedIn: false, onGate: { gate = true }) { web, url in
+            web.loadHTMLString("<div role='dialog'>Verify your age</div><a href='/shorts/42'>Science</a>", baseURL: url)
+        }
+        guard blocked.isEmpty && gate else { finish("FAIL manual verification boundary"); return }
+        let rules = SitePrivacy.Rules(hidden: ["body>div:nth-of-type(1)"], media: "body>a:nth-of-type(1)")
+        precondition(SitePrivacy.save(rules, origin, first))
+        precondition(SitePrivacy.rules(origin, UUID()).hidden.isEmpty)
+        precondition(SitePrivacy.rules(URL(string: "https://other.example/")!, first).hidden.isEmpty)
+        precondition(SitePrivacy.rules(origin, first).media == rules.media)
         model.discover(base + "probe.m3u8", busy: false, focus: true)
         await expect("HLS playback", seconds: 15) {
             (model.players[base + "probe.m3u8"]?.currentTime().seconds ?? 0) > 0
