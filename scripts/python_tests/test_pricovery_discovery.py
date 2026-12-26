@@ -20,6 +20,10 @@ class DiscoveryTests(unittest.TestCase):
         ]}, limit=2)
         self.assertEqual([x["url"] for x in rows], ["https://www.youtube.com/watch?v=abc", "https://example.org/video/2"])
 
+    def test_portrait_dimensions_preserved(self):
+        rows = scope["_discover_rows"]({"entries": [{"url":"https://example.org/reel/1","width":720,"height":1280}]})
+        self.assertEqual((rows[0]["width"], rows[0]["height"]), (720, 1280))
+
     def test_rejects_credentials_and_non_http(self):
         for value in ["file:///tmp/private", "https://user:pass@example.org", "data:text/html,hi"]:
             self.assertEqual(scope["_discover_http_url"](value), "")

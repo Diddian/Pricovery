@@ -2,7 +2,7 @@
 
 Build 1 introduces a video discovery feed and website browser to the GPL-3.0 [Palladium](https://github.com/tfourj/Palladium) project by TfourJ. The original source and Git history are retained. The existing download engine is unchanged.
 
-This prototype uses metadata-only yt-dlp extraction and on-device AVFoundation. It learns a bounded per-site preference between extraction and browser scanning locally; it does not train a model or transmit learning history. It targets a five-second forward buffer and warms one upcoming player, subject to network and AVFoundation behavior. Compatible muxed MP4 and HLS only; playback, authenticated media, and arbitrary-site discovery are not guaranteed. Respect site permissions and do not bypass access restrictions.
+This prototype uses metadata-only yt-dlp extraction and on-device AVFoundation. It learns a bounded per-site preference among yt-dlp, gallery-dl, and browser scanning locally; it does not train a model or transmit learning history. It targets a five-second forward buffer and warms one upcoming player, subject to network and AVFoundation behavior. Compatible muxed MP4/HLS video and supported still/animated images (JPEG/PNG/GIF/WebP/HEIC/AVIF, preview limit 12 MiB); playback, authenticated media, and arbitrary-site discovery are not guaranteed. Respect site permissions and do not bypass access restrictions.
 
 ---
 
@@ -131,3 +131,5 @@ Help translate Palladium on [Crowdin](https://crowdin.com/project/palladium).
 ## License
 
 This project is licensed under the GPLv3 - see the [License](LICENSE) file for details.
+
+Pricovery's mixed feed prefers portrait content by default, using available dimensions and short/reel URL hints; landscape content remains available.

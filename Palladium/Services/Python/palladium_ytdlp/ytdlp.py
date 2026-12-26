@@ -1213,7 +1213,9 @@ def _discover_rows(info, fallback="", limit=30):
             continue
         seen.add(page)
         rows.append({"url": page, "title": str(entry.get("title") or page),
-                     "thumbnail": _discover_http_url(_preview_thumbnail_url(entry))})
+                     "thumbnail": _discover_http_url(_preview_thumbnail_url(entry)),
+                     "width": entry.get("width") if isinstance(entry.get("width"), int) else None,
+                     "height": entry.get("height") if isinstance(entry.get("height"), int) else None})
         if len(rows) >= limit:
             break
     return rows
