@@ -72,6 +72,15 @@ class DiscoveryTests(unittest.TestCase):
         self.assertEqual(targets, ["https://youtube.com"])
         self.assertEqual(result["items"][0]["url"], "https://www.youtube.com/watch?v=test1")
 
+    def test_empty_webpage_is_not_a_clip(self):
+        for info in ({}, {"title":"Home","webpage_url":"https://example.org/"}, {"entries":[]}):
+            self.assertEqual(scope["_discover_rows"](info, "https://example.org/"), [])
+
+    def test_page_bounds(self):
+        self.assertEqual(scope["_discover_window"](0), (1,30))
+        self.assertEqual(scope["_discover_window"](30), (31,60))
+        self.assertEqual(scope["_discover_window"](-1), (1,30))
+
     def test_variants(self):
         for host in ("example.org", "media.example.net", "video.example.com"):
             url = "https://" + host + "/"

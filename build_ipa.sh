@@ -19,7 +19,7 @@ else
   echo "📦 Current commit has no tag, using commit for IPA name: ${BUILD_REF}"
 fi
 
-IPA_NAME="Pricovery-Build-5-${BUILD_REF}.ipa"
+IPA_NAME="Pricovery-Build-6-${BUILD_REF}.ipa"
 echo "📦 IPA will be named: ${IPA_NAME}"
 
 # -----------------------------

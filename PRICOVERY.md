@@ -1,0 +1,40 @@
+# Pricovery · Private Discovery
+
+This is the product contract, implementation map and acceptance ledger for Discover. Pricovery is a private, local-first media feed based on Palladium. Preserve upstream GPL notices and download, library, settings and console workflows. The primary job is to open one personal queue of media from chosen websites and swipe between items without learning each site's interface.
+
+## Ownership and journey
+
+1. Launch blank with no source requests until the user chooses a profile for this session or sets an explicit startup default. The profile UUID owns sources, preferences, learned weights and its WebKit store. Selecting a different profile does not change the default. Keep old profiles and sessions on upgrade. Build 5 saved a seed indistinguishable from an intentional URL, so never silently erase it or auto-select it.
+2. Add an HTTP(S) link or choose a suggested short section. Public discovery works where the site permits it. Only explicit browsing opens a website. Persistent sign-in is optional. Only authorized sources may use the profile session for extraction. Respect access controls, expiry and regional restrictions.
+3. Discover in the background using page signals, portrait measurements, yt-dlp and gallery results. A directory is a source. The extractor catalogue is not a list of working feeds. Deduplicate and mix sources, prefer vertical by default, keep landscape media centered, rank by local tags and feedback. Keep the current position stable. Never turn a failed search into a website card. Report empty or unavailable sources and allow manual retry.
+4. The feed model owns candidate validation, current selection, one active native player, bounded lookahead and pagination. Admit decoded images including GIF/WebP or playable video. One vertical swipe advances one item in Discover. Autoplay on arrival, tap to pause/resume, hold either edge for 2× and release to restore. Landscape uses fullscreen controls. Stop other playback on navigation or interruption.
+5. Aim for five seconds of contiguous media for each of the next six items, or the remainder of shorter clips. Measure buffered ranges separately from readiness. After 2.5 seconds of advancing playback request 30 seconds ahead without restarting or saving a download. Pause and stall time earn no credit. Replenish as sources permit, stop on exhaustion, bound work and memory. No backend required.
+6. Keep local preferences independent of remote likes. Longer-term work includes site-specific opt-in reactions, richer interest-driven retrieval and optional local article summarization. These require separate capability checks and acceptance. No implicit posting or location sharing.
+7. Console exports one local JSON session with numeric events. Never include URLs, credentials, titles, raw logs or profile names. Sharing remains manual.
+
+## Build 6 integration gate
+
+Baseline e7e2e71 had a hardcoded source and two page fallbacks. Seven added checks failed or errored on the baseline. Use the commit containing this document for the exact change set and workflow artifact. Revert that commit to roll back code, preserving profile storage. Earlier versions may resume automatic discovery.
+
+Each row has equal weight. Require at least 90% and every critical row. Unknown or blocked cases earn no credit. No public release on compilation alone.
+
+| Journey | Evidence required | Critical |
+|---|---|---|
+| Clean start, upgrade, default set/clear and relaunch | Zero implicit source loads and unchanged old records | Yes |
+| Two profiles, same host, session off/on, cancel during fetch | No cross-profile items or credentials | Yes |
+| Empty page, failed stream, offline and mixed valid links | No website cards, recover without leaving Discover | Yes |
+| MP4, HLS, GIF, WebP, still image | Actual presentation and playback, no overlapping audio | Yes |
+| Rapid swipe, reverse, tap, edge hold, rotate, tab and resume | Correct visible item, rate and controls | Yes |
+| Six upcoming items, short clip, stalls and promotion | Export ranges, warm starts and promotion timings | Yes |
+| Exhaustion, repeated pages, large playlists | No endless loop, duplicate cards or unbounded retained media | Yes |
+| Console export and clear | Synthetic privacy test and device file inspection | Yes |
+| Download, Library, Settings, Console and accessibility | VoiceOver, motion, contrast and controls on device | Yes |
+| Cold/warm latency, slow connections and memory pressure | Compare same fixtures on device, include median and p95 | No |
+
+Run scripts/python_tests via unittest discovery, node scripts/test_portrait_scan.cjs, python3 scripts/test_short_routes.py and python3 scripts/test_diagnostics.py. Attach device results to the tested revision. Until verified these device gates remain open.
+
+### Candidate evidence
+
+The combined local subset passed 17 Python tests and the synthetic JavaScript scanner suite. The added seven checks comprise five structural boundaries and two Python behavior tests. They do not prove iOS playback. The workflow also runs the Swift buffer policy, redacted export and IPA verification. See Actions for actual execution status. Device gates are pending. No device speedup measured.
+
+The rolling queue validates up to six ahead, retains recent history and paginates yt-dlp lists in batches of 30. A finite gallery or scanned page may end. A new search or refresh can retry unavailable items. Only the active player advances. After 2.5 seconds, local tags receive one point per item per feed run. Explicit feedback weighs three points. Buffer slot milliseconds of -1 identify a prepared image. A ready count alone cannot establish sustained playback.

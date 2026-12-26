@@ -192,12 +192,12 @@ struct YTDLPFormatResolution: Sendable {
 enum PythonFlowRunner {
     private static var insertedScriptDirectories = Set<String>()
 
-    static func pricoveryDiscover(url: String, resolve: Bool, cookieFilePath: String? = nil, cachePath: String = "") async -> String {
+    static func pricoveryDiscover(url: String, resolve: Bool, cookieFilePath: String? = nil, pageOffset: Int = 0, cachePath: String = "") async -> String {
         await runOnPythonThread {
             do {
                 let module = try loadYtDlpModule()
                 let function = try pythonMember(module, named: "pricovery_discover")
-                let result = try function.throwing.dynamicallyCall(withArguments: [url, resolve, cookieFilePath ?? "", cachePath])
+                let result = try function.throwing.dynamicallyCall(withArguments: [url, resolve, cookieFilePath ?? "", cachePath, pageOffset])
                 return String(result) ?? "{\"error\":\"No result.\"}"
             } catch {
                 return "{\"error\":\"The extraction engine is unavailable. Check installed packages.\"}"

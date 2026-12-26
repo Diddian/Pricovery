@@ -1202,6 +1202,8 @@ def _discover_rows(info, fallback="", limit=30):
     entries = info.get("entries")
     single_item = entries is None
     if single_item:
+        if not (info.get("formats") or info.get("url") or info.get("requested_formats")):
+            return []
         entries = [info]
     rows = []
     seen = set()
@@ -1284,19 +1286,25 @@ def _discover_source(value, resolve=False):
     return _discover_http_url(value)
 
 
-def pricovery_discover(value, resolve=False, cookie_file_path="", cache_path=""):
+def _discover_window(offset):
+    start = max(0, int(offset)) + 1
+    return start, start + 29
+
+
+def pricovery_discover(value, resolve=False, cookie_file_path="", cache_path="", page_offset=0):
     """Enumerate public source links or resolve a single direct playback URL."""
     try:
         value = _discover_http_url(value)
         if not value:
             return json.dumps({"error": "Enter a valid website URL."})
         target = _discover_source(value, resolve)
+        start, end = _discover_window(page_offset)
         yt_dlp = import_yt_dlp_with_plugins()
         options = {
             **runtime_default_options(),
             "quiet": True, "no_warnings": True, "skip_download": True,
             "socket_timeout": 12, "retries": 1, "extractor_retries": 1,
-            "playlistend": 30, "noplaylist": bool(resolve),
+            "playliststart": start, "playlistend": end, "noplaylist": bool(resolve),
             "extract_flat": False if resolve else "in_playlist",
             "format": "best[ext=mp4]/best/bestvideo+bestaudio", "ignore_no_formats_error": True,
         }
@@ -1315,8 +1323,8 @@ def pricovery_discover(value, resolve=False, cookie_file_path="", cache_path="")
                 chosen.extend([url for url, is_hls, _ in options if is_hls == hls][:2])
             return json.dumps({"streams": chosen, "stream": chosen[0] if chosen else None,
                                "error": None if chosen else "No compatible stream."})
-        rows = _discover_rows(info, value)
-        return json.dumps({"items": rows, "error": None if rows else "No media returned. Browse this source or try a playlist."})
+        rows = _discover_rows(info, value) if not page_offset or info.get("entries") is not None else []
+        return json.dumps({"items": rows, "more": len(info.get("entries") or []) >= 30, "error": None if rows else "No media returned. Browse this source or try a playlist."})
     except Exception:
         # Do not expose source tokens/headers in public diagnostics.
         return json.dumps({"error": "This source could not be resolved. Browse the page or try another link."})
