@@ -42,3 +42,5 @@ The rolling queue validates up to six ahead, retains recent history and paginate
 ### Simulator prerequisite
 
 Before packaging, the workflow compiles the Discover source into a disposable iOS Simulator host. It checks startup/defaults, local MP4 rejection and playback, pause/resume, rate changes, promotion, six measured buffer slots, forward/reverse selection, decoded images and stale work after a profile change. Fixtures are a generated 12-second silent H.264 test pattern, solid images and invalid HTML. Only loopback requests are expected. Extraction, cookie serialization and telemetry collection have test doubles. A pass cannot certify real website access, physical gestures, authenticated extraction, accessibility or full-app recovery. Results belong to the exact workflow revision.
+
+The extended simulator check also uses the same silent video as an HLS test stream, an in-memory HTML listing rendered by WebKit, two independent WebKit cookie stores, and profile feedback/reset. These local fixtures do not use any external accounts.

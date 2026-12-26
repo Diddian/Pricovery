@@ -49,6 +49,7 @@ struct FeedProbe: App {
         }
         print("FAIL", label, Diagnostics.events.suffix(24))
         finish("FAIL " + label)
+        fatalError(label)
     }
     func finish(_ result: String) {
         try! result.write(to: URL.documentsDirectory.appendingPathComponent("verdict"), atomically: true, encoding: .utf8)
@@ -112,6 +113,28 @@ struct FeedProbe: App {
         model.selectProfile(first)
         try? await Task.sleep(nanoseconds: 1_500_000_000)
         precondition(model.clips.isEmpty && model.players.isEmpty && model.images.isEmpty)
+        let firstStore = PricoverySessions.store(profileID: first)
+        let secondStore = PricoverySessions.store(profileID: UUID())
+        let fixture = HTTPCookie(properties: [.name:"fixture", .value:"1", .domain:"media.example", .path:"/", .expires:Date().addingTimeInterval(600)])!
+        await firstStore.httpCookieStore.setCookie(fixture)
+        let ownerCookies = await firstStore.httpCookieStore.allCookies()
+        let otherCookies = await secondStore.httpCookieStore.allCookies()
+        precondition(ownerCookies.contains { $0.name == "fixture" } && !otherCookies.contains { $0.name == "fixture" })
+        await firstStore.httpCookieStore.deleteCookie(fixture)
+        let origin = URL(string:"https://media.example/shorts")!
+        let found = await PortraitScanner.collect(origin, profile: first, signedIn: false) { web, url in
+            web.loadHTMLString("<a href='/shorts/42'>Science</a><a href='/news'>News</a>", baseURL: url)
+        }
+        guard found.count == 1, found.first?.portraitRank == 0 else { finish("FAIL WebKit scan"); return }
+        model.discover(base + "probe.m3u8", busy: false, focus: true)
+        await expect("HLS playback", seconds: 15) {
+            (model.players[base + "probe.m3u8"]?.currentTime().seconds ?? 0) > 0
+        }
+        guard let live = model.clips.first else { return }
+        model.feedback(live, delta: 3)
+        precondition(!model.activeProfile.learnedTags.isEmpty)
+        model.clearLearnedInterests()
+        precondition(model.activeProfile.learnedTags.isEmpty)
         finish("PASS")
     }
 }

@@ -1630,7 +1630,7 @@ private final class PricoveryFeedModel: ObservableObject {
         let listing = parts.isEmpty || parts.first?.hasPrefix("@") == true || ["videos", "shorts", "reels", "feed", "explore", "clips", "trending", "spotlight", "popular", "gallery", "discover", "home"].contains(url.lastPathComponent.lowercased()) || (parts.count == 2 && ["r", "channel", "user", "tag", "topics"].contains(parts.first?.lowercased() ?? ""))
         let shortSection = ["shorts", "reels", "reel", "spotlight", "foryou", "short-videos", "shortvideos", "vertical", "clips"].contains(url.lastPathComponent.lowercased())
         if offset == 0 && (shortSection || (preferVertical && listing)) && url.query == nil {
-            let found = await PortraitScanner().scan(url, profile: profile, signedIn: authorized)
+            let found = await PortraitScanner.collect(url, profile: profile, signedIn: authorized)
             guard !Task.isCancelled, profileID == profile, generation == token else { return [] }
             scanned = found.map { item in var copy = item; copy.accountSource = url.absoluteString; return copy }
             Diagnostics.note("scan", scanned.count)
@@ -1672,7 +1672,7 @@ private final class PricoveryFeedModel: ObservableObject {
             if !valid.isEmpty { return order(valid + scanned) }
         }
         if offset == 0 && scanned.isEmpty && !listing {
-            let other = await PortraitScanner().scan(url, profile: profile, signedIn: authorized)
+            let other = await PortraitScanner.collect(url, profile: profile, signedIn: authorized)
             guard !Task.isCancelled, generation == token, profileID == profile else { return [] }
             scanned = other.map { item in var copy = item; copy.accountSource = url.absoluteString; return copy }
         }
@@ -2299,7 +2299,17 @@ private final class PortraitScanner: NSObject, WKNavigationDelegate {
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) { finished = true }
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) { failed = true }
     func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) { failed = true }
-    func scan(_ url: URL, profile: UUID, signedIn: Bool) async -> [PricoveryClip] {
+    static func collect(_ url: URL, profile: UUID, signedIn: Bool,
+                        load: @MainActor (WKWebView, URL) -> Void = { web, target in
+                            web.load(URLRequest(url: target, timeoutInterval: 5))
+                        }) async -> [PricoveryClip] {
+        // WKWebView keeps its delegate weakly. Own it across every suspension.
+        let scanner = PortraitScanner()
+        defer { withExtendedLifetime(scanner) {} }
+        return await scanner.scan(url, profile: profile, signedIn: signedIn, load: load)
+    }
+    private func scan(_ url: URL, profile: UUID, signedIn: Bool,
+                      load: @MainActor (WKWebView, URL) -> Void) async -> [PricoveryClip] {
         guard let host = url.host?.lowercased(), url.scheme == "https", url.port == nil else { return [] }
         allowedHost = host
         let config = WKWebViewConfiguration()
@@ -2315,7 +2325,7 @@ private final class PortraitScanner: NSObject, WKNavigationDelegate {
             guard !Task.isCancelled else { return [] }
             finished = false
             failed = false
-            web.load(URLRequest(url: target, timeoutInterval: 5))
+            load(web, target)
             for _ in 0..<20 {
                 do { try await Task.sleep(nanoseconds: 200_000_000) } catch { return [] }
                 if finished || failed { break }

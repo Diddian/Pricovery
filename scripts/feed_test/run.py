@@ -30,7 +30,7 @@ class Handler(BaseHTTPRequestHandler):
         if request:
             self.send_header('Content-Range',f'bytes {start}-{end}/{len(data)}')
         self.send_header('Accept-Ranges','bytes')
-        self.send_header('Content-Type',{'mp4':'video/mp4','html':'text/html'}.get(key,'image/'+key))
+        self.send_header('Content-Type',{'mp4':'video/mp4','html':'text/html','ts':'video/mp2t','m3u8':'application/vnd.apple.mpegurl'}.get(key,'image/'+key))
         self.send_header('Content-Length',str(end-start+1))
         self.end_headers()
         if body:
@@ -59,7 +59,7 @@ def run():
         probe = Path(folder)/'Probe.swift'
         probe.write_text((here/'Probe.swift').read_text().replace('PROBEPORT',str(server.server_port))+'\n'+source[source.index('struct PricoverySource:'):])
         sdk = cmd('xcrun','--sdk','iphonesimulator','--show-sdk-path')
-        cmd('xcrun','swiftc','-parse-as-library','-sdk',sdk,'-target',platform.machine()+'-apple-ios17.0-simulator',str(probe),'-o',str(app/'FeedProbe'))
+        cmd('xcrun','--sdk','iphonesimulator','swiftc','-parse-as-library','-sdk',sdk,'-target',platform.machine()+'-apple-ios17.0-simulator',str(probe),'-o',str(app/'FeedProbe'))
         cmd('codesign','--force','--sign','-',str(app))
         cmd(*sim,'bootstatus',device,'-b')
         cmd(*sim,'install',device,str(app))
@@ -67,7 +67,7 @@ def run():
         verdict = home/'Documents/verdict'
         verdict.unlink(missing_ok=True)
         cmd(*sim,'launch','--stdout='+str(home/'Documents/log'),device,bundle)
-        for _ in range(100):
+        for _ in range(150):
             if verdict.exists(): break
             time.sleep(1)
         log = home/'Documents/log'
