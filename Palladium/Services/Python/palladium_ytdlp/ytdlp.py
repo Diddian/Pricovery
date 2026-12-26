@@ -1176,3 +1176,89 @@ def run_yt_dlp_flow(
         "output": output.getvalue(),
         **playlist_progress.snapshot(result_kind=final_result_kind),
     })
+
+
+# Pricovery Build 1: metadata-only discovery. Do not retain signed stream URLs.
+def _discover_http_url(value):
+    value = str(value or "").strip()
+    try:
+        parsed = urllib.parse.urlsplit(value)
+    except ValueError:
+        return ""
+    return value if parsed.scheme in ("https", "http") and parsed.hostname and not parsed.username and not parsed.password else ""
+
+
+def _discover_page_url(info, fallback=""):
+    for key in ("webpage_url", "original_url", "url"):
+        url = _discover_http_url(info.get(key))
+        if url:
+            return url
+    if str(info.get("ie_key") or "").lower() == "youtube" and info.get("id"):
+        return "https://www.youtube.com/watch?v=" + urllib.parse.quote(str(info["id"]), safe="")
+    return _discover_http_url(fallback)
+
+
+def _discover_rows(info, fallback="", limit=30):
+    entries = info.get("entries")
+    single_item = entries is None
+    if single_item:
+        entries = [info]
+    rows = []
+    seen = set()
+    for entry in entries:
+        if not isinstance(entry, dict):
+            continue
+        page = _discover_page_url(entry, fallback if single_item else "")
+        if not page or page in seen:
+            continue
+        seen.add(page)
+        rows.append({"url": page, "title": str(entry.get("title") or page),
+                     "thumbnail": _discover_http_url(_preview_thumbnail_url(entry))})
+        if len(rows) >= limit:
+            break
+    return rows
+
+
+def _discover_playable(info):
+    # AVFoundation Build 1 accepts muxed MP4 and HLS only; do not silently
+    # select separate audio/video or DRM-protected representations.
+    if info.get("has_drm"):
+        return ""
+    for item in reversed(info.get("formats") or [info]):
+        if not isinstance(item, dict) or item.get("has_drm") or item.get("requested_formats"):
+            continue
+        url = _discover_http_url(item.get("url"))
+        if not url or item.get("vcodec") in (None, "", "none") or item.get("acodec") in (None, "", "none"):
+            continue
+        if item.get("ext") == "mp4" or str(item.get("protocol") or "").startswith("m3u8"):
+            if item.get("vcodec", "").lower().startswith(("avc1", "avc3", "h264", "hvc1", "hev1", "hevc")) or str(item.get("protocol") or "").startswith("m3u8"):
+                return url
+    return ""
+
+
+def pricovery_discover(value, resolve=False):
+    """Enumerate public source links or resolve a single direct playback URL."""
+    try:
+        value = _discover_http_url(value)
+        if not value:
+            return json.dumps({"error": "Enter a valid website URL."})
+        yt_dlp = import_yt_dlp_with_plugins()
+        options = {
+            **runtime_default_options(),
+            "quiet": True, "no_warnings": True, "skip_download": True,
+            "socket_timeout": 12, "retries": 1, "extractor_retries": 1,
+            "playlistend": 30, "noplaylist": bool(resolve),
+            "extract_flat": False if resolve else "in_playlist",
+            "format": "best[ext=mp4]/best",
+        }
+        output = TailBuffer()
+        with contextlib.redirect_stdout(output), contextlib.redirect_stderr(output):
+            with embedded_quickjs(), yt_dlp.YoutubeDL(options) as downloader:
+                info = downloader.extract_info(value, download=False) or {}
+        if resolve:
+            stream = _discover_playable(info)
+            return json.dumps({"stream": stream, "error": None if stream else "No compatible muxed video stream. Open the source instead."})
+        return json.dumps({"items": _discover_rows(info, value)})
+    except Exception:
+        # Do not expose source tokens/headers in public diagnostics.
+        return json.dumps({"error": "This source could not be resolved. Browse the page or try another link."})

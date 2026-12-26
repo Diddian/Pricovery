@@ -6,11 +6,15 @@
 //
 
 import SwiftUI
+import AVKit
+import WebKit
+import Combine
 import OSLog
 import Foundation
 
 struct ContentView: View {
     enum AppTab: Hashable {
+        case discover
         case download
         case downloads
         case settings
@@ -152,7 +156,7 @@ struct ContentView: View {
     @State var hideHistoryCount: Bool
     @State var appAppearanceMode: AppAppearanceMode
     @State var showTemporaryDownloads: Bool
-    @State var selectedTab: AppTab = .download
+    @State var selectedTab: AppTab = .discover
     @State var packageStatusText = "idle"
     @State var versionsText: String
     @State var packageUpdatesAvailable = false
@@ -323,6 +327,13 @@ struct ContentView: View {
     var body: some View {
         ZStack(alignment: .top) {
             TabView(selection: $selectedTab) {
+                PricoveryFeedView(engineBusy: isRunning || isPackageRunning, onDownload: { link in
+                    urlText = link
+                    selectedTab = .download
+                })
+                .tabItem { Label("Discover", systemImage: "play.rectangle") }
+                .tag(AppTab.discover)
+
                 DownloadTabView(
                     statusText: $statusText,
                     urlText: $urlText,
@@ -934,4 +945,343 @@ private extension ContentView {
 
 #Preview {
     ContentView()
+}
+
+
+// MARK: - Pricovery · Build 1
+private struct PricoveryClip: Codable, Identifiable, Hashable {
+    let url: String
+    let title: String
+    let thumbnail: String?
+    var id: String { url }
+}
+private struct PricoveryResponse: Decodable {
+    let items: [PricoveryClip]?
+    let stream: String?
+    let error: String?
+}
+
+@MainActor
+private final class PricoveryFeedModel: ObservableObject {
+    @Published var clips: [PricoveryClip] = []
+    @Published var players: [String: AVPlayer] = [:]
+    @Published var message = ""
+    @Published var loading = false
+    @Published var selected: String?
+    @Published var browserURL: URL?
+    private var discoveryTask: Task<Void, Never>?
+    private var playbackTask: Task<Void, Never>?
+    private var generation = UUID()
+    private var activeID: String?
+    private var enabled = false
+    private var source: URL?
+    private let prefs = UserDefaults.standard
+    private func key(_ url: URL, _ route: String) -> String {
+        "pricovery.route." + (url.host?.lowercased() ?? "unknown") + "." + route
+    }
+    private func reward(_ url: URL, _ route: String, _ amount: Int) {
+        let k = key(url, route)
+        prefs.set(max(-8, min(8, prefs.integer(forKey: k) + amount)), forKey: k)
+    }
+    static func webURL(_ value: String) -> URL? {
+        guard let u = URL(string: value.trimmingCharacters(in: .whitespacesAndNewlines)),
+              ["https", "http"].contains(u.scheme?.lowercased() ?? ""),
+              u.host != nil, u.user == nil, u.password == nil else { return nil }
+        return u
+    }
+    func discover(_ text: String, busy: Bool) {
+        guard !busy else { message = "Wait for the current download or package update."; return }
+        guard let url = Self.webURL(text) else { message = "Enter a complete website or playlist URL."; return }
+        source = url
+        discoveryTask?.cancel()
+        let token = UUID()
+        generation = token
+        if prefs.integer(forKey: key(url, "browser")) > prefs.integer(forKey: key(url, "extractor")) {
+            browserURL = url
+            message = "This site previously worked better through browsing."
+            loading = false
+            return
+        }
+        loading = true
+        message = ""
+        discoveryTask = Task {
+            let raw = await PythonFlowRunner.pricoveryDiscover(url: url.absoluteString, resolve: false)
+            guard !Task.isCancelled, generation == token else { return }
+            loading = false
+            let result = try? JSONDecoder().decode(PricoveryResponse.self, from: Data(raw.utf8))
+            if let items = result?.items, !items.isEmpty {
+                reward(url, "extractor", 1)
+                replace(items)
+            } else {
+                reward(url, "extractor", -1)
+                message = result?.error ?? "No videos found. Browse this website."
+                browserURL = url
+            }
+        }
+    }
+    func replace(_ items: [PricoveryClip]) {
+        var seen = Set<String>()
+        let clean = items.filter { Self.webURL($0.url) != nil && seen.insert($0.id).inserted }
+        guard !clean.isEmpty else { message = "No new video links found. Your current feed is kept."; return }
+        stop()
+        players.removeAll()
+        clips = Array(clean.prefix(40))
+        selected = clips.first?.id
+        activate(selected)
+    }
+    func appendBrowserLinks(_ links: [PricoveryClip]) {
+        if let source { reward(source, "browser", links.isEmpty ? -1 : 1) }
+        replace(links)
+        browserURL = nil
+    }
+    func setEnabled(_ value: Bool) {
+        enabled = value
+        if value { activate(selected) } else { stop() }
+    }
+    func stop() {
+        playbackTask?.cancel()
+        playbackTask = nil
+        for player in players.values { player.pause(); player.cancelPendingPrerolls() }
+        activeID = nil
+    }
+    func activate(_ id: String?) {
+        guard enabled, let id, let index = clips.firstIndex(where: { $0.id == id }) else { return }
+        if activeID == id { return }
+        stop()
+        activeID = id
+        message = ""
+        let next = index + 1 < clips.count ? clips[index + 1] : nil
+        let retain = Set([id, next?.id].compactMap { $0 })
+        players = players.filter { retain.contains($0.key) }
+        let current = clips[index]
+        playbackTask = Task {
+            guard let player = await prepare(current, active: true), !Task.isCancelled, activeID == id else { return }
+            player.cancelPendingPrerolls()
+            player.play()
+            if let next, !Task.isCancelled {
+                _ = await prepare(next, active: false)
+            }
+        }
+    }
+    private func prepare(_ clip: PricoveryClip, active: Bool) async -> AVPlayer? {
+        if let player = players[clip.id] { return player }
+        let raw = await PythonFlowRunner.pricoveryDiscover(url: clip.url, resolve: true)
+        guard !Task.isCancelled else { return nil }
+        let result = try? JSONDecoder().decode(PricoveryResponse.self, from: Data(raw.utf8))
+        guard let stream = result?.stream, let url = Self.webURL(stream) else {
+            if active { message = result?.error ?? "Stream unavailable. Open the source instead." }
+            return nil
+        }
+        let item = AVPlayerItem(url: url)
+        item.preferredForwardBufferDuration = 5
+        let player = AVPlayer(playerItem: item)
+        player.automaticallyWaitsToMinimizeStalling = true
+        players[clip.id] = player
+        if !active {
+            // Warm at most one future player. AVFoundation manages actual bytes.
+            for _ in 0..<40 {
+                if Task.isCancelled { player.cancelPendingPrerolls(); return nil }
+                if player.status == .readyToPlay { break }
+                if player.status == .failed || item.status == .failed {
+                    players.removeValue(forKey: clip.id)
+                    return nil
+                }
+                try? await Task.sleep(nanoseconds: 125_000_000)
+            }
+            if player.status == .readyToPlay && !Task.isCancelled {
+                player.preroll(atRate: 1) { _ in }
+            }
+        }
+        return player
+    }
+}
+
+@MainActor
+private struct PricoveryFeedView: View {
+    let engineBusy: Bool
+    let onDownload: (String) -> Void
+    @StateObject private var model = PricoveryFeedModel()
+    @State private var address = ""
+    @State private var showBrowser = false
+    @Environment(\.scenePhase) private var phase
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 10) {
+                Image(systemName: "play.square.stack").font(.title2)
+                VStack(alignment: .leading, spacing: 0) {
+                    Text("Pricovery").font(.headline)
+                    Text("Private Discovery · Build 1").font(.caption2).foregroundStyle(.secondary)
+                }
+                Spacer()
+                Button { if let url = PricoveryFeedModel.webURL(address) { model.browserURL = url; showBrowser = true } }
+                label: { Image(systemName: "globe").font(.title2) }
+                .accessibilityLabel("Browse website")
+                .disabled(PricoveryFeedModel.webURL(address) == nil)
+            }.padding(.horizontal, 16).padding(.vertical, 8)
+            HStack {
+                TextField("Website or playlist URL", text: $address)
+                    .textInputAutocapitalization(.never).autocorrectionDisabled().keyboardType(.URL)
+                    .submitLabel(.go).onSubmit { model.discover(address, busy: engineBusy) }
+                Button { model.discover(address, busy: engineBusy) } label: {
+                    if model.loading { ProgressView() } else { Image(systemName: "arrow.right.circle.fill").font(.title2) }
+                }.accessibilityLabel("Discover videos").disabled(model.loading || engineBusy)
+            }.padding(12).background(.thinMaterial, in: RoundedRectangle(cornerRadius: 16)).padding(.horizontal, 12).padding(.bottom, 8)
+            if model.clips.isEmpty {
+                Spacer()
+                Image(systemName: "film.stack").font(.system(size: 48, weight: .light)).foregroundStyle(.secondary)
+                Text("Find your next video").font(.title3.bold()).padding(.top, 12)
+                Text("Paste a page, creator or playlist link.").font(.subheadline).foregroundStyle(.secondary)
+                Spacer()
+            } else {
+                GeometryReader { proxy in
+                    ScrollView(.vertical) {
+                        LazyVStack(spacing: 0) {
+                            ForEach(model.clips) { clip in
+                                ZStack(alignment: .bottomLeading) {
+                                    Rectangle().fill(.black)
+                                    if let player = model.players[clip.id] {
+                                        PricoveryPlayerSurface(player: player)
+                                            .onTapGesture {
+                                                if player.timeControlStatus == .playing { player.pause() }
+                                                else { player.play() }
+                                            }
+                                    } else if let thumbnail = clip.thumbnail, let u = PricoveryFeedModel.webURL(thumbnail) {
+                                        AsyncImage(url: u) { image in image.resizable().scaledToFit() }
+                                            placeholder: { ProgressView().tint(.white) }
+                                    } else {
+                                        Image(systemName: "play.rectangle").font(.system(size: 54)).foregroundStyle(.white.opacity(0.35)).frame(maxWidth: .infinity, maxHeight: .infinity)
+                                    }
+                                    LinearGradient(colors: [.clear, .black.opacity(0.85)], startPoint: .center, endPoint: .bottom).allowsHitTesting(false)
+                                    HStack(alignment: .bottom) {
+                                        VStack(alignment: .leading, spacing: 6) {
+                                            Text(clip.title).font(.headline).lineLimit(3)
+                                            Text(URL(string: clip.url)?.host ?? "Website").font(.caption).foregroundStyle(.white.opacity(0.7))
+                                            if model.selected == clip.id && !model.message.isEmpty {
+                                                Text(model.message).font(.caption).foregroundStyle(.white)
+                                            }
+                                        }.frame(maxWidth: .infinity, alignment: .leading)
+                                        VStack(spacing: 20) {
+                                            Button { if let u = URL(string: clip.url) { model.browserURL = u; showBrowser = true } }
+                                            label: { Image(systemName: "safari").font(.title2) }.accessibilityLabel("Open original website")
+                                            Button { onDownload(clip.url) } label: { Image(systemName: "arrow.down.circle").font(.title2) }.accessibilityLabel("Open download options")
+                                        }.buttonStyle(.plain)
+                                    }.foregroundStyle(.white).padding(20)
+                                }.frame(width: proxy.size.width, height: proxy.size.height).clipped().id(clip.id)
+                            }
+                        }.scrollTargetLayout()
+                    }.scrollIndicators(.hidden).scrollTargetBehavior(.paging)
+                    .scrollPosition(id: $model.selected)
+                }
+            }
+            if model.clips.isEmpty && !model.message.isEmpty {
+                Text(model.message).font(.footnote).foregroundStyle(.secondary).padding(12)
+            }
+        }
+        .onChange(of: model.selected) { _, id in if !engineBusy { model.activate(id) } }
+        .onChange(of: model.browserURL) { _, url in if url != nil { showBrowser = true } }
+        .onChange(of: engineBusy) { _, busy in model.setEnabled(!busy && phase == .active && !showBrowser) }
+        .onChange(of: phase) { _, value in model.setEnabled(value == .active && !engineBusy && !showBrowser) }
+        .onChange(of: showBrowser) { _, open in model.setEnabled(!open && !engineBusy && phase == .active) }
+        .onDisappear { model.setEnabled(false) }
+        .onAppear { model.setEnabled(!engineBusy && phase == .active && !showBrowser) }
+        .sheet(isPresented: $showBrowser, onDismiss: { model.browserURL = nil }) {
+            if let url = model.browserURL {
+                PricoveryBrowserView(url: url) { links in
+                    model.appendBrowserLinks(links)
+                    showBrowser = false
+                }
+            }
+        }
+    }
+}
+
+@MainActor
+private struct PricoveryPlayerSurface: UIViewRepresentable {
+    let player: AVPlayer
+    final class Surface: UIView {
+        override class var layerClass: AnyClass { AVPlayerLayer.self }
+    }
+    func makeUIView(context: Context) -> Surface {
+        let v = Surface()
+        let layer = v.layer as! AVPlayerLayer
+        layer.videoGravity = .resizeAspect
+        layer.player = player
+        return v
+    }
+    func updateUIView(_ uiView: Surface, context: Context) {
+        (uiView.layer as! AVPlayerLayer).player = player
+    }
+}
+
+@MainActor
+private struct PricoveryBrowserView: View {
+    let url: URL
+    let onCollect: ([PricoveryClip]) -> Void
+    @Environment(\.dismiss) private var dismiss
+    @State private var scanned = false
+    @State private var web = WKWebView(frame: .zero, configuration: {
+        let c = WKWebViewConfiguration()
+        c.websiteDataStore = .nonPersistent()
+        return c
+    }())
+    var body: some View {
+        NavigationStack {
+            VStack(spacing: 0) {
+                PricoveryWebSurface(web: web, url: url)
+                if scanned { Text("No candidate videos on this page. Navigate to a video or playlist.").font(.footnote).padding(8) }
+            }
+            .navigationTitle("Browse")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("Close") { dismiss() } }
+                ToolbarItemGroup(placement: .bottomBar) {
+                    Button { web.goBack() } label: { Image(systemName: "chevron.left") }.accessibilityLabel("Back")
+                    Spacer()
+                    Button("Add videos") { scan() }.fontWeight(.semibold)
+                    Spacer()
+                    Button { web.reload() } label: { Image(systemName: "arrow.clockwise") }.accessibilityLabel("Reload")
+                }
+            }
+        }
+    }
+    private func scan() {
+        // Only observe media and public links in the page which the user chose.
+        let js = """
+        (() => {
+          const links = new Map();
+          const add = (url, title, thumbnail) => {
+            try {
+              const u = new URL(url, location.href);
+              if (!['https:', 'http:'].includes(u.protocol) || u.username || u.password) return;
+              if (!links.has(u.href) && links.size < 40) links.set(u.href, {url:u.href,title:String(title || document.title || u.hostname).slice(0,250),thumbnail:thumbnail || null});
+            } catch (_) {}
+          };
+          [...document.querySelectorAll('video')].forEach(v => {
+            add(location.href, document.title, v.poster);
+            if (v.currentSrc && !v.currentSrc.startsWith('blob:')) add(v.currentSrc, document.title, v.poster);
+          });
+          [...document.querySelectorAll('a[href]')].forEach(a => {
+            if (/\\/(watch|video|videos|shorts|reels?|clip|clips|playlist)(\\/|\\?|$)|\\.(mp4|m3u8)(\\?|$)/i.test(a.href))
+              add(a.href, a.innerText || a.getAttribute('aria-label'), a.querySelector('img')?.src);
+          });
+          return JSON.stringify([...links.values()]);
+        })()
+        """
+        Task { @MainActor in
+            let value = try? await web.evaluateJavaScript(js)
+            let data = (value as? String ?? "[]").data(using: .utf8) ?? Data()
+            let links = (try? JSONDecoder().decode([PricoveryClip].self, from: data)) ?? []
+            if links.isEmpty { scanned = true } else { onCollect(links) }
+        }
+    }
+}
+@MainActor
+private struct PricoveryWebSurface: UIViewRepresentable {
+    let web: WKWebView
+    let url: URL
+    func makeUIView(context: Context) -> WKWebView {
+        web.load(URLRequest(url: url))
+        return web
+    }
+    func updateUIView(_ uiView: WKWebView, context: Context) {}
 }

@@ -1,3 +1,13 @@
+# Pricovery — Private Discovery
+
+Build 1 introduces a video discovery feed and website browser to the GPL-3.0 [Palladium](https://github.com/tfourj/Palladium) project by TfourJ. The original source and Git history are retained. The existing download engine is unchanged.
+
+This prototype uses metadata-only yt-dlp extraction and on-device AVFoundation. It learns a bounded per-site preference between extraction and browser scanning locally; it does not train a model or transmit learning history. It targets a five-second forward buffer and warms one upcoming player, subject to network and AVFoundation behavior. Compatible muxed MP4 and HLS only; playback, authenticated media, and arbitrary-site discovery are not guaranteed. Respect site permissions and do not bypass access restrictions.
+
+---
+
+## Upstream Palladium documentation
+
 <div align="center">
 
 <img src="Palladium/Resources/Assets.xcassets/palladium_dark.imageset/palladium_dark.png" alt="Palladium Logo" width="200">
