@@ -1222,35 +1222,69 @@ def _discover_rows(info, fallback="", limit=30):
     return rows
 
 
-def _discover_playable(info):
-    # AVFoundation Build 1 accepts muxed MP4 and HLS only; do not silently
-    # select separate audio/video or DRM-protected representations.
-    if info.get("has_drm"):
-        return ""
+def _discover_variants(info):
+    if info.get("has_drm") or info.get("is_live") and not info.get("formats"):
+        return []
+    choices, seen = [], set()
     for item in reversed(info.get("formats") or [info]):
         if not isinstance(item, dict) or item.get("has_drm") or item.get("requested_formats"):
             continue
         url = _discover_http_url(item.get("url"))
-        if not url or item.get("vcodec") in (None, "", "none") or item.get("acodec") in (None, "", "none"):
+        if not url or url in seen or item.get("vcodec") == "none" or item.get("acodec") == "none":
             continue
-        if item.get("ext") == "mp4" or str(item.get("protocol") or "").startswith("m3u8"):
-            if item.get("vcodec", "").lower().startswith(("avc1", "avc3", "h264", "hvc1", "hev1", "hevc")) or str(item.get("protocol") or "").startswith("m3u8"):
-                return url
-    return ""
+        hls = str(item.get("protocol") or "").startswith("m3u8") or urllib.parse.urlsplit(url).path.endswith(".m3u8")
+        codec = str(item.get("vcodec") or "").lower()
+        if not hls and (item.get("ext") not in ("mp4", "mov", "m4v") or
+                        (codec and not codec.startswith(("avc1", "avc3", "h264", "hvc1", "hev1", "hevc")))):
+            continue
+        if not hls and item.get("protocol") not in (None, "https", "http"):
+            continue
+        seen.add(url)
+        choices.append((url, hls, item))
+    choices.sort(key=lambda c: (0 if c[1] else 1, abs((c[2].get("height") or 720) - 720)))
+    return choices
+
+
+def _discover_playable(info):
+    choices = _discover_variants(info)
+    return choices[0][0] if choices else ""
+
+
+def _discover_cache(downloader, info, path):
+    # A single bounded progressive file, no manifests, external tools or saved library items.
+    import time
+    from yt_dlp.networking import Request
+    if info.get("is_live") or not path:
+        return False
+    limit = 24 * 1024 * 1024
+    for url, hls, item in _discover_variants(info):
+        if hls or (item.get("filesize") or 0) > limit or not url.startswith("https://"):
+            continue
+        headers = {k: v for k, v in (item.get("http_headers") or info.get("http_headers") or {}).items()
+                   if k.lower() in ("user-agent", "referer", "origin", "accept")}
+        start = time.monotonic()
+        with downloader.urlopen(Request(url, headers=headers)) as response:
+            if int(response.headers.get("Content-Length") or 0) > limit:
+                return False
+            with open(path, "xb") as file:
+                total = 0
+                while time.monotonic() - start < 10:
+                    chunk = response.read(65536)
+                    if not chunk:
+                        return total > 0
+                    total += len(chunk)
+                    if total > limit:
+                        return False
+                    file.write(chunk)
+        return False
+    return False
 
 
 def _discover_source(value, resolve=False):
-    """Treat the YouTube landing page as a public discovery search, not a video."""
-    url = _discover_http_url(value)
-    if not url or resolve:
-        return url
-    parsed = urllib.parse.urlsplit(url)
-    if parsed.hostname.lower() in ("youtube.com", "www.youtube.com", "m.youtube.com") and parsed.path.rstrip("/") in ("", "/shorts") and not parsed.query:
-        return "ytsearch30:shorts"
-    return url
+    return _discover_http_url(value)
 
 
-def pricovery_discover(value, resolve=False, cookie_file_path=""):
+def pricovery_discover(value, resolve=False, cookie_file_path="", cache_path=""):
     """Enumerate public source links or resolve a single direct playback URL."""
     try:
         value = _discover_http_url(value)
@@ -1264,7 +1298,7 @@ def pricovery_discover(value, resolve=False, cookie_file_path=""):
             "socket_timeout": 12, "retries": 1, "extractor_retries": 1,
             "playlistend": 30, "noplaylist": bool(resolve),
             "extract_flat": False if resolve else "in_playlist",
-            "format": "best[ext=mp4]/best",
+            "format": "best[ext=mp4]/best/bestvideo+bestaudio", "ignore_no_formats_error": True,
         }
         if cookie_file_path and os.path.isfile(cookie_file_path):
             options["cookiefile"] = cookie_file_path
@@ -1272,11 +1306,18 @@ def pricovery_discover(value, resolve=False, cookie_file_path=""):
         with contextlib.redirect_stdout(output), contextlib.redirect_stderr(output):
             with embedded_quickjs(), yt_dlp.YoutubeDL(options) as downloader:
                 info = downloader.extract_info(target, download=False) or {}
+                if cache_path and resolve:
+                    return json.dumps({"cached": _discover_cache(downloader, info, cache_path)})
         if resolve:
-            stream = _discover_playable(info)
-            return json.dumps({"stream": stream, "error": None if stream else "No compatible muxed video stream. Open the source instead."})
+            options = _discover_variants(info)
+            chosen = []
+            for hls in (True, False):
+                chosen.extend([url for url, is_hls, _ in options if is_hls == hls][:2])
+            return json.dumps({"streams": chosen, "stream": chosen[0] if chosen else None,
+                               "error": None if chosen else "No compatible stream."})
         rows = _discover_rows(info, value)
         return json.dumps({"items": rows, "error": None if rows else "No media returned. Browse this source or try a playlist."})
     except Exception:
         # Do not expose source tokens/headers in public diagnostics.
         return json.dumps({"error": "This source could not be resolved. Browse the page or try another link."})
+

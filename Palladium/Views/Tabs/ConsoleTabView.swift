@@ -17,16 +17,25 @@ struct ConsoleTabView: View {
                 Text("console.title")
                     .font(.title2.bold())
                 Spacer()
-                Button("console.export") {
-                    exportLogs()
-                }
+                Menu {
+                    Button("Raw log archive (may contain URLs)", systemImage: "archivebox") { exportLogs() }
+                } label: { Label("More", systemImage: "ellipsis.circle").labelStyle(.iconOnly) }
                 .buttonStyle(.bordered)
                 Button("common.clear") {
+                    Diagnostics.clear()
                     logStore.clearAll()
                 }
                 .buttonStyle(.bordered)
             }
 
+            Button {
+                do { sharePayload = SharePayload(activityItems: [try Diagnostics.export(logStore.entries)]) }
+                catch { showExportFailed = true }
+            } label: {
+                Label("Share diagnostics", systemImage: "doc.text")
+            }
+            .buttonStyle(.borderedProminent)
+            .accessibilityHint("Share a single session report without links, account names or raw logs.")
             Picker("console.source.title", selection: $logStore.selectedFilter) {
                 ForEach(ConsoleLogFilter.allCases) { filter in
                     Text(filter.title).tag(filter)
@@ -160,5 +169,44 @@ private struct SelectableConsoleTextView: UIViewRepresentable {
 
     final class Coordinator {
         var lastEntryID: Int?
+    }
+}
+
+@MainActor
+enum Diagnostics {
+    private static let start = ProcessInfo.processInfo.systemUptime
+    private static var events: [[String: Any]] = []
+    private static var file: URL {
+        FileManager.default.temporaryDirectory.appendingPathComponent("Pricovery-Build-5-Diagnostics.json")
+    }
+    static func note(_ event: String, _ value: Int = 0) {
+        let since = start
+        let ms = Int((ProcessInfo.processInfo.systemUptime - since) * 1000)
+        events.append(["ms": ms, "event": event, "value": value])
+        if events.count > 2000 { events.removeFirst(200) }
+    }
+    static func clear() {
+        events.removeAll()
+        try? FileManager.default.removeItem(at: file)
+    }
+    static func export(_ entries: [ConsoleLogEntry]) throws -> URL {
+        var counts: [String: Int] = [:]
+        for entry in entries {
+            counts[entry.source.rawValue, default: 0] += 1
+            if entry.text.localizedCaseInsensitiveContains("error") {
+                counts[entry.source.rawValue + ".errorLines", default: 0] += 1
+            }
+        }
+        let payload: [String: Any] = [
+            "schema": 1, "build": Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "unknown",
+            "commit": Bundle.main.infoDictionary?["GIT_COMMIT_ID"] as? String ?? "unknown",
+            "iOS": UIDevice.current.systemVersion,
+            "lowPowerMode": ProcessInfo.processInfo.isLowPowerModeEnabled,
+            "consoleCounts": counts, "events": events,
+            "scope": "Current session only. Event times are relative milliseconds. Raw console content omitted."
+        ]
+        let data = try JSONSerialization.data(withJSONObject: payload, options: [.prettyPrinted, .sortedKeys])
+        try data.write(to: file, options: [.atomic, .completeFileProtection])
+        return file
     }
 }

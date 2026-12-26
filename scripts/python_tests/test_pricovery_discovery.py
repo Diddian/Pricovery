@@ -46,15 +46,15 @@ class DiscoveryTests(unittest.TestCase):
         self.assertEqual(scope["_discover_playable"]({"formats": formats}), "https://example.org/ok.mp4")
         self.assertEqual(scope["_discover_playable"]({"formats": formats[1:]}), "")
 
-    def test_youtube_root_routes_to_public_search(self):
+    def test_no_keyword_search_substitution(self):
         for url in ["https://youtube.com", "https://www.youtube.com/", "https://m.youtube.com/shorts"]:
-            self.assertEqual(scope["_discover_source"](url), "ytsearch30:shorts")
+            self.assertEqual(scope["_discover_source"](url), url)
         video = "https://www.youtube.com/watch?v=abc"
         self.assertEqual(scope["_discover_source"](video), video)
         self.assertEqual(scope["_discover_source"]("https://youtube.com", resolve=True), "https://youtube.com")
         self.assertEqual(scope["_discover_source"]("https://youtube.com.example.org"), "https://youtube.com.example.org")
 
-    def test_homepage_uses_actual_search_route(self):
+    def test_homepage_preserves_source(self):
         targets = []
         class FakeDL:
             def __init__(self, options): pass
@@ -69,8 +69,40 @@ class DiscoveryTests(unittest.TestCase):
                      import_yt_dlp_with_plugins=lambda: FakeModule,
                      runtime_default_options=lambda: {}, embedded_quickjs=contextlib.nullcontext)
         result = json.loads(scope["pricovery_discover"]("https://youtube.com"))
-        self.assertEqual(targets, ["ytsearch30:shorts"])
+        self.assertEqual(targets, ["https://youtube.com"])
         self.assertEqual(result["items"][0]["url"], "https://www.youtube.com/watch?v=test1")
+
+    def test_variants(self):
+        for host in ("example.org", "media.example.net", "video.example.com"):
+            url = "https://" + host + "/"
+            formats = [{"url":url+"v.mp4","ext":"mp4","vcodec":"avc1","acodec":"aac"},
+                       {"url":url+"v.mp4","ext":"mp4"},{"url":url+"x.m3u8","protocol":"m3u8_native"},
+                       {"url":url+"drm.mp4","has_drm":True,"ext":"mp4"},
+                       {"url":url+"silent.mp4","acodec":"none","ext":"mp4"}]
+            self.assertEqual([x[0] for x in scope["_discover_variants"]({"formats":formats})], [url+"x.m3u8",url+"v.mp4"])
+            self.assertEqual(scope["_discover_variants"]({"formats":formats,"has_drm":True}), [])
+
+    def test_temporary_file_limits_and_header_scope(self):
+        import types
+        from unittest.mock import patch
+        class Response(io.BytesIO):
+            headers = {"Content-Length": "5"}
+        requests = []
+        class Stub:
+            def urlopen(self, request):
+                requests.append(request)
+                return Response(b"hello")
+        fake = types.ModuleType("yt_dlp.networking")
+        fake.Request = lambda url, headers: (url, headers)
+        info = {"url":"https://cdn.example/v.mp4","ext":"mp4","http_headers":{"Authorization":"private","Referer":"https://example.org"}}
+        with patch.dict("sys.modules", {"yt_dlp.networking": fake}), tempfile.TemporaryDirectory() as d:
+            path = pathlib.Path(d) / "clip.mp4"
+            self.assertFalse(scope["_discover_cache"](Stub(), dict(info,filesize=30*1024*1024), path))
+            self.assertFalse(scope["_discover_cache"](Stub(), dict(info,has_drm=True), path))
+            self.assertFalse(path.exists())
+            self.assertTrue(scope["_discover_cache"](Stub(), info, path))
+            self.assertEqual(path.read_bytes(), b"hello")
+            self.assertEqual(requests[0][1], {"Referer":"https://example.org"})
 
     def test_explicit_cookie_file_only(self):
         calls = []
@@ -98,3 +130,4 @@ class DiscoveryTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
