@@ -1,6 +1,7 @@
 import SwiftUI
 
 struct SettingsTabView: View {
+    @EnvironmentObject private var logs: ConsoleLogStore
     private enum SettingsRoute: Hashable {
         case userInterface
         case downloadSettings
@@ -181,11 +182,16 @@ struct SettingsTabView: View {
         }
     }
 
-    private var discoverSettings: some View {
+    @ViewBuilder private var discoverSettings: some View {
         NavigationLink {
             PricoveryPreferences()
         } label: {
-            settingsRow(title:"Discover", subtitle:"Playback, feed preferences and browser filtering", icon:"play.rectangle.fill", color:.blue)
+            settingsRow(title:"Tapes and Explore", subtitle:"Playback, history and browser filtering", icon:"play.rectangle.fill", color:.blue)
+        }
+        NavigationLink {
+            ConsoleTabView(logStore:logs)
+        } label: {
+            settingsRow(title:"Console",subtitle:"View logs and export diagnostics",icon:"terminal",color:.gray)
         }
     }
 
@@ -233,7 +239,7 @@ struct SettingsTabView: View {
 
     private var searchResultsList: some View {
         List {
-            if "Discover feed playback mute sound previews video filter ads adblock media browser swipe scrolling learning tags profiles vertical".localizedStandardContains(searchText) {
+            if "Tapes Explore history Console diagnostics logs Discover feed playback mute sound previews video filter ads adblock media browser swipe scrolling learning tags profiles vertical".localizedStandardContains(searchText) {
                 discoverSettings
             } else if filteredControlSettings.isEmpty, filteredSettings.isEmpty {
                 ContentUnavailableView.search(text: searchText)

@@ -1,16 +1,46 @@
 # Pricovery · Private Discovery
 
-This is the product contract, implementation map and acceptance ledger for Discover. Pricovery is a private, local-first media feed based on Palladium. Preserve upstream GPL notices and download, library, settings and console workflows. The primary job is to open one personal queue of media from chosen websites and swipe between items without learning each site's interface.
+This is the product contract, implementation map and acceptance ledger for Tapes and Explore. Pricovery is a private, local-first media feed based on Palladium. Preserve upstream GPL notices and download, library, settings and console workflows. The primary job is to open one personal queue of media from chosen websites and swipe between items without learning each site's interface.
 
 ## Ownership and journey
 
-1. Launch blank with no source requests until the user chooses a profile for this session or sets an explicit startup default. The profile UUID owns sources, preferences, learned weights and its WebKit store. Selecting a different profile does not change the default. Keep old profiles and sessions on upgrade. Build 5 saved a seed indistinguishable from an intentional URL, so never silently erase it or auto-select it.
+1. Launch blank on first use. Later launches use the default profile or resume the last active profile. The profile UUID owns sources, preferences, learned weights and its WebKit store. Selecting a different profile does not change the default. Keep old profiles and sessions on upgrade. Build 5 saved a seed indistinguishable from an intentional URL, so preserve user sources and allow individual sites to be paused.
 2. Add an HTTP(S) link or choose a suggested short section. Public discovery works where the site permits it. Only explicit browsing opens a website. Persistent sign-in is optional. Only authorized sources may use the profile session for extraction. Respect access controls, expiry and regional restrictions.
-3. Discover in the background using page signals, portrait measurements, yt-dlp and gallery results. A directory is a source. The extractor catalogue is not a list of working feeds. Deduplicate and mix sources, prefer vertical by default, keep landscape media centered, rank by local tags and feedback. Keep the current position stable. Never turn a failed search into a website card. Report empty or unavailable sources and allow manual retry.
-4. The feed model owns candidate validation, current selection, one active native player, bounded lookahead and pagination. Admit decoded images including GIF/WebP or playable video. One vertical swipe advances one item in Discover. Autoplay on arrival, tap to pause/resume, hold either edge for 2× and release to restore. Landscape uses fullscreen controls. Stop other playback on navigation or interruption.
+3. Discover in the background using page signals, portrait measurements, yt-dlp and gallery results. A directory is a source. The extractor catalogue is not a list of working feeds. Deduplicate and mix sources, include all orientations, keep landscape media centered, rank by local tags and feedback. Keep the current position stable. Never turn a failed search into a website card. Report empty or unavailable sources and allow manual retry.
+4. The feed model owns candidate validation, current selection, one active native player, bounded lookahead and pagination. Admit decoded images including GIF/WebP or playable video. One vertical swipe advances one item in Tapes. Autoplay on arrival, tap to pause/resume, hold either edge for 2× and release to restore. Landscape uses fullscreen controls. Stop other playback on navigation or interruption.
 5. Aim for five seconds of contiguous media for each of the next six items, or the remainder of shorter clips. Measure buffered ranges separately from readiness. After 2.5 seconds of advancing playback request 30 seconds ahead without restarting or saving a download. Pause and stall time earn no credit. Replenish as sources permit, stop on exhaustion, bound work and memory. No backend required.
 6. Keep local preferences independent of remote likes. Longer-term work includes site-specific opt-in reactions, richer interest-driven retrieval and optional local article summarization. These require separate capability checks and acceptance. No implicit posting or location sharing.
 7. Console exports one local JSON session with numeric events. Never include URLs, credentials, titles, raw logs or profile names. Sharing remains manual.
+
+## Build 10 · Inspecting a covered player
+
+Open a site using **Tapes → Sources → Browse and teach**. On a standard HTTPS page, open the shield.
+
+1. Select **Media inspector** for a one-time report. **Inspect behind popups** starts off. Turn it on to inspect immediately and open the report when a prompt interrupts **Add media**. Switch it off to return to the page. The setting is local to this profile and exact host.
+2. Check the evidence. A poster is the still frame. A player’s current source is the resource it selected. A media request means the browser already requested that path. An ad, a preload or a short preview can generate the same kind of request as a full video. A site can fetch those bytes while an overlay covers the player.
+3. Use **Outline media** or **Outline ad layer** on a visible or covered element. Adjust the parent or layer and review the match count. The checkmark confirms a change. A request without an element cannot be highlighted. If the page recycled a card, rescan before selecting it again.
+4. Use **Rescan this page** after a manual site interaction to compare the detected sources. A change means a new media path or structural signal. Query-only changes are ignored. The inspector reads the current document and existing resource timings. It performs no fetch, click or form submission. An actual login, age check, CAPTCHA or paid access step still needs the site’s own process. Protected media, other frames and opaque player objects can limit the evidence available.
+5. In **Tapes → More → Queue and media locations**, check the source, loading state and playback route for the same item. **Source diagnostics** lists scan counts, failures and retries. **Settings → Console** exports one local JSON with relative timings, numbered sources and counts. Evidence details, URL paths, raw logs, titles and cookie values stay out of that file.
+
+### Feed and privacy
+
+- The tabs are Tapes, Explore, Download, Library and Settings. Pull down at the top to refresh. The globe opens Add inside Sources. Reorder, pause or remove a site there. Profile selection and positive interests stay in the profile menu. Console moved to Settings.
+- Tapes, two-column Explore, local tag search and the queue share one catalog. Selecting a queued item gives it priority. The queue includes pending candidates. Only validated streams and decoded images count as playable. More contains download, sound, fit, description, website, teaching, diagnostics and Suggest less. Bookmark is a separate one-tap action.
+- A clean install has no seeded source. An explicit default wins over the last selected profile. A legacy installation without either can resume a single populated profile. Switching profiles clears the active feed and local search. Cookies, hidden elements, interest weights, exclusions, history, likes, playlists and bookmarks stay profile specific. The existing downloaded files remain separate. Only structural playback selectors and preview mode are shared across matching HTTPS hosts and layout patterns on this device.
+- Initial discovery starts up to three sources concurrently. The feed serializes Python extraction, retains up to six browser cursors and bounds continuation. The mixer weighs site and topic feedback and reserves every fourth selection in its ranking pass for a less-served source. Loading delays can still change admission order. Live filtering relies on the available page signals.
+- A slow unselected candidate may yield once to a later item. Scrub previews use a bounded image cache. A brief dwell requests a seek on the paused item when the destination is outside its buffer. Gray shows reported loaded ranges. Timing, seek precision, sound and the number of warm items depend on the stream, device and network.
+- History keeps up to 1,500 recent items. Viewed posts are hidden for seven days by default, with Show seen available. A profile can clear history in Settings. No past likes or views are inferred during upgrade. A saved link can expire. An eligible saved video with a known post link gets one fallback attempt.
+
+### Verification before IPA testing
+
+Run `node scripts/test_portrait_scan.cjs` and `python3 -m unittest discover -s scripts/python_tests` for the portable checks. The scripted page fixtures cover popup inspection, ad and player outlines, stale targets, selector previews, redaction, lazy images, delayed video replacement and scrolling. These checks do not compile Swift.
+
+On a Mac with full Xcode 26.6 use `bash Xcode26/build.sh` from the committed checkout for an unsigned test IPA. The separate simulator probe includes profile isolation, session handling, stored methods and library checks. Verify on device with a real overlay, a sign-in, a recycled preview card, a photo carousel and six mixed sources. Check return from Library, a slow seek while paused, actual time to first frame, buffer depth and the exported diagnostic file. No speed or universal coverage claim follows from the fixtures alone.
+
+## Earlier build notes
+
+The sections below describe prior revisions. Use the Build 10 controls and privacy boundaries above for current testing.
+
 
 ## Build 6 integration gate
 

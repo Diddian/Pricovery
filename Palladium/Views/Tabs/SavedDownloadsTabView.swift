@@ -25,7 +25,7 @@ struct SavedDownloadsTabView: View {
             }
             .safeAreaInset(edge:.top,spacing:0) {
                 Picker("Library",selection:$bookmarks.showingBookmarks) {
-                    Text("Bookmarks").tag(true)
+                    Text("Collections").tag(true)
                     Text("Downloads").tag(false)
                 }.pickerStyle(.segmented).padding(.horizontal,16).padding(.vertical,8).background(.bar)
             }
@@ -39,7 +39,7 @@ struct SavedDownloadsTabView: View {
                     } label: {
                         Image(systemName: "arrow.clockwise")
                     }
-                    .accessibilityLabel(bookmarks.showingBookmarks ? "Refresh bookmarks" : "Refresh downloads")
+                    .accessibilityLabel(bookmarks.showingBookmarks ? "Refresh collections" : "Refresh downloads")
                 }
             }
             .navigationDestination(for: SavedDownloadItem.self) { item in

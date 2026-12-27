@@ -177,7 +177,7 @@ enum Diagnostics {
     private static let start = ProcessInfo.processInfo.systemUptime
     private static var events: [[String: Any]] = []
     private static var file: URL {
-        FileManager.default.temporaryDirectory.appendingPathComponent("Pricovery-Build-9-Diagnostics.json")
+        FileManager.default.temporaryDirectory.appendingPathComponent("Pricovery-Build-10-Diagnostics.json")
     }
     static func note(_ event: String, _ value: Int = 0) {
         let since = start

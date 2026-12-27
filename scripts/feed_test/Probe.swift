@@ -72,7 +72,7 @@ struct FeedProbe: App {
         precondition(model.activeProfile.sources.isEmpty && PricoveryFeedModel().profileID == first)
         model.selectProfile(first)
         model.setDefault(false)
-        precondition(!PricoveryFeedModel().chosen)
+        precondition(PricoveryFeedModel().chosen && PricoveryFeedModel().profileID == first)
         print("PASS blank, default persistence and profile isolation")
         model.setEnabled(true)
         let items = (1...9).map { clip(String($0) + ".mp4") }
@@ -125,11 +125,19 @@ struct FeedProbe: App {
         reopened.sync(model.profiles,current:first)
         precondition(reopened.items.count == 1 && reopened.items[0].target == items[0].url)
         let original = reopened.items[0]
+        precondition(reopened.setLike(items[0],profile:first,actual:nil,liked:true))
+        reopened.markViewed(items[0],profile:first,actual:nil)
+        reopened.createList("Space")
+        reopened.place(original,in:reopened.collections.playlists[0].id)
         if let second = model.profiles.first(where:{ $0.id != first }) {
             reopened.select(second.id)
             precondition(reopened.items.isEmpty)
+            precondition(reopened.collections.history.isEmpty && reopened.collections.likes.isEmpty && reopened.collections.playlists.isEmpty)
         }
         reopened.select(first)
+        precondition(reopened.isLiked(items[0],profile:first))
+        precondition(reopened.recent(items[0],profile:first))
+        precondition(reopened.collections.playlists.first?.entries.first?.id == original.id)
         let replay = PricoveryFeedModel()
         precondition(replay.replay(original))
         await expect("online bookmark replay") { replay.players[items[0].id]?.timeControlStatus == .playing }
@@ -228,7 +236,17 @@ struct FeedProbe: App {
         print("PASS nested WebKit pagination with a recycled link, ad and delayed rows")
         let hoverRules = SitePrivacy.Rules(media:"body>article:nth-of-type(1)>video:nth-of-type(1)", previewMode:"linked")
         precondition(SitePrivacy.save(hoverRules, origin, first))
-        precondition(SitePrivacy.rules(origin, UUID()).previewMode == nil)
+        let otherProfile = UUID()
+        precondition(SitePrivacy.rules(origin, otherProfile).previewMode == "linked")
+        precondition(SitePrivacy.rules(origin, otherProfile).hidden.isEmpty)
+        precondition(!SitePrivacy.inspecting(origin, first))
+        SitePrivacy.setInspect(true,page:origin,profile:first)
+        precondition(SitePrivacy.inspecting(origin,first))
+        precondition(!SitePrivacy.inspecting(origin,otherProfile))
+        precondition(!SitePrivacy.inspecting(URL(string:"https://other.example/")!,first))
+        SitePrivacy.setInspect(false,page:origin,profile:first)
+        precondition(!SitePrivacy.inspecting(origin,first))
+        print("PASS site layout methods shared, hidden elements and inspection isolated")
         let hover = await PortraitScanner.collect(origin,profile:first,signedIn:false) { web,url in
             web.loadHTMLString("""
             <!doctype html><article><video muted loop data-src="/teaser.mp4" width="300" height="200"></video>

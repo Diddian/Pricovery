@@ -220,3 +220,127 @@ setTimeout(()=>{assert.equal(ad.display,'none'); console.log("PASS selector gene
     console.log("PASS full video behind hover tile, taught link, sibling, thumbnail, unsafe links, short standalone media and inline override.");
 }
 
+
+// Refill must prefer the actual feed, report why a page was exhausted and
+// only follow an explicit, same-origin next-page link.
+{
+  const area={clientHeight:720,scrollHeight:2200,scrollTop:0,scrollBy({top}){this.scrollTop+=top}};
+  const advert={...area,scrollTop:0};
+  const page={clientHeight:800,scrollHeight:800,scrollTop:0};
+  globalThis.__pricoveryMedia='taught';
+  const d={documentElement:page,scrollingElement:page,
+      elementFromPoint:()=>({parentElement:advert}),
+      querySelectorAll:q=>q==='taught'?[{parentElement:area}]:[]};
+  const move=new Function('document','innerWidth','innerHeight','getComputedStyle',
+     'return '+source.split('static let advanceScript = #"""')[1].split('"""#')[0].trim());
+  assert.equal(move(d,390,800,()=>({overflowY:"auto",scrollSnapType:"y mandatory"})),true);
+  assert.equal(area.scrollTop,720,"a centered ad must not steal the scroll from the taught list");
+  assert.equal(advert.scrollTop,0);
+  delete globalThis.__pricoveryMedia;
+  const step = new Function("document","location","return "+source.split('static let nextPageScript = #"""')[1].split('"""#')[0].trim());
+  const next=href=>step({querySelectorAll:()=>[{href,closest:()=>null,hasAttribute:()=>false,getAttribute:()=>null}]},{href:"https://site.example/feed?page=1"});
+  assert.equal(next('?page=2'),'https://site.example/feed?page=2');
+  for(const href of ['#top','https://outside.example/2','http://site.example/2','/logout','/remove?id=2','/auth?token=abc','/watch?v=7','https://a:b@site.example/2','javascript:alert(1)']){
+     assert.equal(next(href),'','reject '+href);
+  }
+  const ad={...video(720,1280),closest:q=>q.includes('data-ad-slot')?{}:null};
+  const mixed=run([], [ad,video(480,854)]);
+  assert.equal(mixed.adCount,1);
+  assert.equal(mixed.items.length,1);
+  assert.equal(mixed.matched,0);
+  console.log('PASS taught list wins over ad scroller, bounded pagination and redacted reason counts.');
+}
+
+
+// Build 10. Run the exact scripts passed to WebKit against a covered player.
+{
+  const inventory = source.split('static let inventory = #"""')[1].split('"""#')[0];
+  const inspect = new Function('document','location','origin','innerWidth','innerHeight',inventory);
+  const target = new Function('document','location','origin','window','innerWidth','innerHeight','px','py','media','targetDepth','evidenceIndex',
+    source.split('static let picker = #"""')[1].split('"""#')[0]);
+  const loc={origin:'https://site.example',href:'https://site.example/post/42?session=testsecret'};
+  const body={localName:'body'};
+  const rect=()=>({left:30,top:60,right:280,bottom:540,width:250,height:480});
+  const overlay={localName:'div',isConnected:true,closest:()=>({}),getBoundingClientRect:rect};
+  const item={localName:'video',currentSrc:'https://cdn.example/private/456.mp4?token=testsecret',
+    poster:'https://cdn.example/private/456.jpg',isConnected:true,parentElement:body,
+    getBoundingClientRect:rect,querySelector:()=>null,getAttribute:()=>null,closest:q=>q==='video,img,a[href]'?item:null};
+  const ad={...item,localName:'aside',currentSrc:'',closest:q=>q.includes('data-ad-unit')?{}:null};
+  const d={body,elementFromPoint:()=>overlay,elementsFromPoint:()=>[overlay,item],
+    querySelectorAll:q=>q==='video'?[item]:q.startsWith('[data-ad]')?[ad]:[],
+    defaultView:{performance:{getEntriesByType:()=>[{name:'https://cdn.example/private/master.m3u8?sig=testsecret'}]}}};
+  const read=()=>JSON.parse(inspect(d,loc,loc.origin,390,800));
+  const select=(index,media)=>target(d,loc,loc.origin,{},390,800,195/390,300/800,media,0,index);
+  const rows=read();
+  assert.equal(rows.length,4);
+  assert.deepEqual(rows.map(x=>x.kind),['Poster','Video','Marked ad','Media request']);
+  assert.ok(rows[1].covered && rows[1].inView && !rows[1].changed);
+  assert.equal(rows[1].via,'video.currentSrc');
+  assert.equal(rows[3].format,'m3u8');
+  assert.doesNotMatch(JSON.stringify(rows),/testsecret|private|456|token=|sig=/);
+  assert.doesNotMatch(inventory,/fetch\(|\.click\(|\.submit\(|\.style\b|document\.cookie|\.innerText|localStorage|XMLHttpRequest/);
+  assert.equal(inspect(d,loc,'https://other.example',390,800),'');
+  assert.equal(select(1,true),'body>video:nth-of-type(1)');
+  assert.equal(select(2,false),'body>aside:nth-of-type(1)');
+  assert.equal(select(-1,false),'','a protected top layer cannot be hidden');
+  assert.equal(read().some(x=>x.changed),false);
+  item.currentSrc='https://cdn.example/private/789.mp4?token=testsecret';
+  assert.equal(select(1,true),'','stale player selection after JS reuse must fail');
+  assert.equal(read()[1].changed,true);
+  item.isConnected=false;
+  assert.equal(select(1,true),'');
+  const disabled=new Function('document','location','getComputedStyle','filterEnabled','return '+policy.trim());
+  const dialog={innerText:'Verify your age',getClientRects:()=>[1],querySelector:()=>null,matches:()=>false};
+  const withPrompt={querySelectorAll:()=>[dialog],querySelector:()=>null};
+  assert.equal(disabled(withPrompt,{hostname:'site.example'},()=>({}),false),3);
+  dialog.innerText='Newsletter';
+  assert.equal(disabled(withPrompt,{hostname:'site.example'},()=>({}),false),0);
+  delete globalThis.__pricoveryEvidenceTargets;
+  delete globalThis.__pricoveryEvidence;
+  delete globalThis.__pricoveryTarget;
+  console.log('PASS covered video, request, poster and ad attribution, isolation, redaction, stale target and manual prompts.');
+}
+{
+  const gif=picture('/walk.gif',600,450),shot=picture('/full.webp',800,1600);
+  const lazy={...picture('/blank.jpg',0,0),getAttribute:q=>q==='data-src'?'/bird.gif':null};
+  const page=doc();
+  page.querySelectorAll=q=>q==='img'?[gif,shot,lazy]:[];
+  for(const mode of ['auto','linked']){
+    globalThis.__pricoveryMode=mode;
+    assert.deepEqual(rendered(page).filter(x=>x.mediaEvidence).map(x=>x.url),
+      ['https://art.example/walk.gif','https://art.example/full.webp','https://art.example/bird.gif']);
+  }
+  globalThis.__pricoveryMode='auto';
+  const thumb={...picture('/poster.jpg',720,1280),getAttribute:q=>q==='data-video-src'?'/film.mp4':null};
+  globalThis.__pricoveryMedia='.poster';
+  page.querySelectorAll=q=>q==='img'||q==='.poster'?[thumb]:[];
+  page.querySelector=q=>q==='meta[name="keywords"]'?{content:'default site keywords'}:null;
+  assert.deepEqual(rendered(page).map(x=>[x.kind,x.url,x.tags]),[['directVideo','https://art.example/film.mp4',[]]]);
+  page.querySelectorAll=q=>q==='video'?[{...thumb,localName:'video',currentSrc:'/film.mp4'}]:[];
+  assert.deepEqual(rendered(page).map(x=>[x.kind,x.url]),[['directVideo','https://art.example/film.mp4']]);
+  delete globalThis.__pricoveryMedia;
+  delete globalThis.__pricoveryMode;
+  console.log('PASS mixed images, linked mode, lazy GIF, placeholder to full video and clean keywords.');
+}
+
+// Preflight uses the production scanner in an isolated scope. It must not
+// leave an unconfirmed selector active in the lesson or modify page state.
+{
+  const open='let wrapper = """';
+  const block=source.split('private func previewSelection(')[1].split(open)[1].split('"""')[0];
+  const wrapper=block.replace(/\\\(PortraitScanner\.script\.trimmingCharacters\(in:\.whitespacesAndNewlines\)\)/,()=>body.trim());
+  const simulate=new Function('document','location','origin','selector','mode',wrapper);
+  const old=globalThis.__pricoveryMedia='old-rule';
+  globalThis.__pricoveryMode='inline';
+  const loc={href:'https://art.example/',origin:'https://art.example'};
+  const d=doc();
+  d.querySelectorAll=q=>q==='.gallery'?[picture('/one.jpg',600,450),picture('/two.jpg',720,1640)]:[];
+  assert.equal(simulate(d,loc,loc.origin,'.gallery','auto'),2);
+  assert.equal(simulate(d,loc,loc.origin,'.removed','auto'),0);
+  assert.equal(simulate(d,loc,'https://different.example','.gallery','auto'),-1);
+  assert.equal(globalThis.__pricoveryMedia,old);
+  assert.equal(globalThis.__pricoveryMode,'inline');
+  delete globalThis.__pricoveryMode;
+  delete globalThis.__pricoveryMedia;
+  console.log('PASS saved rule preserved during preview, two independent examples and wrong-origin refusal.');
+}
