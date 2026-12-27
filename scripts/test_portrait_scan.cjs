@@ -79,3 +79,24 @@ const lazy = {currentSrc:'blob:https://video.example/id',videoWidth:0,videoHeigh
   getAttribute:k=>k==='data-src'?'/movie.m3u8':null,querySelector:()=>null};
 assert.equal(run([], [lazy]).items[0].url,'https://video.example/movie.m3u8');
 console.log('Passed cross-site structured and lazy media cases.');
+
+// A normal article gallery needs no domain adapter. Do not promote small icons.
+const picture = (src,w,h) => ({localName:'img',src, naturalWidth:w,naturalHeight:h, closest:q=>q==='figure,article,main,picture'?{}:null,
+  getClientRects:()=>[1],getAttribute:()=>null});
+const gallery=doc();
+const photos=[picture('/full.webp',800,1600),picture('/logo.png',80,70)];
+gallery.querySelectorAll=q=>q==='img'?photos:[];
+const rendered=(d,h='https://art.example/')=>JSON.parse(scan(d,{href:h})).items;
+assert.deepEqual(rendered(gallery).filter(x=>x.mediaEvidence).map(x=>x.url),['https://art.example/full.webp']);
+const lesson=doc();
+const cards=[picture('/one',120,150),picture('/two',120,150)];
+globalThis.__pricoveryMedia='body>main:nth-of-type(1)>article>img:nth-of-type(1)';
+lesson.querySelectorAll=q=>q===globalThis.__pricoveryMedia?cards:[];
+assert.deepEqual(rendered(lesson).filter(x=>x.taught).map(x=>x.url),['https://art.example/one','https://art.example/two']);
+delete globalThis.__pricoveryMedia;
+const manifest=doc();
+manifest.defaultView={performance:{getEntriesByType:()=>[{name:'https://cdn.example/current.m3u8?exp=1',initiatorType:'video'},
+ {name:'https://ads.example/banner.mp4',initiatorType:'img'},{name:'data:image/png,abc',initiatorType:'video'}]}};
+manifest.querySelectorAll=q=>q==='video'?[{...lazy,getAttribute:()=>null}]:[];
+assert.deepEqual(rendered(manifest).filter(x=>x.kind==='directVideo').map(x=>x.url),['https://cdn.example/current.m3u8?exp=1']);
+console.log('Passed article images, repeatable media hints and native playlist detection.');

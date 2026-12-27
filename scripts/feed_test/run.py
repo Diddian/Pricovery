@@ -1,6 +1,6 @@
 """Run an isolated iOS feed model against local HTTP media with byte ranges."""
 from pathlib import Path
-import base64, json, platform, plistlib, re, subprocess, tempfile, threading, time
+import base64, sys, json, platform, plistlib, re, subprocess, tempfile, threading, time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 here = Path(__file__).resolve().parent
@@ -51,6 +51,7 @@ def run():
         threading.Thread(target=server.serve_forever,daemon=True).start()
         app = Path(folder)/'FeedProbe.app'
         app.mkdir()
+        cmd(sys.executable, str(here.parent / "pricovery_filters.py"), str(app/"PricoveryFilters"), "--fixture")
         bundle = 'org.pricovery.qa.feedprobe'
         (app/'Info.plist').write_bytes(plistlib.dumps(dict(CFBundleIdentifier=bundle,CFBundleName='FeedProbe',
             CFBundleExecutable='FeedProbe',CFBundlePackageType='APPL',CFBundleVersion='1',CFBundleShortVersionString='1.0',

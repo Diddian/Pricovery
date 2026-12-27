@@ -19,7 +19,7 @@ else
   echo "📦 Current commit has no tag, using commit for IPA name: ${BUILD_REF}"
 fi
 
-IPA_NAME="Pricovery-Build-7-${BUILD_REF}.ipa"
+IPA_NAME="Pricovery-Build-8-${BUILD_REF}.ipa"
 echo "📦 IPA will be named: ${IPA_NAME}"
 
 # -----------------------------
@@ -94,6 +94,7 @@ echo "--- Packaging IPA ---"
 IPA_PATH="$BUILD_DIR/${IPA_NAME}"
 mkdir -p "$BUILD_DIR/Payload"
 cp -R "$APP_PATH" "$BUILD_DIR/Payload/"
+python3 scripts/pricovery_filters.py "$BUILD_DIR/Payload/$APP_NAME.app/PricoveryFilters"
 # Include the pure Python extractor on first launch, before any manual package install.
 PKGS="$BUILD_DIR/Payload/$APP_NAME.app/python-packages"
 if [ ! -f "$PKGS/yt_dlp/__init__.py" ]; then

@@ -48,7 +48,7 @@ struct FeedProbe: App {
             try? await Task.sleep(nanoseconds: 100_000_000)
         }
         print("FAIL", label, Diagnostics.events.suffix(24))
-        finish("FAIL " + label)
+        finish("FAIL " + label + " " + String(describing: Diagnostics.events.suffix(24)))
         fatalError(label)
     }
     func finish(_ result: String) {
@@ -127,11 +127,22 @@ struct FeedProbe: App {
         precondition(!PortraitScanner.sameSite("one.site.example", "two.site.example"))
         precondition(!PortraitScanner.sameSite("m.test", "www.test"))
         let origin = URL(string:"https://media.example/shorts")!
-        let found = await PortraitScanner.collect(origin, profile: first, signedIn: false) { web, url in
+        let found = await PortraitScanner.collect(origin, profile: first, signedIn: false, load: { web, url in
             web.loadHTMLString("<a href='/shorts/42'>Science</a><a href='/news'>News</a>", baseURL: url)
-        }
+        })
         guard found.count == 1, found.first?.portraitRank == 0 else { finish("FAIL WebKit scan count " + String(found.count) + " events " + String(describing: Diagnostics.events.suffix(6))); return }
         guard !Diagnostics.events.contains(where: { $0.0 == "privacy.blocker.failed" }) else { finish("FAIL blocker compilation"); return }
+        guard Diagnostics.events.contains(where: { $0.0 == "privacy.filters.loaded" && $0.1 == 1 }) else { finish("FAIL filter loading"); return }
+        // Verify a fresh WebKit page actually receives the persisted hint.
+        let teaching = SitePrivacy.Rules(hidden: ["body>div:nth-of-type(1)"], media: "body>main:nth-of-type(1)>article>a:nth-of-type(1)")
+        precondition(SitePrivacy.save(teaching, origin, first))
+        let learned = await PortraitScanner.collect(origin, profile: first, signedIn: false, load: { web, url in
+            web.loadHTMLString("<main><article><a href='/one'>One</a></article><article><a href='/two'>Two</a></article></main><div><a href='/shorts/ad'>Ad</a></div>", baseURL: url)
+        })
+        guard learned.count == 2 && learned.allSatisfy({ $0.taught == true }) else {
+            finish("FAIL saved browser lesson " + String(learned.count) + " " + String(describing: Diagnostics.events.suffix(8))); return
+        }
+        precondition(SitePrivacy.save(SitePrivacy.Rules(), origin, first))
         var gate = false
         let blocked = await PortraitScanner.collect(origin, profile: first, signedIn: false, onGate: { gate = true }) { web, url in
             web.loadHTMLString("<div role='dialog'>Verify your age</div><a href='/shorts/42'>Science</a>", baseURL: url)
