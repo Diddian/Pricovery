@@ -1041,8 +1041,12 @@ private enum PlaybackPolicy {
     static let ahead = 6
     static let bufferSeconds = 5.0
     static let sustainedBufferSeconds = 30.0
-    static func watchCredit(elapsed: Double, playing: Bool, advanced: Bool) -> Double {
-        playing && advanced && elapsed > 0 && elapsed <= 0.5 ? elapsed : 0
+    // A busy main thread can miss several ticks. Attribute only the media
+    // progress corroborated by elapsed real time, rejecting seeks and stalls.
+    static func watchCredit(elapsed: Double, mediaDelta: Double, rate: Double, playing: Bool) -> Double {
+        guard playing, elapsed.isFinite, elapsed > 0, rate.isFinite, rate > 0,
+              mediaDelta.isFinite, mediaDelta > 0, mediaDelta <= elapsed * rate + 0.18 else { return 0 }
+        return min(elapsed, mediaDelta / rate)
     }
     static func depth(position: Double, ranges: [(Double, Double)]) -> Double {
         guard position.isFinite else { return 0 }
@@ -1371,11 +1375,14 @@ private final class PricoveryFeedModel: ObservableObject {
     private var watchTask: Task<Void, Never>?
     private func trackWatch(_ id: String, player: AVPlayer) {
         watchTask?.cancel()
+        let start = ProcessInfo.processInfo.systemUptime
+        let first = player.currentTime().seconds
         watchTask = Task { [weak self, weak player] in
             var watched = 0.0
             var promoted = false
-            var previous = ProcessInfo.processInfo.systemUptime
-            var position = player?.currentTime().seconds ?? 0
+            var previous = start
+            var position = first
+            var oldRate = 1.0
             while !Task.isCancelled {
                 do { try await Task.sleep(nanoseconds: promoted ? 300_000_000 : 100_000_000) } catch { return }
                 guard let self, let player, self.enabled, self.activeID == id,
@@ -1383,9 +1390,13 @@ private final class PricoveryFeedModel: ObservableObject {
                       item.status != .failed else { return }
                 let now = ProcessInfo.processInfo.systemUptime
                 let current = player.currentTime().seconds
-                watched += PlaybackPolicy.watchCredit(elapsed: now - previous,
-                    playing: player.timeControlStatus == .playing && self.pausedID != id,
-                    advanced: current.isFinite && current > position && current - position < 1)
+                let rate = Double(player.rate)
+                let end = item.duration.seconds
+                let finished = end.isFinite && end > 0 && current >= end - 0.03 && oldRate > 0
+                let advancing = player.timeControlStatus == .playing || finished
+                watched += PlaybackPolicy.watchCredit(elapsed: now - previous, mediaDelta: current - position,
+                    rate: max(1.0, max(oldRate, rate)), playing: advancing && self.pausedID != id)
+                oldRate = rate
                 position = current
                 previous = now
                 self.playedSeconds = watched
@@ -1583,7 +1594,10 @@ private final class PricoveryFeedModel: ObservableObject {
                 self.pending.removeFirst()
                 Diagnostics.note("candidate.ms", Int((ProcessInfo.processInfo.systemUptime - start) * 1000))
                 if self.players[candidate.id] != nil || self.images[candidate.id] != nil {
+                    let starting = self.selected == nil
                     self.admitValidated(candidate)
+                    // Give first playback priority over speculative decoder work.
+                    if starting && !candidate.isImage { await self.playbackTask?.value }
                 } else {
                     Diagnostics.note("candidate.rejected")
                     self.seenIDs.remove(candidate.id)
@@ -1908,13 +1922,12 @@ private final class PricoveryFeedModel: ObservableObject {
                 if images[id] == nil { failPlayback(id); return }
                 skips = 0
             } else {
-                guard let player = await prepare(current, active: true) else {
+                guard await prepare(current, active: true) != nil else {
                     if !Task.isCancelled && activeID == id { failPlayback(id) }
                     return
                 }
                 guard !Task.isCancelled, activeID == id else { return }
                 waitingID = nil
-                trackWatch(id, player: player)
             }
             guard !Task.isCancelled, activeID == id else { return }
             let ms = Int(Date().timeIntervalSince(started) * 1000)
@@ -1995,6 +2008,7 @@ private final class PricoveryFeedModel: ObservableObject {
                 } else if !started {
                     players[id] = player
                     player.cancelPendingPrerolls()
+                    trackWatch(id, player: player)
                     player.playImmediately(atRate: 1)
                     started = true
                 }
