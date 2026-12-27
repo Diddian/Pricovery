@@ -181,9 +181,18 @@ struct SettingsTabView: View {
         }
     }
 
+    private var discoverSettings: some View {
+        NavigationLink {
+            PricoveryPreferences()
+        } label: {
+            settingsRow(title:"Discover", subtitle:"Playback, feed preferences and browser filtering", icon:"play.rectangle.fill", color:.blue)
+        }
+    }
+
     private var settingsList: some View {
         List {
             Section(header: Text("settings.general.section")) {
+                discoverSettings
                 settingsNavigationLink(for: .userInterface)
                 settingsNavigationLink(for: .downloadSettings)
                 settingsNavigationLink(for: .packages)
@@ -224,7 +233,9 @@ struct SettingsTabView: View {
 
     private var searchResultsList: some View {
         List {
-            if filteredControlSettings.isEmpty, filteredSettings.isEmpty {
+            if "Discover feed playback mute sound previews video filter ads adblock media browser swipe scrolling learning tags profiles vertical".localizedStandardContains(searchText) {
+                discoverSettings
+            } else if filteredControlSettings.isEmpty, filteredSettings.isEmpty {
                 ContentUnavailableView.search(text: searchText)
             }
 

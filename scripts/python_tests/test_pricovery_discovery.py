@@ -109,7 +109,9 @@ class DiscoveryTests(unittest.TestCase):
             self.assertFalse(scope["_discover_cache"](Stub(), dict(info,filesize=30*1024*1024), path))
             self.assertFalse(scope["_discover_cache"](Stub(), dict(info,has_drm=True), path))
             self.assertFalse(path.exists())
-            self.assertTrue(scope["_discover_cache"](Stub(), info, path))
+            selected = {}
+            self.assertTrue(scope["_discover_cache"](Stub(), info, path, selected))
+            self.assertEqual(selected, {"stream":"https://cdn.example/v.mp4"})
             self.assertEqual(path.read_bytes(), b"hello")
             self.assertEqual(requests[0][1], {"Referer":"https://example.org"})
 

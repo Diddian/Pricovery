@@ -1252,7 +1252,7 @@ def _discover_playable(info):
     return choices[0][0] if choices else ""
 
 
-def _discover_cache(downloader, info, path):
+def _discover_cache(downloader, info, path, selected=None):
     # A single bounded progressive file, no manifests, external tools or saved library items.
     import time
     from yt_dlp.networking import Request
@@ -1273,6 +1273,8 @@ def _discover_cache(downloader, info, path):
                 while time.monotonic() - start < 10:
                     chunk = response.read(65536)
                     if not chunk:
+                        if total and selected is not None:
+                            selected["stream"] = url
                         return total > 0
                     total += len(chunk)
                     if total > limit:
@@ -1315,7 +1317,9 @@ def pricovery_discover(value, resolve=False, cookie_file_path="", cache_path="",
             with embedded_quickjs(), yt_dlp.YoutubeDL(options) as downloader:
                 info = downloader.extract_info(target, download=False) or {}
                 if cache_path and resolve:
-                    return json.dumps({"cached": _discover_cache(downloader, info, cache_path)})
+                    result = {}
+                    result["cached"] = _discover_cache(downloader, info, cache_path, result)
+                    return json.dumps(result)
         if resolve:
             options = _discover_variants(info)
             chosen = []

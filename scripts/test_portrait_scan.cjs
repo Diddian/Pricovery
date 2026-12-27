@@ -121,6 +121,23 @@ assert.equal(pick(true),media);
 hit=ad;
 const rule=pick(false);
 assert.equal(rule,'body>div:nth-of-type(1)');
+const child=element("span",ad);
+hit=child;
+const sub=pick(false);
+child.isConnected=ad.isConnected=true;
+child.matches=path=>path===sub;
+ad.matches=path=>path===rule;
+ad.getBoundingClientRect=()=>({left:10,top:15,height:200,width:250});
+child.getBoundingClientRect=()=>({left:25,top:30,height:40,width:50});
+const rects=(where=site)=>new Function("document","window","location","origin","selector","media","innerWidth","innerHeight","getComputedStyle",read("targetBox"))(doc,{},{origin:site},where,sub,false,390,844,()=>({position:"static"}));
+const boxes=JSON.parse(rects());
+assert.deepEqual(boxes.map(b=>b.selector),[sub,rule]);
+assert.equal(boxes[1].width,250/390);
+assert.equal(rects("https://other.example"),"");
+child.isConnected=false;
+assert.equal(rects(),"");
+assert(!ad.display,"targeting must not hide anything before confirmation");
+console.log("PASS child and parent outlines, stale target, host boundary and no hide until confirmation.");
 hit={closest:()=>true};
 assert.equal(pick(true),'');
 class Observer{constructor(f){observer=f} observe(){} disconnect(){}}
@@ -133,4 +150,33 @@ assert.equal(globalThis.__pricoveryMedia,media);
 ad.display='block';
 observer();
 setTimeout(()=>{assert.equal(ad.display,'none'); console.log("PASS selector generalization across two cards, protected prompt, host boundary, exact hide and dynamic hide reapplication.");},250);
+}
+
+// Reused DOM nodes must produce a separate stable entry for each actual stream.
+{
+  const v=video(720,1280);
+  v.currentSrc='blob:https://video.example/temp';
+  assert.equal(run([], [v]).items.length,0,'a shared feed address is not a clip');
+  const originals=[];
+  for(const key of [1,2,3,'commercial',4,5]){
+    v.currentSrc='https://cdn.example/'+key+'.mp4';
+    v.closest=q=>key==='commercial' && q.includes('data-ad-slot')?{}:null;
+    originals.push(...run([], [v]).items.map(x=>x.url));
+  }
+  assert.deepEqual(originals,[1,2,3,4,5].map(x=>'https://cdn.example/'+x+'.mp4'));
+  const long=Array.from({length:85},(_,i)=>anchor('/reel/'+i));
+  globalThis.__pricoveryExclude=new Set(long.slice(0,40).map(x=>x.href));
+  assert.equal(run(long).items[0].url,long[40].href);
+  delete globalThis.__pricoveryExclude;
+  const nested={scrollHeight:6400,clientHeight:800,scrollTop:0,parentElement:null,
+    scrollBy({top}){this.scrollTop=Math.min(5600,this.scrollTop+top)}};
+  const item={parentElement:nested};
+  const win={scrollHeight:800,clientHeight:800,scrollTop:0};
+  const fixture={scrollingElement:win,documentElement:win,
+    querySelector:()=>null,querySelectorAll:()=>[item],elementFromPoint:()=>item};
+  const step = new Function('document','innerWidth','innerHeight','getComputedStyle',
+    'return '+source.split('static let advanceScript = #"""')[1].split('"""#')[0].trim());
+  for(let n=0;n<6;n++) assert.equal(step(fixture,390,800,()=>({overflowY:"auto",scrollSnapType:"y mandatory"})),true);
+  assert.equal(nested.scrollTop,4800);
+  console.log('Passed recycled node, ad gap, 40+ results and nested swipe list checks.');
 }

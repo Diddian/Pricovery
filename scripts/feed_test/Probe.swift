@@ -1,3 +1,6 @@
+import CryptoKit
+import AVFoundation
+import AVFAudio
 // Compiled in a disposable simulator app alongside the production model.
 // Only extraction, diagnostic collection and cookie serialization are test doubles.
 import Foundation
@@ -80,6 +83,15 @@ struct FeedProbe: App {
         guard let player = model.players[items[0].id] else { return }
         model.togglePlayback(items[0])
         precondition(player.rate == 0)
+        model.setMuted(true)
+        precondition(player.isMuted)
+        model.setMuted(false)
+        precondition(!player.isMuted && player.volume == 1)
+        precondition(model.downloadURL(items[0])?.absoluteString == items[0].url)
+        model.beginScrub(items[0].id,player:player)
+        precondition(model.scrubbingID == items[0].id)
+        model.finishScrub(items[0].id,player:player,target:1)
+        await expect("seek to one second while paused") { abs(player.currentTime().seconds - 1) < 0.1 && player.rate == 0 }
         model.togglePlayback(items[0])
         await expect("resume") { player.timeControlStatus == .playing }
         model.hold(items[0].id, down: true)
@@ -102,7 +114,11 @@ struct FeedProbe: App {
         await expect("refill after reverse navigation") { model.clips.count == 9 && model.players.count == 7 }
         model.setEnabled(false)
         precondition(model.players.values.allSatisfy { $0.rate == 0 })
+        model.block(items[0],domain:false)
+        precondition(model.excluded(URL(string:items[0].url)!) && !model.excluded(URL(string:items[1].url)!))
+        precondition(!model.clips.contains { $0.id == items[0].id })
         model.createProfile("Pictures")
+        precondition(model.exclusions.isEmpty)
         model.setEnabled(true)
         let images = ["png","gif","webp"].map { clip("test." + $0, "image") }
         let imageStart = ProcessInfo.processInfo.systemUptime
@@ -121,6 +137,9 @@ struct FeedProbe: App {
         model.selectProfile(first)
         try? await Task.sleep(nanoseconds: 1_500_000_000)
         precondition(model.clips.isEmpty && model.players.isEmpty && model.images.isEmpty)
+        precondition(model.exclusions.count == 1)
+        model.unblock(model.exclusions[0])
+        precondition(!model.excluded(URL(string:items[0].url)!))
         let firstStore = PricoverySessions.store(profileID: first)
         let secondStore = PricoverySessions.store(profileID: UUID())
         let fixture = HTTPCookie(properties: [.name:"fixture", .value:"1", .domain:"media.example", .path:"/", .expires:Date().addingTimeInterval(600)])!
@@ -150,6 +169,35 @@ struct FeedProbe: App {
         guard learned.count == 2 && learned.allSatisfy({ $0.taught == true }) else {
             finish("FAIL saved browser lesson " + String(learned.count) + " " + String(describing: Diagnostics.events.suffix(8))); return
         }
+        // A single, nested scroller recycles one link. Page 4 contains an ad
+        // and the page adds the final two rows only after reaching it.
+        let scrolling = PortraitScanner()
+        let listing = await scrolling.begin(origin,profile:first,signedIn:false,onGate:{}) { web,url in
+            web.loadHTMLString("""
+            <!doctype html><meta name="viewport" content="width=device-width, initial-scale=1">
+            <main style="width:100%;height:500px;overflow-y:scroll">
+              <article style="height:2000px"><a style="display:block;position:sticky;top:0" href="/shorts/1">One</a></article>
+            </main>
+            <script>
+            const feed=document.querySelector('main'),card=feed.firstElementChild,link=card.firstElementChild;
+            let turn=1;
+            feed.addEventListener('scroll',()=>{
+              if(turn>=6)return;
+              turn++;
+              if(turn===4)setTimeout(()=>{card.style.height='3000px'},120);
+              card.toggleAttribute('data-ad-slot',turn===4);
+              link.setAttribute('href','/shorts/'+turn);
+            });
+            </script>
+            """,baseURL:url)
+        }
+        let next = await scrolling.more(profile:first,onGate:{})
+        scrolling.close()
+        let ids = (listing+next).compactMap { URL(string:$0.url)?.lastPathComponent }
+        guard ids == ["1","2","3","5","6"] else {
+            finish("FAIL reused taught element and ad scroll " + String(describing:ids) + " " + String(describing:Diagnostics.events.suffix(10))); return
+        }
+        print("PASS nested WebKit pagination with a recycled link, ad and delayed rows")
         precondition(SitePrivacy.save(SitePrivacy.Rules(), origin, first))
         var gate = false
         let blocked = await PortraitScanner.collect(origin, profile: first, signedIn: false, onGate: { gate = true }) { web, url in
