@@ -89,5 +89,19 @@ Up to three upcoming images can load concurrently, down to one in Low Power Mode
 
 For hover galleries, open the shield and choose Video thumbnails. Auto uses the card's media link and preview signals. Full links follows the same-site video destination and suppresses the thumbnail resource. Inline opts into the embedded media. The Teach media location panel also saves this choice with the checkmark. The setting is specific to the site and profile. Duration alone never identifies an ad or preview. The app does not simulate clicks. If a button has no usable link, open the item manually and teach the full player.
 
-The expand button below Download hides feed controls. Tap the media to restore them. Settings → Discover → Keep timeline in full screen controls whether the timeline remains visible. Reduce Motion uses a short fade. The native landscape player remains available when viewing the feed normally.
+The expand button below Save hides feed controls. Tap the media to restore them. Settings → Discover → Keep timeline in full screen controls whether the timeline remains visible. Reduce Motion uses a short fade. The native landscape player remains available when viewing the feed normally.
+
+
+### Topic hygiene
+
+The learning and ranking paths strip web addresses before splitting a title into words. They filter the source's host labels, common file types and navigation words from inferred topics and visible hashtag metadata. A profile can still have an explicit NASA interest, and a real mention of NASA in another source can rank. Existing automatic weights are cleaned once. The migration only removes a source name when other address fragments support that interpretation. Manual interests stay separate.
+
+
+### Library and replay
+
+Tap Save in Discover. Bookmark in Library saves a link for online replay in the selected profile. It also selects Bookmarks for the next Library visit. Download media sends the current stream to the existing download options. Neither operation performs the other.
+
+Library separates Bookmarks and Downloads. Switch profiles in Bookmarks, tap an entry to replay in the app, or swipe to remove a bookmark. A bookmark does not contain a media file. The app prefers a stable item permalink when available. Direct signed links can expire. Bookmark files use iOS complete file protection in Application Support and are excluded from backups. Replay uses a separate player, checks the current source's session permission again, and does not add watch-time points or replace the Discover queue.
+
+For the local build, run `bash Xcode26/build.sh` from the exact committed revision on a Mac with full Xcode 26.6. Test saving, relaunching, replay, profile isolation, removing bookmarks and opening old downloads. Run the iOS Simulator probe separately with `python3 scripts/feed_test/run.py` on a Mac with an installed simulator.
 

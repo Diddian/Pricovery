@@ -114,6 +114,34 @@ struct FeedProbe: App {
         await expect("refill after reverse navigation") { model.clips.count == 9 && model.players.count == 7 }
         model.setEnabled(false)
         precondition(model.players.values.allSatisfy { $0.rate == 0 })
+        // A bookmark goes to a profile's independent online library, with
+        // no local media copy or saved-download action.
+        let saved = PricoveryBookmarks()
+        saved.sync(model.profiles,current:first)
+        precondition(saved.add(items[0],profile:first,actual:URL(string:items[0].url)))
+        precondition(saved.add(items[0],profile:first,actual:URL(string:items[0].url)))
+        precondition(saved.items.count == 1 && saved.showingBookmarks)
+        let reopened = PricoveryBookmarks()
+        reopened.sync(model.profiles,current:first)
+        precondition(reopened.items.count == 1 && reopened.items[0].target == items[0].url)
+        let original = reopened.items[0]
+        if let second = model.profiles.first(where:{ $0.id != first }) {
+            reopened.select(second.id)
+            precondition(reopened.items.isEmpty)
+        }
+        reopened.select(first)
+        let replay = PricoveryFeedModel()
+        precondition(replay.replay(original))
+        await expect("online bookmark replay") { replay.players[items[0].id]?.timeControlStatus == .playing }
+        replay.setEnabled(false)
+        precondition(reopened.remove(original.id))
+        var linked = PricoveryClip(url:"https://media.example/watch/5",title:"A lecture",thumbnail:nil)
+        linked.linkedVideo = true
+        precondition(reopened.add(linked,profile:first,actual:URL(string:"https://cdn.example/5.mp4?token=shortlived")))
+        precondition(reopened.items.first?.target == linked.url)
+        precondition(reopened.remove(reopened.items[0].id))
+        reopened.select(first)
+        precondition(reopened.items.isEmpty)
         model.block(items[0],domain:false)
         precondition(model.excluded(URL(string:items[0].url)!) && !model.excluded(URL(string:items[1].url)!))
         precondition(!model.clips.contains { $0.id == items[0].id })
@@ -234,10 +262,16 @@ struct FeedProbe: App {
         await expect("HLS playback", seconds: 15) {
             (model.players[base + "probe.m3u8"]?.currentTime().seconds ?? 0) > 0
         }
-        guard let live = model.clips.first else { return }
+        guard let item = model.clips.first else { return }
+        let live = PricoveryClip(url:item.url,title:"Astronomy at www.Nasa.Com/video?id=private",thumbnail:nil,
+            originalPage:"https://www.nasa.com/video",tags:["Nasa","com","video","space","https://www.nasa.com/secret?q=hidden"])
+        precondition(Set(live.interestTags) == Set(["astronomy","space"]))
+        model.addInterest("NASA")
+        precondition(model.activeProfile.preferredTags.contains("nasa"))
         model.feedback(live, delta: 3)
         let liked = model.activeProfile.learnedTags
-        precondition(!liked.isEmpty)
+        precondition(liked["astronomy"] != nil && liked["space"] != nil)
+        precondition(liked["nasa"] == nil && liked["com"] == nil && liked["video"] == nil)
         model.feedback(live, delta: 3, toggle: false)
         precondition(model.activeProfile.learnedTags == liked)
         model.feedback(live, delta: -3)

@@ -1,11 +1,11 @@
 import Foundation
-// Compare Build 8 and current ranking on identical 180-candidate windows.
+// Compare equivalent uncached and cached ranking on identical 180-candidate windows.
 // Each round changes one tag weight. Assert identical ordering, including ties.
 private func baseline(_ clips: [PricoveryClip], _ profile: PricoveryProfile) -> [PricoveryClip] {
     func interestScore(_ clip: PricoveryClip) -> Int {
         let tags = Set(clip.interestTags)
         let explicit = profile.preferredTags.reduce(0) { total, tag in
-            total + ((tags.contains(tag) || clip.title.lowercased().contains(tag)) ? 10 : 0)
+            total + ((tags.contains(tag) || clip.topicTitle.contains(tag)) ? 10 : 0)
         }
         return explicit + tags.reduce(0) { $0 + (profile.learnedTags[$1] ?? 0) }
     }
@@ -50,3 +50,27 @@ func benchmark() {
     precondition(cache.ordered(sample, profile: other, vertical: true) == baseline(sample,other))
 }
 benchmark()
+
+private func checkSourceNoise() {
+    let source = "https://www.Nasa.Com/video"
+    let page = PricoveryClip(url:source,title:"www.Nasa.Com/video",thumbnail:nil,
+        tags:["www","nasa","com","VIDEO","https://www.nasa.com/video?secret=private"])
+    precondition(page.interestTags.isEmpty && page.displayTopics.isEmpty)
+    var tagged = PricoveryClip(url:"https://cdn.example/12.mp4",
+        title:"Astronomy • www.Nasa.Com/video?t=7 • 星雲望遠鏡",thumbnail:nil,
+        accountSource:source,tags:["telescope","NASA","棕矮星","Video"])
+    precondition(Set(tagged.interestTags) == Set(["astronomy","telescope","星雲望遠鏡","棕矮星"]))
+    tagged.tags = ["https%3A%2F%2Fwww.nasa.com%2Fvideo%3Ftoken%3Ddemo"]
+    precondition(tagged.displayTopics.isEmpty)
+    let filename = PricoveryClip(url:"https://cdn.example/1.mp4",title:"1.mp4",thumbnail:nil)
+    precondition(filename.interestTags.isEmpty)
+    let elsewhere = PricoveryClip(url:"https://science.example/1",title:"NASA lunar observations",thumbnail:nil)
+    precondition(elsewhere.interestTags.contains("nasa"))
+    let user = PricoveryProfile(id:UUID(),name:"Space",sources:[PricoverySource(url:source)],preferredTags:["nasa"],
+        learnedTags:["com":7,"nasa":4,"www":3,"video":3,"astronomy":5])
+    precondition(PricoveryProfilePolicy.cleanLegacy(user) == ["astronomy":5] && user.preferredTags == ["nasa"])
+    var ranker = PricoveryRanker()
+    precondition(ranker.ordered([filename,page,elsewhere],profile:user,vertical:false).map(\.id) == [elsewhere.id,filename.id,page.id])
+    print("PASS address stripping, genuine topics, explicit interests and old score cleanup")
+}
+checkSourceNoise()

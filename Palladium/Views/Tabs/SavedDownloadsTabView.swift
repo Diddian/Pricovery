@@ -9,6 +9,7 @@ struct SavedDownloadsTabView: View {
     let showsTemporaryDownloads: Bool
     let onOpenOptions: (SavedDownloadItem) -> Void
 
+    @EnvironmentObject private var bookmarks: PricoveryBookmarks
     @State private var items: [SavedDownloadItem] = []
     @State private var loadError: String?
     @State private var playbackItem: SavedMediaPlaybackItem?
@@ -16,76 +17,29 @@ struct SavedDownloadsTabView: View {
     var body: some View {
         NavigationStack {
             Group {
-                if let loadError {
-                    ContentUnavailableView(
-                        String(localized: "downloads.error.title", bundle: .app),
-                        systemImage: "exclamationmark.triangle",
-                        description: Text(loadError)
-                    )
-                } else if items.isEmpty {
-                    ContentUnavailableView(
-                        String(localized: "downloads.empty.title", bundle: .app),
-                        systemImage: "tray",
-                        description: emptyMessage
-                    )
+                if bookmarks.showingBookmarks {
+                    PricoveryBookmarkList()
                 } else {
-                    List {
-                        ForEach(items) { item in
-                            if item.isFolder {
-                                NavigationLink(value: item) {
-                                    SavedDownloadRow(item: item, showsFolderChevron: false)
-                                }
-                                .listRowSeparator(.visible)
-                                .alignmentGuide(.listRowSeparatorLeading) { _ in 0 }
-                                .swipeActions(edge: .trailing, allowsFullSwipe: false) {
-                                    Button(role: .destructive) {
-                                        delete(item)
-                                    } label: {
-                                        Label("common.delete", systemImage: "trash")
-                                    }
-                                }
-                            } else {
-                                SavedDownloadRow(item: item) {
-                                    onOpenOptions(item)
-                                }
-                                    .contentShape(Rectangle())
-                                    .listRowSeparator(.visible)
-                                    .alignmentGuide(.listRowSeparatorLeading) { _ in 0 }
-                                    .onTapGesture {
-                                        openMedia(item)
-                                    }
-                                    .onLongPressGesture {
-                                        onOpenOptions(item)
-                                    }
-                                    .swipeActions(edge: .trailing, allowsFullSwipe: false) {
-                                        Button(role: .destructive) {
-                                            delete(item)
-                                        } label: {
-                                            Label("common.delete", systemImage: "trash")
-                                        }
-                                    }
-                                    .swipeActions(edge: .leading, allowsFullSwipe: false) {
-                                        Button {
-                                            onOpenOptions(item)
-                                        } label: {
-                                            Label("downloads.options", systemImage: "ellipsis.circle")
-                                        }
-                                        .tint(.blue)
-                                    }
-                            }
-                        }
-                    }
-                    .listStyle(.plain)
+                    downloadContent
                 }
             }
-            .navigationTitle("tab.downloads")
+            .safeAreaInset(edge:.top,spacing:0) {
+                Picker("Library",selection:$bookmarks.showingBookmarks) {
+                    Text("Bookmarks").tag(true)
+                    Text("Downloads").tag(false)
+                }.pickerStyle(.segmented).padding(.horizontal,16).padding(.vertical,8).background(.bar)
+            }
+            .navigationTitle("Library")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
-                    Button(action: loadItems) {
+                    Button {
+                        if bookmarks.showingBookmarks { bookmarks.select(bookmarks.owner) }
+                        else { loadItems() }
+                    } label: {
                         Image(systemName: "arrow.clockwise")
                     }
-                    .accessibilityLabel("downloads.refresh")
+                    .accessibilityLabel(bookmarks.showingBookmarks ? "Refresh bookmarks" : "Refresh downloads")
                 }
             }
             .navigationDestination(for: SavedDownloadItem.self) { item in
@@ -105,6 +59,70 @@ struct SavedDownloadsTabView: View {
         }
         .sheet(item: $playbackItem) { item in
             SavedMediaPlayerView(item: item)
+        }
+    }
+
+    @ViewBuilder private var downloadContent: some View {
+        if let loadError {
+            ContentUnavailableView(
+                String(localized: "downloads.error.title", bundle: .app),
+                systemImage: "exclamationmark.triangle",
+                description: Text(loadError)
+            )
+        } else if items.isEmpty {
+            ContentUnavailableView(
+                String(localized: "downloads.empty.title", bundle: .app),
+                systemImage: "tray",
+                description: emptyMessage
+            )
+        } else {
+            List {
+                ForEach(items) { item in
+                    if item.isFolder {
+                        NavigationLink(value: item) {
+                            SavedDownloadRow(item: item, showsFolderChevron: false)
+                        }
+                        .listRowSeparator(.visible)
+                        .alignmentGuide(.listRowSeparatorLeading) { _ in 0 }
+                        .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+                            Button(role: .destructive) {
+                                delete(item)
+                            } label: {
+                                Label("common.delete", systemImage: "trash")
+                            }
+                        }
+                    } else {
+                        SavedDownloadRow(item: item) {
+                            onOpenOptions(item)
+                        }
+                            .contentShape(Rectangle())
+                            .listRowSeparator(.visible)
+                            .alignmentGuide(.listRowSeparatorLeading) { _ in 0 }
+                            .onTapGesture {
+                                openMedia(item)
+                            }
+                            .onLongPressGesture {
+                                onOpenOptions(item)
+                            }
+                            .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+                                Button(role: .destructive) {
+                                    delete(item)
+                                } label: {
+                                    Label("common.delete", systemImage: "trash")
+                                }
+                            }
+                            .swipeActions(edge: .leading, allowsFullSwipe: false) {
+                                Button {
+                                    onOpenOptions(item)
+                                } label: {
+                                    Label("downloads.options", systemImage: "ellipsis.circle")
+                                }
+                                .tint(.blue)
+                            }
+                    }
+                }
+            }
+            .listStyle(.plain)
         }
     }
 
