@@ -198,6 +198,27 @@ struct FeedProbe: App {
             finish("FAIL reused taught element and ad scroll " + String(describing:ids) + " " + String(describing:Diagnostics.events.suffix(10))); return
         }
         print("PASS nested WebKit pagination with a recycled link, ad and delayed rows")
+        let hoverRules = SitePrivacy.Rules(media:"body>article:nth-of-type(1)>video:nth-of-type(1)", previewMode:"linked")
+        precondition(SitePrivacy.save(hoverRules, origin, first))
+        precondition(SitePrivacy.rules(origin, UUID()).previewMode == nil)
+        let hover = await PortraitScanner.collect(origin,profile:first,signedIn:false) { web,url in
+            web.loadHTMLString("""
+            <!doctype html><article><video muted loop data-src="/teaser.mp4" width="300" height="200"></video>
+            <a href="/detail/982">Watch the full video</a></article>
+            """,baseURL:url)
+        }
+        guard hover.count == 1, let card = hover.first, card.url == "https://media.example/detail/982",
+              card.taught == true, card.linkedVideo == true,
+              !card.allowsPlayback(URL(string:"https://media.example/teaser.mp4")!) else {
+            finish("FAIL full-video teaching " + String(hover.count)); return
+        }
+        let full = await PortraitScanner.collect(URL(string:card.url)!,profile:first,signedIn:false,singlePage:true) { web,url in
+            web.loadHTMLString("<video controls data-src='/full.mp4'></video>",baseURL:url)
+        }
+        guard full.count == 1, full.first?.url == "https://media.example/full.mp4" else {
+            finish("FAIL full video on detail page"); return
+        }
+        print("PASS per-profile preview mode and full media resolution")
         precondition(SitePrivacy.save(SitePrivacy.Rules(), origin, first))
         var gate = false
         let blocked = await PortraitScanner.collect(origin, profile: first, signedIn: false, onGate: { gate = true }) { web, url in

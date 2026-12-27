@@ -180,3 +180,43 @@ setTimeout(()=>{assert.equal(ad.display,'none'); console.log("PASS selector gene
   assert.equal(nested.scrollTop,4800);
   console.log('Passed recycled node, ad gap, 40+ results and nested swipe list checks.');
 }
+
+// Short is not a classification. A looping hover tile and its hover cache
+// are one link to the requested media, even when the tile was taught.
+{
+    const destination=anchor('/watch/42','Watch the lecture');
+    const src="https://cdn.example/hover.mp4";
+    const movie={...video(720,1280),localName:'video',currentSrc:src,muted:true,loop:true,
+      closest:s=>s==='a[href]'?destination:null,querySelector:()=>null,getAttribute:()=>null};
+    const listing=doc([destination],[movie]);
+    listing.defaultView={performance:{getEntriesByType:()=>[{name:src,initiatorType:"video"}]}};
+    const query=listing.querySelectorAll;
+    listing.querySelectorAll=s=>s==="tile"?[movie]:s.includes("video source")?[{src,closest:()=>movie, getAttribute:()=>null}]:query(s);
+    globalThis.__pricoveryMedia='tile';
+    const items=rendered(listing,'https://video.example/popular/');
+    assert.deepEqual(items.map(x=>x.url),[destination.href]);
+    assert(items[0].linkedVideo && items[0].taught && items[0].previewURLs.includes(src));
+    delete globalThis.__pricoveryMedia;
+    const tiny={...video(640,960),localName:'video',duration:1,muted:true,loop:true};
+    assert.equal(run([], [tiny]).items[0].url,tiny.currentSrc);
+    const next=anchor('/opaque/7');
+    const sibling={...video(900,1300),localName:'video',parentElement:{localName:'div',querySelectorAll:q=>q==='a[href]'?[next]:[]}};
+    globalThis.__pricoveryMode='linked';
+    assert.deepEqual(run([],[sibling]).items.map(x=>x.url),[next.href]);
+    globalThis.__pricoveryDetail=true;
+    assert.equal(run([],[tiny]).items[0].url,tiny.currentSrc);
+    delete globalThis.__pricoveryDetail;
+    for(const bad of ['/logout','/delete/42','https://outside.example/watch/5','/']) {
+       const untrusted={...movie,closest:q=>q==='a[href]'?anchor(bad):null};
+       assert.equal(run([],[untrusted]).items.length,0);
+    }
+    const pic={...picture('/thumb.jpg',400,800),closest:s=>s==='a[href]'?next:null};
+    const grid=doc([next]); const saved=grid.querySelectorAll;
+    grid.querySelectorAll=q=>q==='img'?[pic]:saved(q);
+    assert.deepEqual(rendered(grid,'https://video.example/browse').map(x=>x.url),[next.href]);
+    globalThis.__pricoveryMode='inline';
+    assert.equal(run([],[movie]).items[0].url,src);
+    delete globalThis.__pricoveryMode;
+    console.log("PASS full video behind hover tile, taught link, sibling, thumbnail, unsafe links, short standalone media and inline override.");
+}
+

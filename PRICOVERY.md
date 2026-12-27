@@ -84,3 +84,10 @@ Up to three upcoming images can load concurrently, down to one in Low Power Mode
 - Up to three active listing views can supply more items from nested scrollers or lazy pages. Reused nodes need a distinct HTTP(S) resource or a distinct permalink per video. The scanner skips marked ads, stops at verification prompts and limits repeated unsuccessful attempts. A site with an opaque player and no usable media address may still need manual browsing.
 - Regression checks include recycled nodes, per-profile exclusions, an ad followed by delayed rows, playback seek and mute, stable media handoff and target confirmation. Physical gestures, actual audio tracks and individual live websites require device tests.
 
+
+### Full video links and full screen
+
+For hover galleries, open the shield and choose Video thumbnails. Auto uses the card's media link and preview signals. Full links follows the same-site video destination and suppresses the thumbnail resource. Inline opts into the embedded media. The Teach media location panel also saves this choice with the checkmark. The setting is specific to the site and profile. Duration alone never identifies an ad or preview. The app does not simulate clicks. If a button has no usable link, open the item manually and teach the full player.
+
+The expand button below Download hides feed controls. Tap the media to restore them. Settings → Discover → Keep timeline in full screen controls whether the timeline remains visible. Reduce Motion uses a short fade. The native landscape player remains available when viewing the feed normally.
+
