@@ -333,7 +333,7 @@ struct ContentView: View {
                 PricoveryFeedView(engineBusy: isRunning || isPackageRunning, onDownload: { link in
                     urlText = link
                     selectedTab = .download
-                }, model:feed, onSearch:{ selectedTab = .explore })
+                }, model:feed, onSearch:{ feed.exploreSearchOpen = true; selectedTab = .explore })
                 .tabItem { Label("Tapes", systemImage: "play.rectangle") }
                 .tag(AppTab.discover)
 
@@ -1391,6 +1391,7 @@ private final class PricoveryFeedModel: ObservableObject {
     var hasCandidates: Bool { !pending.isEmpty || !restarts.isEmpty || refillTask != nil || !cursors.isEmpty }
     weak var library: PricoveryBookmarks?
     @Published var exploreQuery = ""
+    @Published var exploreSearchOpen = false
     @Published private(set) var withheld = 0
     @Published private(set) var rejected: Set<String> = []
     @Published private(set) var avoided: Set<String> = []
@@ -1954,6 +1955,7 @@ private final class PricoveryFeedModel: ObservableObject {
         pressureTask?.cancel()
         endCursors()
         pinned.removeAll()
+        artworkCache.removeAllObjects()
         playbackRoutes.removeAll()
         discoveryTask?.cancel()
         stop()
@@ -1978,6 +1980,7 @@ private final class PricoveryFeedModel: ObservableObject {
         profileID = id
         showSeen = false
         exploreQuery = ""
+        exploreSearchOpen = false
         readChoices()
         loadExclusions()
         Diagnostics.note("profile.switch")
@@ -2983,14 +2986,53 @@ private final class PricoveryFeedModel: ObservableObject {
         if let image { images[clip.id] = image }
         else if active { message = "Image unavailable or exceeds the preview limit." }
     }
-    func thumbnail(_ clip: PricoveryClip) async -> UIImage? {
-        let owner = profileID
+    private let artworkCache: NSCache<NSString,UIImage> = {
+        let cache = NSCache<NSString,UIImage>()
+        cache.countLimit = 48
+        cache.totalCostLimit = 24 * 1024 * 1024
+        return cache
+    }()
+    private var frameRequests = 0
+    // Use existing artwork first. No additional feed discovery, player, audio
+    // session or browser is started just to draw a tile.
+    func thumbnail(_ clip: PricoveryClip, allowVideoFrame: Bool) async -> UIImage? {
+        let owner = profileID, stamp = generation
+        let key = clip.url as NSString
+        let size = CGSize(width:480,height:640)
         if let frame = images[clip.id]?.preview { return frame }
-        guard let link = clip.thumbnail ?? (clip.isImage ? clip.url : nil),
-              let url = Self.webURL(link), !excluded(url), !Task.isCancelled else { return nil }
-        let photo = PricoveryClip(url:url.absoluteString,title:"",thumbnail:nil,kind:"image")
-        guard let bitmap = await loadImage(photo)?.preview, owner == profileID, !Task.isCancelled else { return nil }
-        return await bitmap.byPreparingThumbnail(ofSize:CGSize(width:520,height:700))
+        if let cached = artworkCache.object(forKey:key) { return cached }
+        var result: UIImage?
+        if let link = clip.thumbnail ?? (clip.isImage ? clip.url : nil),
+           let url = Self.webURL(link), !excluded(url), !Task.isCancelled {
+            let photo = PricoveryClip(url:url.absoluteString,title:"",thumbnail:nil,kind:"image")
+            if let bitmap = await loadImage(photo)?.preview, !Task.isCancelled {
+                result = await bitmap.byPreparingThumbnail(ofSize:size)
+            }
+        }
+        if result == nil, allowVideoFrame, !clip.isImage, clip.live != true,
+           let url = downloadURL(clip), !excluded(url), !Task.isCancelled,
+           owner == profileID, stamp == generation {
+            // Cap frame extraction separately from the six playback slots.
+            let limit = ProcessInfo.processInfo.isLowPowerModeEnabled ? 1 : 2
+            while frameRequests >= limit {
+                do { try await Task.sleep(nanoseconds:60_000_000) } catch { return nil }
+                guard owner == profileID, stamp == generation else { return nil }
+            }
+            guard !Task.isCancelled else { return nil }
+            frameRequests += 1
+            defer { frameRequests -= 1 }
+            let asset = players[clip.id]?.currentItem?.asset ?? AVURLAsset(url:url)
+            let generator = AVAssetImageGenerator(asset:asset)
+            generator.maximumSize = size
+            generator.appliesPreferredTrackTransform = true
+            let time = CMTime(seconds:0.25,preferredTimescale:600)
+            if let frame = try? await generator.image(at:time) { result = UIImage(cgImage:frame.image) }
+        }
+        guard let result, owner == profileID, stamp == generation, !Task.isCancelled else { return nil }
+        if let pixels = result.cgImage {
+            artworkCache.setObject(result,forKey:key,cost:pixels.bytesPerRow * pixels.height)
+        }
+        return result
     }
     private func loadImage(_ clip: PricoveryClip) async -> PricoveryImagePayload? {
         guard let url = Self.webURL(clip.url), !Task.isCancelled else { return nil }
@@ -3161,6 +3203,7 @@ private final class PricoveryFeedModel: ObservableObject {
 private struct PricoveryArtwork: View {
     let model: PricoveryFeedModel
     let clip: PricoveryClip
+    var allowVideoFrame = false
     @State private var bitmap: UIImage?
     var body: some View {
         ZStack {
@@ -3173,9 +3216,10 @@ private struct PricoveryArtwork: View {
         }
         .task(id:clip.url) {
             bitmap = nil
-            let result = await model.thumbnail(clip)
+            let result = await model.thumbnail(clip,allowVideoFrame:allowVideoFrame)
             if !Task.isCancelled { bitmap = result }
         }
+        .onDisappear { bitmap = nil }
     }
 }
 
@@ -3193,49 +3237,73 @@ private struct PricoveryExplore: View {
                 item.creator?.localizedCaseInsensitiveContains(term) == true
         }
     }
+    @FocusState private var searchFocused: Bool
+    private let columns = [GridItem(.flexible(),spacing:2),GridItem(.flexible(),spacing:2)]
     private func tile(_ clip: PricoveryClip) -> some View {
         Button {
+            searchFocused = false
             model.jump(clip.id)
             play()
         } label: {
-            VStack(alignment:.leading,spacing:6) {
-                Rectangle().fill(.clear).aspectRatio(0.78,contentMode:.fit)
-                    .overlay { PricoveryArtwork(model:model,clip:clip) }.clipped()
-                    .overlay(alignment:.bottomLeading) {
-                        Label(clip.formatName,systemImage:clip.gallery != nil ? "square.stack" : clip.isImage ? "photo" : "play.fill")
-                            .font(.caption2.weight(.semibold)).padding(6).foregroundStyle(.white)
-                            .background(.black.opacity(0.65),in:Capsule()).padding(8)
-                    }.clipShape(RoundedRectangle(cornerRadius:13,style:.continuous))
-                Text(clip.title.isEmpty ? clip.formatName : clip.title).font(.subheadline.weight(.medium)).lineLimit(2)
-                Text(model.siteName(clip)).font(.caption).foregroundStyle(.secondary).lineLimit(1)
-            }.contentShape(Rectangle())
-        }.buttonStyle(.plain)
+            Rectangle().fill(.clear).aspectRatio(0.78,contentMode:.fit)
+                .overlay { PricoveryArtwork(model:model,clip:clip,allowVideoFrame:true) }
+                .clipped().contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(clip.title.isEmpty ? clip.formatName : clip.title)
+        .accessibilityValue(clip.formatName + " · " + model.siteName(clip))
+        .accessibilityHint("Open in Tapes")
+    }
+    private var searchField: some View {
+        HStack(spacing:10) {
+            Image(systemName:"magnifyingglass").foregroundStyle(.secondary)
+            TextField("Search tags and creators",text:$model.exploreQuery)
+                .textInputAutocapitalization(.never).autocorrectionDisabled()
+                .submitLabel(.search).focused($searchFocused)
+                .onSubmit { searchFocused = false }
+                .onAppear { searchFocused = true }
+            Button {
+                searchFocused = false
+                model.exploreQuery = ""
+                model.exploreSearchOpen = false
+            } label: {
+                Image(systemName:"xmark.circle.fill").frame(width:44,height:44)
+            }.accessibilityLabel("Close search and clear filter")
+        }
+        .padding(.leading,16).background(.regularMaterial)
     }
     var body: some View {
-        NavigationStack {
-            let items = results
-            ScrollView {
-                if items.isEmpty {
-                    ContentUnavailableView {
-                        Label(model.exploreQuery.isEmpty ? "No posts yet" : "No matching tags",systemImage:"magnifyingglass")
-                    } description: {
-                        Text("Explore searches posts loaded in this profile.")
-                    } actions: {
-                        if !model.exploreQuery.isEmpty { Button("Clear search") { model.exploreQuery = "" } }
-                        Button("Open Tapes") { play() }
-                    }.padding(.top,40)
-                } else {
-                    LazyVGrid(columns:[GridItem(.flexible()),GridItem(.flexible())],alignment:.leading,spacing:18) {
-                        ForEach(items) { clip in tile(clip).id(clip.id) }
-                    }.scrollTargetLayout().padding(.horizontal,14)
-                }
+        let items = results
+        ScrollView {
+            if items.isEmpty {
+                ContentUnavailableView {
+                    Label(model.exploreQuery.isEmpty ? "No posts yet" : "No matching tags",systemImage:"magnifyingglass")
+                } description: { EmptyView() } actions: {
+                    if !model.exploreQuery.isEmpty { Button("Clear search") { model.exploreQuery = "" } }
+                    Button("Open Tapes") { play() }
+                }.padding(.top,40)
+            } else {
+                LazyVGrid(columns:columns,spacing:2) {
+                    ForEach(items) { clip in tile(clip).id(clip.id) }
+                }.scrollTargetLayout()
             }
-            .scrollPosition(id:$anchor,anchor:.top)
-            .navigationTitle("Explore").navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement:.topBarTrailing) { Text(model.activeProfile.name).font(.caption).lineLimit(1) } }
-            .searchable(text:$model.exploreQuery,placement:.navigationBarDrawer(displayMode:.always),prompt:"Search tags and creators")
-            .onChange(of:model.exploreQuery) { _,_ in anchor = results.first?.id }
         }
+        .scrollPosition(id:$anchor,anchor:.top)
+        .scrollDismissesKeyboard(.immediately)
+        .safeAreaInset(edge:.top,spacing:0) {
+            if model.exploreSearchOpen { searchField }
+        }
+        .overlay(alignment:.topTrailing) {
+            if !model.exploreSearchOpen {
+                Button { model.exploreSearchOpen = true } label: {
+                    Image(systemName:"magnifyingglass").font(.body.weight(.semibold))
+                        .foregroundStyle(.white).frame(width:44,height:44)
+                        .background(.black.opacity(0.48),in:Circle())
+                }.accessibilityLabel("Search tags and creators").padding(10)
+            }
+        }
+        .onChange(of:model.exploreQuery) { _,_ in anchor = results.first?.id }
+        .onDisappear { searchFocused = false }
     }
 }
 

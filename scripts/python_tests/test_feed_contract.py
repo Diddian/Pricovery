@@ -67,3 +67,19 @@ class FeedContract(unittest.TestCase):
         self.assertIn("model.library = bookmarks", source)
         self.assertNotIn(".tag(AppTab.console)",source)
         self.assertNotIn("Toggle(\"Prefer vertical",source)
+
+    def test_explore_shows_only_media_in_the_grid(self):
+        explore = source.split('private struct PricoveryExplore: View {')[1].split('private struct PricoveryFeedView: View {')[0]
+        tile = explore.split('private func tile(')[1].split('    var body: some View')[0]
+        self.assertIn("PricoveryArtwork(", tile)
+        self.assertIn("model.jump(clip.id)", tile)
+        self.assertIn(".accessibilityLabel(", tile)
+        for label in ("Text(", "Label(", "VStack(", "Capsule("):
+            self.assertNotIn(label, tile.split(".accessibilityLabel(")[0])
+        self.assertNotIn(".navigationTitle(", explore)
+        self.assertNotIn("model.activeProfile.name", explore)
+        self.assertIn("LazyVGrid(", explore)
+        self.assertIn("model.exploreQuery", explore)
+        self.assertIn("feed.exploreSearchOpen = true", source)
+        self.assertIn("model.exploreSearchOpen", explore)
+        self.assertIn("exploreSearchOpen = false",model)
