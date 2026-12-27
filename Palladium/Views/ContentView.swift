@@ -1125,7 +1125,50 @@ private struct PricoveryClip: Codable, Identifiable, Hashable {
         return Array(((tags ?? []) + words).map(PricoveryProfilePolicy.normalizeTag).filter { !$0.isEmpty && seen.insert($0).inserted }.prefix(24))
     }
 }
+// Keep only one profile's features in memory. Scores reflect the latest
+// weights, while expensive tokenization and URL parsing are shared across votes.
+private struct PricoveryRanker {
+    private struct Entry {
+        let clip: PricoveryClip
+        let tags: Set<String>
+        let explicitScore: Int
+        let portrait: Int
+    }
+    private var entries: [String: Entry] = [:]
+    private var preferred: [String] = []
+    private var profile: UUID?
+    mutating func ordered(_ items: [PricoveryClip], profile current: PricoveryProfile, vertical: Bool) -> [PricoveryClip] {
+        guard items.count > 1 else { return items }
+        if current.id != profile || preferred != current.preferredTags || entries.count > 480 {
+            entries.removeAll(keepingCapacity: true)
+            preferred = current.preferredTags
+            profile = current.id
+        }
+        var values: [(priority: Int, orientation: Int, score: Int)] = []
+        values.reserveCapacity(items.count)
+        for clip in items {
+            let item: Entry
+            if let cached = entries[clip.id], cached.clip == clip { item = cached }
+            else {
+                let tags = Set(clip.interestTags), title = clip.title.lowercased()
+                let base = preferred.reduce(0) { $0 + ((tags.contains($1) || title.contains($1)) ? 10 : 0) }
+                item = Entry(clip: clip, tags: tags, explicitScore: base, portrait: clip.portraitRank)
+                entries[clip.id] = item
+            }
+            let score = item.tags.reduce(item.explicitScore) { $0 + (current.learnedTags[$1] ?? 0) }
+            values.append((clip.taught == true ? 0 : 1, vertical ? item.portrait : 0, score))
+        }
+        return items.indices.sorted { left, right in
+            let a = values[left], b = values[right]
+            if a.priority != b.priority { return a.priority < b.priority }
+            if a.orientation != b.orientation { return a.orientation < b.orientation }
+            return a.score == b.score ? left < right : a.score > b.score
+        }.map { items[$0] }
+    }
+}
+
 private struct PricoveryImagePayload {
+    let preview: UIImage
     let data: Data
     let mime: String
 }
@@ -1200,7 +1243,12 @@ private final class PricoveryFeedModel: ObservableObject {
         stop()
         pruneFiles(keeping: [])
         reviewSites.removeAll()
-        learnedThisSession.removeAll(); pending.removeAll(); pageOffsets.removeAll(); seenIDs.removeAll()
+        learnedThisSession.removeAll()
+        quickSkips.removeAll()
+        engaged.removeAll()
+        reactions.removeAll()
+        ranking = PricoveryRanker()
+        pending.removeAll(); pageOffsets.removeAll(); seenIDs.removeAll()
         clips.removeAll(); players.removeAll(); images.removeAll()
         selected = nil; source = nil; browserURL = nil; loading = false; message = ""
         failedID = nil
@@ -1244,24 +1292,52 @@ private final class PricoveryFeedModel: ObservableObject {
     func clearLearnedInterests() {
         guard let i = profiles.firstIndex(where: { $0.id == profileID }) else { return }
         profiles[i].learnedTags = [:]
+        learnedThisSession.removeAll()
+        quickSkips.removeAll()
+        engaged.removeAll()
+        reactions.removeAll()
         rankPending()
         saveProfiles()
     }
-    func feedback(_ clip: PricoveryClip, delta: Int) {
-        guard let i = profiles.firstIndex(where: { $0.id == profileID }) else { return }
-        Diagnostics.note("feedback", delta)
-        profiles[i].learnedTags = PricoveryProfilePolicy.applyFeedback(profiles[i].learnedTags, tags: clip.interestTags, delta: delta)
+    @Published private(set) var reactions: [String:Int] = [:]
+    private var quickSkips = Set<String>()
+    private var engaged = Set<String>()
+    private var playedSeconds: Double = 0
+    private var ranking = PricoveryRanker()
+
+    private func learn(_ clip: PricoveryClip, points: Int, reason: String) {
+        guard points != 0, let i = profiles.firstIndex(where: { $0.id == profileID }) else { return }
+        let tags = clip.interestTags
+        guard !tags.isEmpty else { return }
+        let old = profiles[i].learnedTags
+        let updated = PricoveryProfilePolicy.applyFeedback(old, tags: tags, delta: points)
+        guard old != updated else { return }
+        profiles[i].learnedTags = updated
+        Diagnostics.note(reason, points)
         saveProfiles()
         rankPending()
-        message = delta < 0 ? "Less like this" : "More like this"
     }
-    private func interestScore(_ clip: PricoveryClip) -> Int {
-        let profile = activeProfile
-        let tags = Set(clip.interestTags)
-        let explicit = profile.preferredTags.reduce(0) { total, tag in
-            total + ((tags.contains(tag) || clip.title.lowercased().contains(tag)) ? 10 : 0)
+    func feedback(_ clip: PricoveryClip, delta: Int, toggle: Bool = true) {
+        guard selected == clip.id, clips.contains(where: { $0.id == clip.id }) else { return }
+        let old = reactions[clip.id] ?? 0
+        let value = old == delta && toggle ? 0 : delta
+        guard old != value else { return }
+        reactions[clip.id] = value == 0 ? nil : value
+        learn(clip, points: value - old, reason: "feedback")
+        message = value == 0 ? "Feedback removed" : value > 0 ? "More like this" : "Less like this"
+        // Only reorder items ahead. Never move a visible card or the history.
+        if let index = clips.firstIndex(where: { $0.id == clip.id }), clips.count > index + 2 {
+            let tail = order(Array(clips.dropFirst(index + 1)))
+            clips = Array(clips.prefix(index + 1)) + tail
+            sampleBuffer(clip.id)
         }
-        return explicit + tags.reduce(0) { $0 + (profile.learnedTags[$1] ?? 0) }
+    }
+    func movedForward(from clip: PricoveryClip) {
+        guard enabled, activeID == clip.id, pausedID == nil, !clip.isImage,
+              playedSeconds >= 0.35, playedSeconds < 1.4, reactions[clip.id] == nil,
+              !learnedThisSession.contains(clip.id), players[clip.id]?.timeControlStatus == .playing,
+              quickSkips.insert(clip.id).inserted else { return }
+        learn(clip, points: -1, reason: "learn.skip")
     }
     func addSource(_ url: URL) {
         guard let index = profiles.firstIndex(where: { $0.id == profileID }),
@@ -1288,7 +1364,7 @@ private final class PricoveryFeedModel: ObservableObject {
     func isSessionEnabled(_ sourceURL: String) -> Bool {
         activeProfile.sources.first(where: { $0.url == sourceURL })?.useSession == true
     }
-    var preferVertical = true { didSet { rankPending() } }
+    var preferVertical = true { didSet { if oldValue != preferVertical { rankPending() } } }
     private var discoveryTask: Task<Void, Never>?
     private var playbackTask: Task<Void, Never>?
     private var generation = UUID()
@@ -1297,10 +1373,11 @@ private final class PricoveryFeedModel: ObservableObject {
         watchTask?.cancel()
         watchTask = Task { [weak self, weak player] in
             var watched = 0.0
+            var promoted = false
             var previous = ProcessInfo.processInfo.systemUptime
             var position = player?.currentTime().seconds ?? 0
             while !Task.isCancelled {
-                do { try await Task.sleep(nanoseconds: 100_000_000) } catch { return }
+                do { try await Task.sleep(nanoseconds: promoted ? 300_000_000 : 100_000_000) } catch { return }
                 guard let self, let player, self.enabled, self.activeID == id,
                       self.players[id] === player, let item = player.currentItem,
                       item.status != .failed else { return }
@@ -1311,21 +1388,30 @@ private final class PricoveryFeedModel: ObservableObject {
                     advanced: current.isFinite && current > position && current - position < 1)
                 position = current
                 previous = now
-                if PlaybackPolicy.shouldPromote(watched: watched) {
-                    // Keep the existing stream and playhead. Never enqueue a file download.
+                self.playedSeconds = watched
+                if !promoted && PlaybackPolicy.shouldPromote(watched: watched) {
+                    promoted = true
                     Diagnostics.note("buffer.sustained", Int(watched * 1000))
-                    if let clip = self.clips.first(where: { $0.id == id }), let i = self.profiles.firstIndex(where: { $0.id == self.profileID }),
-                       self.learnedThisSession.insert(id).inserted {
-                        self.profiles[i].learnedTags = PricoveryProfilePolicy.applyFeedback(self.profiles[i].learnedTags, tags: clip.interestTags, delta: 1)
-                        self.saveProfiles()
-                        self.rankPending()
-                    }
                     item.preferredForwardBufferDuration = PlaybackPolicy.sustainedBufferSeconds
+                    if let clip = self.clips.first(where: { $0.id == id }), self.reactions[id] == nil,
+                       self.learnedThisSession.insert(id).inserted {
+                        self.learn(clip, points: 1, reason: "learn.watch")
+                    }
+                }
+                // A second signal requires actual play time, including on a looping short.
+                let duration = item.duration.seconds
+                let threshold = duration.isFinite && duration > 0 ? min(30, max(6, duration * 0.80)) : 30
+                if promoted && watched >= threshold {
+                    if let clip = self.clips.first(where: { $0.id == id }), self.reactions[id] == nil,
+                       self.engaged.insert(id).inserted {
+                        self.learn(clip, points: 1, reason: "learn.engaged")
+                    }
                     return
                 }
             }
         }
     }
+    private var imageTasks: [String: Task<PricoveryImagePayload?, Never>] = [:]
     private var preloadTask: Task<Void, Never>?
     private var startupTask: Task<Void, Never>?
     private var pending: [PricoveryClip] = []
@@ -1445,7 +1531,7 @@ private final class PricoveryFeedModel: ObservableObject {
                 if !Task.isCancelled {
                     self.preloadTask = nil
                     self.validating = false
-                    if self.clips.isEmpty && !self.loading { self.message = "No playable media. Refresh or try another source." }
+                    if self.clips.isEmpty && !self.loading { self.message = "No playable media. Tap Teach Discover to select it in the browser." }
                 }
             }
             while !Task.isCancelled && self.enabled {
@@ -1478,7 +1564,20 @@ private final class PricoveryFeedModel: ObservableObject {
                 }
                 let candidate = self.pending[0]
                 let start = ProcessInfo.processInfo.systemUptime
-                if candidate.isImage { await self.prepareImage(candidate, active: false) }
+                if candidate.isImage {
+                    let free = PlaybackPolicy.ahead - (self.clips.count - index - 1)
+                    let limit = min(free, ProcessInfo.processInfo.isLowPowerModeEnabled ? 1 : 3)
+                    let next = self.pending.prefix(limit).prefix(while: { $0.isImage })
+                    let wanted = Set(next.map(\.id))
+                    for key in Array(self.imageTasks.keys) where !wanted.contains(key) {
+                        self.imageTasks.removeValue(forKey: key)?.cancel()
+                    }
+                    for image in next where self.imageTasks[image.id] == nil {
+                        self.imageTasks[image.id] = Task { await self.loadImage(image) }
+                    }
+                    Diagnostics.note("image.inflight", self.imageTasks.count)
+                    await self.prepareImage(candidate, active: false)
+                }
                 else { _ = await self.prepare(candidate, active: false) }
                 guard !Task.isCancelled, self.pending.first?.id == candidate.id else { return }
                 self.pending.removeFirst()
@@ -1722,19 +1821,22 @@ private final class PricoveryFeedModel: ObservableObject {
         return order(scanned)
     }
     private func order(_ clips: [PricoveryClip]) -> [PricoveryClip] {
-        let scores = clips.map(interestScore)
-        return clips.enumerated().sorted { a, b in
-            if (a.element.taught == true) != (b.element.taught == true) { return a.element.taught == true }
-            if preferVertical && a.element.portraitRank != b.element.portraitRank { return a.element.portraitRank < b.element.portraitRank }
-            return scores[a.offset] == scores[b.offset] ? a.offset < b.offset : scores[a.offset] > scores[b.offset]
-        }.map { $0.element }
+        let current = activeProfile
+        let vertical = preferVertical
+        return ranking.ordered(clips, profile: current, vertical: vertical)
     }
     func append(_ items: [PricoveryClip]) {
         for clip in order(items) where pending.count < 180 {
             guard Self.webURL(clip.url) != nil, seenIDs.insert(clip.id).inserted else { continue }
             pending.append(clip)
         }
-        if seenIDs.count > 1200 { seenIDs = Set((clips + pending).map(\.id)); learnedThisSession.formIntersection(seenIDs) }
+        if seenIDs.count > 1200 {
+            seenIDs = Set((clips + pending).map(\.id))
+            learnedThisSession.formIntersection(seenIDs)
+            quickSkips.formIntersection(seenIDs)
+            engaged.formIntersection(seenIDs)
+            reactions = reactions.filter { seenIDs.contains($0.key) }
+        }
         pump()
     }
     func appendBrowserLinks(_ links: [PricoveryClip]) {
@@ -1759,6 +1861,8 @@ private final class PricoveryFeedModel: ObservableObject {
             validating = false
             preloadTask?.cancel()
             preloadTask = nil
+            for task in imageTasks.values { task.cancel() }
+            imageTasks.removeAll()
         }
         if !enabled {
             for id in temporaryVideos.keys { players.removeValue(forKey: id)?.pause() }
@@ -1783,6 +1887,7 @@ private final class PricoveryFeedModel: ObservableObject {
         if activeID == id { return }
         stop(preservingPump: preservingPump)
         activeID = id
+        playedSeconds = 0
         failedID = nil
         message = ""
         if index > 48 { clips.removeFirst(index - 24) }
@@ -1820,7 +1925,19 @@ private final class PricoveryFeedModel: ObservableObject {
         }
     }
     private func prepareImage(_ clip: PricoveryClip, active: Bool) async {
-        guard images[clip.id] == nil, let url = Self.webURL(clip.url) else { return }
+        guard images[clip.id] == nil, !Task.isCancelled else { return }
+        let profile = profileID
+        let image: PricoveryImagePayload?
+        if let waiting = imageTasks[clip.id] { image = await waiting.value }
+        else { image = await loadImage(clip) }
+        guard !Task.isCancelled, profile == profileID else { return }
+        imageTasks[clip.id] = nil
+        if let image { images[clip.id] = image }
+        else if active { message = "Image unavailable or exceeds the preview limit." }
+    }
+    private func loadImage(_ clip: PricoveryClip) async -> PricoveryImagePayload? {
+        guard let url = Self.webURL(clip.url), !Task.isCancelled else { return nil }
+        let start = ProcessInfo.processInfo.systemUptime
         do {
             let (file, response) = try await mediaSession.download(for: URLRequest(url: url, timeoutInterval: 15))
             defer { try? FileManager.default.removeItem(at: file) }
@@ -1828,17 +1945,18 @@ private final class PricoveryFeedModel: ObservableObject {
                   let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode),
                   let mime = response.mimeType?.lowercased(),
                   ["image/jpeg", "image/png", "image/gif", "image/webp", "image/heic", "image/avif"].contains(mime),
-                  let size = try file.resourceValues(forKeys: [.fileSizeKey]).fileSize, size > 0, size <= 12 * 1024 * 1024
-            else { if active { message = "Image unavailable or exceeds the preview limit." }; return }
+                  let size = try file.resourceValues(forKeys: [.fileSizeKey]).fileSize, size > 0, size <= 12 * 1024 * 1024 else { return nil }
             let data = try Data(contentsOf: file)
-            guard !Task.isCancelled else { return }
-            guard UIImage(data: data) != nil else { Diagnostics.note("image.invalid"); return }
-            images[clip.id] = PricoveryImagePayload(data: data, mime: mime)
-        } catch {
-            if !Task.isCancelled {
-                Diagnostics.note("image.failure", (error as NSError).code)
-                if active { message = "Could not load this image." }
+            guard !Task.isCancelled else { return nil }
+            guard let preview = UIImage(data: data), preview.size.width * preview.size.height <= 48000000 else {
+                Diagnostics.note("image.invalid")
+                return nil
             }
+            Diagnostics.note("image.ready.ms", Int((ProcessInfo.processInfo.systemUptime - start) * 1000))
+            return PricoveryImagePayload(preview: preview, data: data, mime: mime)
+        } catch {
+            if !Task.isCancelled { Diagnostics.note("image.failure", (error as NSError).code) }
+            return nil
         }
     }
     private func resolve(_ clip: PricoveryClip, file: URL? = nil) async -> PricoveryResponse? {
@@ -1995,14 +2113,23 @@ private struct PricoveryFeedView: View {
     @ViewBuilder private func media(_ clip: PricoveryClip) -> some View {
         ZStack {
             if let image = model.images[clip.id] {
-                PricoveryImageSurface(image: image).allowsHitTesting(false)
+                Group {
+                    if model.selected == clip.id && ["image/gif", "image/webp"].contains(image.mime) {
+                        PricoveryImageSurface(image: image).allowsHitTesting(false)
+                    } else {
+                        Image(uiImage: image.preview).resizable().scaledToFit().allowsHitTesting(false)
+                    }
+                }
+                .contentShape(Rectangle())
+                .onTapGesture(count: 2) { model.feedback(clip, delta: 3, toggle: false) }
             } else if let player = model.players[clip.id] {
                 Group {
                     if landscape {
                         VideoPlayer(player: player)
                     } else {
                         PricoveryPlayerSurface(player: player, tap: { model.togglePlayback(clip) },
-                            hold: { down in model.hold(clip.id, down: down) })
+                            hold: { down in model.hold(clip.id, down: down) },
+                            like: { model.feedback(clip, delta: 3, toggle: false) })
                             .accessibilityElement(children: .ignore)
                             .accessibilityLabel(model.pausedID == clip.id ? "Play video" : "Pause video")
                             .accessibilityAction { model.togglePlayback(clip) }
@@ -2039,7 +2166,9 @@ private struct PricoveryFeedView: View {
     private var feedHeader: some View {
         VStack(spacing: 0) {
             HStack(spacing: 10) {
-                Image("pricovery_mark").resizable().frame(width: 32, height: 32)
+                if model.clips.isEmpty {
+                    Image("pricovery_mark").resizable().frame(width: 32, height: 32)
+                }
                 Menu {
                     ForEach(model.profiles) { profile in
                         Button { model.selectProfile(profile.id); model.refresh(busy: engineBusy) } label: {
@@ -2051,7 +2180,7 @@ private struct PricoveryFeedView: View {
                     Button("Manage profiles and sources", systemImage: "person.crop.circle.badge.plus") { showProfiles = true }
                 } label: {
                     VStack(alignment: .leading, spacing: 1) {
-                        Text("Pricovery").font(.headline)
+                        Text(model.clips.isEmpty ? "Pricovery" : "For You").font(.headline.bold())
                         HStack(spacing: 4) {
                             Text(model.chosen ? model.activeProfile.name : "Choose profile").lineLimit(1)
                             Image(systemName: "chevron.down").font(.system(size: 9, weight: .semibold))
@@ -2068,7 +2197,7 @@ private struct PricoveryFeedView: View {
                 Button { showAddress.toggle() } label: { Image(systemName: showAddress ? "xmark" : "plus").font(.title2) }
                     .accessibilityLabel("Add website")
             }.padding(.horizontal, 16).padding(.vertical, 8)
-            if let site = model.reviewSites.first {
+            if let site = model.reviewSites.first, model.clips.isEmpty || showAddress {
                 Button { model.openBrowser(site) } label: {
                     Label("Teach Discover on " + (site.host ?? "website"), systemImage: "scope")
                         .font(.subheadline).padding(10)
@@ -2092,8 +2221,58 @@ private struct PricoveryFeedView: View {
         }
         .background(LinearGradient(colors: [.black.opacity(0.82), .clear], startPoint: .top, endPoint: .bottom).ignoresSafeArea(edges: .top))
     }
+    private func action(_ symbol: String, _ label: String, accent: Color = .white, trigger: @escaping () -> Void) -> some View {
+        Button(action: trigger) {
+            Image(systemName: symbol).font(.system(size: 26, weight: .semibold))
+                .foregroundStyle(accent).frame(width: 48, height: 48)
+                .shadow(color: .black.opacity(0.55), radius: 4, y: 1)
+                .contentShape(Rectangle())
+        }.buttonStyle(.plain).accessibilityLabel(label)
+    }
+    private func overlay(_ clip: PricoveryClip, bottom: CGFloat) -> some View {
+        let vote = model.reactions[clip.id] ?? 0
+        let host = URL(string: clip.sourceURL)?.host ?? "Website"
+        return ZStack(alignment: .bottomLeading) {
+            LinearGradient(stops: [.init(color: .clear, location: 0.47), .init(color: .black.opacity(0.78), location: 1)],
+                           startPoint: .top, endPoint: .bottom)
+                .allowsHitTesting(false)
+            HStack(alignment: .bottom, spacing: 12) {
+                VStack(alignment: .leading, spacing: 7) {
+                    Text(host.hasPrefix("www.") ? String(host.dropFirst(4)) : host)
+                        .font(.subheadline.bold()).lineLimit(1)
+                    if !clip.title.isEmpty && clip.title != "/" {
+                        Text(clip.title).font(.body.weight(.medium)).lineLimit(3)
+                    }
+                    if let tags = clip.tags, !tags.isEmpty {
+                        Text(tags.prefix(3).map { "#" + String($0.prefix(32)) }.joined(separator: "  "))
+                            .font(.footnote.weight(.semibold)).lineLimit(1).foregroundStyle(.white.opacity(0.85))
+                    }
+                    if model.selected == clip.id && !model.message.isEmpty {
+                        Text(model.message).font(.footnote.weight(.medium)).lineLimit(2)
+                    }
+                }
+                .shadow(color: .black.opacity(0.5), radius: 3, y: 1)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .allowsHitTesting(false)
+                VStack(spacing: 10) {
+                    action(vote > 0 ? "heart.fill" : "heart", vote > 0 ? "Undo local like" : "More like this in Pricovery",
+                           accent: vote > 0 ? .pink : .white) { model.feedback(clip, delta: 3) }
+                    action(vote < 0 ? "minus.circle.fill" : "minus.circle", vote < 0 ? "Undo less like this" : "Less like this in Pricovery",
+                           accent: vote < 0 ? .orange : .white) { model.feedback(clip, delta: -3) }
+                    action("safari", "Open original website") {
+                        if let u = URL(string: clip.sourceURL) { model.openBrowser(u); showBrowser = true }
+                    }
+                    action("arrow.down.circle", "Open download options") { onDownload(clip.sourceURL) }
+                }
+            }.foregroundStyle(.white).padding(.leading, 18).padding(.trailing, 8).padding(.bottom, bottom + 22)
+            if let player = model.players[clip.id], model.selected == clip.id {
+                PricoveryProgress(player: player).padding(.horizontal, 16).padding(.bottom, bottom + 7)
+            }
+        }
+    }
     private var pager: some View {
-        GeometryReader { proxy in
+        GeometryReader { safe in
+            GeometryReader { proxy in
             ScrollView(.vertical) {
                 LazyVStack(spacing: 0) {
                     ForEach(model.clips) { clip in
@@ -2101,27 +2280,7 @@ private struct PricoveryFeedView: View {
                             Rectangle().fill(.black)
                             media(clip)
                                 .frame(width: proxy.size.width, height: proxy.size.height, alignment: .center)
-                            if !landscape || model.failedID == clip.id {
-                            LinearGradient(colors: [.clear, .black.opacity(0.85)], startPoint: .center, endPoint: .bottom).allowsHitTesting(false)
-                            HStack(alignment: .bottom) {
-                                VStack(alignment: .leading, spacing: 6) {
-                                    Text(clip.title).font(.headline).lineLimit(3)
-                                    Text(URL(string: clip.sourceURL)?.host ?? "Website").font(.caption).foregroundStyle(.white.opacity(0.7))
-                                    if model.selected == clip.id && !model.message.isEmpty {
-                                        Text(model.message).font(.caption).foregroundStyle(.white)
-                                    }
-                                }.frame(maxWidth: .infinity, alignment: .leading)
-                                VStack(spacing: 20) {
-                                    Button { model.feedback(clip, delta: 3) } label: { Image(systemName: "hand.thumbsup").font(.title2) }
-                                        .accessibilityLabel("More like this in Pricovery")
-                                    Button { model.feedback(clip, delta: -3) } label: { Image(systemName: "hand.thumbsdown").font(.title2) }
-                                        .accessibilityLabel("Less like this in Pricovery")
-                                    Button { if let u = URL(string: clip.sourceURL) { model.openBrowser(u); showBrowser = true } }
-                                    label: { Image(systemName: "safari").font(.title2) }.accessibilityLabel("Open original website")
-                                    Button { onDownload(clip.sourceURL) } label: { Image(systemName: "arrow.down.circle").font(.title2) }.accessibilityLabel("Open download options")
-                                }.buttonStyle(.plain)
-                            }.foregroundStyle(.white).padding(20)
-                            }
+                            if !landscape { overlay(clip, bottom: safe.safeAreaInsets.bottom) }
                         }.frame(width: proxy.size.width, height: proxy.size.height).clipped().id(clip.id)
                     }
                 }.scrollTargetLayout()
@@ -2135,6 +2294,7 @@ private struct PricoveryFeedView: View {
             .simultaneousGesture(DragGesture(minimumDistance: 24).onEnded { value in
                 Diagnostics.note("drag.vertical", Int(value.translation.height))
             })
+            }.ignoresSafeArea(.container, edges: .vertical)
         }
     }
     private var feedContent: some View {
@@ -2149,7 +2309,11 @@ private struct PricoveryFeedView: View {
                         Image("pricovery_mark").resizable().frame(width: 76, height: 76)
                         Text(model.message.isEmpty ? "Choose a profile or add a source" : model.message)
                             .multilineTextAlignment(.center)
-                        Button("Add website") { showAddress = true }.buttonStyle(.borderedProminent)
+                        if !showAddress {
+                            Button { showAddress = true } label: {
+                                Label("Paste a website link", systemImage: "link").font(.headline).padding(.horizontal, 16).padding(.vertical, 7)
+                            }.buttonStyle(.borderedProminent).buttonBorderShape(.capsule)
+                        }
                         Button("Manage sources") { showProfiles = true }
                         if model.chosen, let first = model.activeProfile.sources.first, let url = PricoveryFeedModel.webURL(first.url) {
                             Button("Browse \(url.host ?? "source")") { model.openBrowser(url) }
@@ -2174,7 +2338,10 @@ private struct PricoveryFeedView: View {
         .onChange(of: landscape) { _, value in Diagnostics.note("landscape", value ? 1 : 0) }
         .onChange(of: model.selected) { old, id in
             if let old, let id, let a = model.clips.firstIndex(where: { $0.id == old }),
-               let b = model.clips.firstIndex(where: { $0.id == id }) { Diagnostics.note("selection.delta", b - a) }
+               let b = model.clips.firstIndex(where: { $0.id == id }) {
+                Diagnostics.note("selection.delta", b - a)
+                if b == a + 1 { model.movedForward(from: model.clips[a]) }
+            }
             if !engineBusy, let id { model.activate(id) }
         }
         .onChange(of: model.browserURL) { _, url in if url != nil { showBrowser = true } }
@@ -2236,11 +2403,32 @@ private struct PricoveryFeedView: View {
 }
 
 @MainActor
+private struct PricoveryProgress: View {
+    let player: AVPlayer
+    var body: some View {
+        TimelineView(.periodic(from: .now, by: 0.25)) { _ in
+            let length = player.currentItem?.duration.seconds ?? 0
+            let position = player.currentTime().seconds
+            if length.isFinite && length > 0 && position.isFinite {
+                GeometryReader { geometry in
+                    ZStack(alignment: .leading) {
+                        Capsule().fill(.white.opacity(0.25))
+                        Capsule().fill(.white).frame(width: geometry.size.width * CGFloat(min(1, max(0, position / length))))
+                    }
+                }
+            }
+        }.frame(height: 3).accessibilityHidden(true).allowsHitTesting(false)
+    }
+}
+
+@MainActor
 private struct PricoveryPlayerSurface: UIViewRepresentable {
     let player: AVPlayer
     let tap: () -> Void
     let hold: (Bool) -> Void
+    var like: (() -> Void)? = nil
     final class Surface: UIView, UIGestureRecognizerDelegate {
+        var likeAction: (() -> Void)?
         var tapAction: (() -> Void)?
         var holdAction: ((Bool) -> Void)?
         func install() {
@@ -2250,6 +2438,11 @@ private struct PricoveryPlayerSurface: UIViewRepresentable {
             press.delegate = self
             let tap = UITapGestureRecognizer(target: self, action: #selector(tapped))
             tap.require(toFail: press)
+            let double = UITapGestureRecognizer(target: self, action: #selector(liked))
+            double.numberOfTapsRequired = 2
+            double.require(toFail: press)
+            tap.require(toFail: double)
+            addGestureRecognizer(double)
             addGestureRecognizer(press)
             addGestureRecognizer(tap)
         }
@@ -2257,6 +2450,24 @@ private struct PricoveryPlayerSurface: UIViewRepresentable {
             PlaybackPolicy.edge(x: touch.location(in: self).x, width: bounds.width)
         }
         @objc private func tapped() { tapAction?() }
+        @objc private func liked() { likeAction?() }
+        override func layoutSubviews() {
+            super.layoutSubviews()
+            updateGravity()
+        }
+        func updateGravity() {
+            guard let video = layer as? AVPlayerLayer else { return }
+            let size = video.player?.currentItem?.presentationSize ?? .zero
+            guard size.width > 0, size.height > 0, bounds.width > 0, bounds.height > 0 else {
+                video.videoGravity = .resizeAspect
+                return
+            }
+            let ratio = (size.width / size.height) / (bounds.width / bounds.height)
+            // Preserve wide footage. Only fill the viewport for a near-match portrait.
+            let fill = size.height > size.width && bounds.height > bounds.width && ratio > 0.77 && ratio < 1.30
+            let gravity: AVLayerVideoGravity = fill ? .resizeAspectFill : .resizeAspect
+            if video.videoGravity != gravity { video.videoGravity = gravity }
+        }
         @objc private func pressed(_ gesture: UILongPressGestureRecognizer) {
             switch gesture.state {
             case .began: holdAction?(true)
@@ -2272,6 +2483,8 @@ private struct PricoveryPlayerSurface: UIViewRepresentable {
     }
     func makeUIView(context: Context) -> Surface {
         let v = Surface()
+        v.clipsToBounds = true
+        v.likeAction = like
         v.tapAction = tap
         v.holdAction = hold
         v.install()
@@ -2281,10 +2494,12 @@ private struct PricoveryPlayerSurface: UIViewRepresentable {
         return v
     }
     func updateUIView(_ uiView: Surface, context: Context) {
+        uiView.likeAction = like
         uiView.tapAction = tap
         uiView.holdAction = hold
         let layer = uiView.layer as! AVPlayerLayer
         if layer.player !== player { layer.player = player }
+        uiView.updateGravity()
     }
 }
 
@@ -3234,7 +3449,7 @@ private struct PricoveryProfileSheet: View {
                     if !model.activeProfile.learnedTags.isEmpty {
                         Button("Reset learned interests", role: .destructive) { model.clearLearnedInterests() }
                     }
-                    Text("More / Less like this trains this profile locally. Your preferred tags and learned scores rank future discoveries. It does not send a Like to the source site.").font(.footnote).foregroundStyle(.secondary)
+                    Text("Your heart and minus buttons train this profile only. Playing past 2.5 seconds and longer watches add weight. A quick swipe after playback starts lowers it. Pauses and stalls do not count. Nothing is posted to the site.").font(.footnote).foregroundStyle(.secondary)
                 }
                 Section {
                     Text("Each profile has its own persistent browser sessions. Sign in normally on a website, then enable session use for that source if desired. Websites can still expire or reject sessions.").font(.footnote).foregroundStyle(.secondary)

@@ -66,3 +66,11 @@ If discovery fails, tap Teach Discover, navigate to the media, and use the shiel
 Hide an ad or element is reversible. Undo last hide, forget a media location, reset selections, or disable this site's filters. The browser and scanner share WebKit protection. Build-time snapshots use the base Steven Black unified hosts file and the supported domain rules from EasyList. The processor excludes URL patterns, cosmetics, unsupported options and host exceptions. The data and attribution ship in PricoveryFilters. The app caches compiled rules by content hash. Protection blocks matching third-party WebKit requests. It does not configure system DNS or filter AVPlayer or Python traffic. Rebuild to refresh the snapshots.
 
 The simulator runs the production WebKit bridge, in-memory listings, saved lessons, element hiding and a small offline sample compiled with the packaging converter. Live source availability, full list compilation cost, and device gestures still need separate testing.
+
+### Build 8 follow-up · Feed and ranking
+
+The For You feed uses a single vertical pager, fills near-matching portrait video, centers wide video, and includes a progress indicator. A tap pauses, a double tap adds a local heart, and holding either edge temporarily doubles the rate. A heart or minus can be undone during the current feed. Explicit reactions rerank the queue ahead, leaving the current item and history in place.
+
+Only advancing playback contributes time. A forward swipe after 0.35 to 1.4 seconds of play can subtract one point. Watching 2.5 seconds adds one point, and reaching 80% of the duration (bounded between 6 and 30 seconds) can add another. Each implicit signal is limited to once per item per feed session. Explicit feedback carries three points. Tag weights remain capped per profile. No remote like, implicit search or raw watch history is uploaded. Cached tag features and orientation are scoped to one profile and invalidated by metadata and preference changes.
+
+Up to three upcoming images can load concurrently, down to one in Low Power Mode. Only the visible GIF or WebP uses its animation view. The simulator verifies image admission order, and the ranking benchmark compares identical 180-item windows and changing preferences against the previous ranking implementation. Timing describes only that workload.

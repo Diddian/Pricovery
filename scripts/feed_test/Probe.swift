@@ -105,8 +105,16 @@ struct FeedProbe: App {
         model.createProfile("Pictures")
         model.setEnabled(true)
         let images = ["png","gif","webp"].map { clip("test." + $0, "image") }
+        let imageStart = ProcessInfo.processInfo.systemUptime
         model.append(images)
-        await expect("image decode") { model.images.count == 3 }
+        // The per-request budget is 15 s. Keep an independent end-to-end limit.
+        await expect("image decode", seconds: 20) { model.images.count == 3 && model.clips.count == 3 }
+        precondition(model.clips.map(\.id) == images.map(\.id))
+        if !ProcessInfo.processInfo.isLowPowerModeEnabled {
+            precondition(Diagnostics.events.contains { $0.0 == "image.inflight" && $0.1 == 3 })
+        }
+        let elapsed = Int((ProcessInfo.processInfo.systemUptime - imageStart) * 1000)
+        FileHandle.standardOutput.write(Data("IMAGE_BATCH_MS=\(elapsed)\n".utf8))
         model.createProfile("Switch")
         model.append([clip("slow.mp4")])
         try? await Task.sleep(nanoseconds: 100_000_000)
@@ -159,7 +167,14 @@ struct FeedProbe: App {
         }
         guard let live = model.clips.first else { return }
         model.feedback(live, delta: 3)
-        precondition(!model.activeProfile.learnedTags.isEmpty)
+        let liked = model.activeProfile.learnedTags
+        precondition(!liked.isEmpty)
+        model.feedback(live, delta: 3, toggle: false)
+        precondition(model.activeProfile.learnedTags == liked)
+        model.feedback(live, delta: -3)
+        precondition(model.activeProfile.learnedTags != liked && model.reactions[live.id] == -3)
+        model.feedback(live, delta: -3)
+        precondition(model.reactions[live.id] == nil)
         model.clearLearnedInterests()
         precondition(model.activeProfile.learnedTags.isEmpty)
         finish("PASS")

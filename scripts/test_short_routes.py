@@ -40,3 +40,15 @@ with tempfile.TemporaryDirectory() as temp:
     script = Path(temp) / "routes.swift"
     script.write_text("import Foundation\n" + source[start:end] + checks)
     subprocess.run(["swift", str(script)], check=True)
+
+# Benchmark isolated production code with optimizations. No live network needed.
+with tempfile.TemporaryDirectory() as temp:
+    root = Path(temp)
+    script = root / "main.swift"
+    executable = root / "rank"
+    profiles = source[source.index("struct PricoverySource:"):source.index("@MainActor\nprivate enum PricoverySessions")]
+    clips = source[source.index("private struct PricoveryClip:"):source.index("private struct PricoveryImagePayload")]
+    bench = Path("scripts/feed_test/RankingBenchmark.swift").read_text()
+    script.write_text("import Foundation\n" + profiles + clips + bench)
+    subprocess.run(["swiftc", "-O", str(script), "-o", str(executable)], check=True)
+    subprocess.run([str(executable)], check=True)

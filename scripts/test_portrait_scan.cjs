@@ -100,3 +100,37 @@ manifest.defaultView={performance:{getEntriesByType:()=>[{name:'https://cdn.exam
 manifest.querySelectorAll=q=>q==='video'?[{...lazy,getAttribute:()=>null}]:[];
 assert.deepEqual(rendered(manifest).filter(x=>x.kind==='directVideo').map(x=>x.url),['https://cdn.example/current.m3u8?exp=1']);
 console.log('Passed article images, repeatable media hints and native playlist detection.');
+
+{
+const read = name=> source.split('static let '+name+' = #"""')[1].split('"""#')[0];
+function element(localName,parentElement=null,previousElementSibling=null) {
+ const node={localName,parentElement,previousElementSibling,getBoundingClientRect:()=>({height:80}),querySelector:()=>null,
+   style:{setProperty:(name,value)=>node[name]=value},setAttribute:key=>{node[key]=true},matches:()=>false,closest:q=>q==='img,video,a[href]'||q==='video,img,a[href]'?node:null};
+ return node;
+}
+const body=element("body"),main=element("main",body),art=element("article",main),art2=element("article",main,art),a=element("a",art),a2=element("a",art2),ad=element('div',body);
+const media='body>main:nth-of-type(1)>article>a:nth-of-type(1)';
+let hit=a,observer;
+const doc={body,documentElement:{},elementFromPoint:()=>hit,elementsFromPoint:()=>[hit],querySelectorAll:s=>s===media?[a,a2]:[],querySelector:s=>s==='body>div:nth-of-type(1)'?ad:null};
+const site='https://media.example';
+const pick=(isMedia,origin=site)=>new Function("document","window","location","px","py","media","origin","innerWidth","innerHeight",read('picker'))(doc,{}, {origin:site},.05,.05,isMedia,origin,390,844);
+assert.equal(pick(true,'https://different.example'),'');
+assert.equal(pick(true),media);
+hit=a2;
+assert.equal(pick(true),media);
+hit=ad;
+const rule=pick(false);
+assert.equal(rule,'body>div:nth-of-type(1)');
+hit={closest:()=>true};
+assert.equal(pick(true),'');
+class Observer{constructor(f){observer=f} observe(){} disconnect(){}}
+const apply=origin=>new Function("document","location","origin","hidden","media","MutationObserver","innerHeight",read('applyRules'))(doc,{origin:site},origin,[rule],media,Observer,844);
+assert.equal(apply("https://fake.example"),false);
+assert(!ad.display);
+assert.equal(apply(site),true);
+assert.equal(ad.display,'none');
+assert.equal(globalThis.__pricoveryMedia,media);
+ad.display='block';
+observer();
+setTimeout(()=>{assert.equal(ad.display,'none'); console.log("PASS selector generalization across two cards, protected prompt, host boundary, exact hide and dynamic hide reapplication.");},250);
+}
