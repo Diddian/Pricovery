@@ -83,3 +83,47 @@ class FeedContract(unittest.TestCase):
         self.assertIn("feed.exploreSearchOpen = true", source)
         self.assertIn("model.exploreSearchOpen", explore)
         self.assertIn("exploreSearchOpen = false",model)
+
+    def test_teaching_has_a_card_and_queue_entry_point(self):
+        for phrase in ('Menu("Correct this media"', 'Button("This is an ad"', 'Button("This is a thumbnail"',
+                       'Button("Teach full links"', 'Button("Teach an ad layer"', 'model.routeSummary(clip)'):
+            self.assertIn(phrase,source.split('private func more(_ clip:')[1].split('private func overlay(')[0])
+        self.assertIn('if let lesson = correction',source)
+        self.assertIn('Button("This is a thumbnail"',source.split('private func entry(_ item:')[1])
+
+    def test_parallel_ready_path_guardrails(self):
+        body=model.split('private func startAlternate(')[1].split('private func yieldSlowCandidate')[0]
+        for required in ('!self.dragLock','self.scrubbingID == nil','self.generation == token','self.profileID == owner',
+                         'self.admitValidated','self.isExcluded(candidate)','!Task.isCancelled','self.selected !=','directOnly:true'):
+            self.assertIn(required,body)
+        self.assertIn('cancelAlternate()',model.split("func stop(preservingPump:")[1].split("func activate(")[0])
+
+    def test_repeated_work_has_a_defined_owner(self):
+        self.assertIn('ranking.topics(for:',model)
+        self.assertIn('private var historyIndex:', source)
+        self.assertIn('private var likedIDs:', source)
+        self.assertNotIn('return collections.history.contains',source)
+        self.assertIn('self.generation == token',model.split("private func newScanner")[1].split("func retryListing")[0])
+        self.assertIn('guard await Self.acquirePython()',model.split("for route in routes {")[1].split("if route ==")[0])
+        self.assertNotIn('pools[winner]?.removeFirst()',model)
+
+    def test_photo_recheck_and_authorization_together(self):
+        body=source.split("static func settleVisual(")[1].split("static func read(")[0]
+        self.assertIn('start.recheck',body)
+        self.assertLess(body.index('SitePrivacy.apply('),body.index('await read('))
+        self.assertIn('status == 2 || status == 3',body)
+        self.assertIn('web.url == page',body)
+        self.assertIn('result.recheck',source)
+
+
+    def test_refill_is_owned_per_source_and_separate_from_playback(self):
+        self.assertIn('private var refills: [URL:', model)
+        self.assertIn('self.refills[url]?.id == stamp',model)
+        self.assertIn('refills.count < limit',model)
+        self.assertIn('refills[$0.key] == nil',model)
+        pump=model.split('private func pump()')[1].split('@Published var waitingID')[0]
+        self.assertNotIn('await self.fetch(',pump)
+        self.assertIn('guard !self.pending.isEmpty else { break }',pump)
+        retry=model.split('func retryListing')[1].split('private var cursors')[0]
+        self.assertIn('cancelRefill(owner)',retry)
+        self.assertNotIn('cancelRefills()',retry)

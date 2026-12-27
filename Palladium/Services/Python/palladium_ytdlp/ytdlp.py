@@ -1179,23 +1179,70 @@ def run_yt_dlp_flow(
 
 
 # Pricovery Build 1: metadata-only discovery. Do not retain signed stream URLs.
-def _discover_http_url(value):
-    value = str(value or "").strip()
+def _discover_parsed_url(value):
+    if not isinstance(value, str) or not value:
+        return "", None
+    value = value.strip()
     try:
-        parsed = urllib.parse.urlsplit(value)
+        parts = urllib.parse.urlsplit(value)
+        if (parts.scheme in ("https", "http") and parts.hostname and
+                "@" not in parts.netloc and "\\" not in parts.netloc and
+                not any(ch.isspace() for ch in parts.netloc) and parts.port != 0):
+            return value, parts
     except ValueError:
-        return ""
-    return value if parsed.scheme in ("https", "http") and parsed.hostname and not parsed.username and not parsed.password else ""
+        pass
+    return "", None
 
 
-def _discover_page_url(info, fallback=""):
-    for key in ("webpage_url", "original_url", "url"):
+def _discover_http_url(value):
+    return _discover_parsed_url(value)[0]
+
+
+def _discover_page_url(info, fallback="", parents=()):
+    for key in ("webpage_url", "original_url"):
         url = _discover_http_url(info.get(key))
-        if url:
+        if url and url.partition("#")[0] not in parents:
             return url
     if str(info.get("ie_key") or "").lower() == "youtube" and info.get("id"):
         return "https://www.youtube.com/watch?v=" + urllib.parse.quote(str(info["id"]), safe="")
+    url = _discover_http_url(info.get("url"))
+    if url and url.partition("#")[0] not in parents:
+        return url
     return _discover_http_url(fallback)
+
+
+def _discover_tags(entry):
+    tags = []
+    for field in ("tags", "categories"):
+        values = entry.get(field)
+        if isinstance(values, str):
+            values = [values]
+        if isinstance(values, (tuple, list)):
+            for tag in values[:24]:
+                if isinstance(tag, str) and tag.strip():
+                    tags.append(tag.strip()[:60])
+                    if len(tags) == 24:
+                        return tags
+    return tags
+
+
+def _discover_dimension(value):
+    # JSON booleans are not Swift Ints, even though bool is a Python int subtype.
+    return value if type(value) is int and 0 < value <= 2147483647 else None
+
+
+def _discover_artwork(entry):
+    url = _discover_http_url(entry.get("thumbnail"))
+    if url:
+        return url
+    previews = entry.get("thumbnails")
+    if isinstance(previews, (tuple, list)):
+        for item in reversed(previews):
+            if isinstance(item, dict):
+                url = _discover_http_url(item.get("url"))
+                if url:
+                    return url
+    return ""
 
 
 def _discover_rows(info, fallback="", limit=30):
@@ -1205,20 +1252,30 @@ def _discover_rows(info, fallback="", limit=30):
         if not (info.get("formats") or info.get("url") or info.get("requested_formats")):
             return []
         entries = [info]
+    # Flat playlist entries often repeat the listing address for every item.
+    parents = set() if single_item else {
+        _discover_http_url(value).partition("#")[0]
+        for value in (fallback, info.get("webpage_url"), info.get("original_url"))
+    }
     rows = []
     seen = set()
     for entry in entries:
         if not isinstance(entry, dict):
             continue
-        page = _discover_page_url(entry, fallback if single_item else "")
+        page = _discover_page_url(entry, fallback if single_item else "", parents)
         if not page or page in seen:
             continue
         seen.add(page)
+        creator = next((name.strip()[:160] for name in (entry.get("uploader_id"), entry.get("creator"),
+                        entry.get("uploader"), entry.get("channel")) if isinstance(name, str) and name.strip()), None)
+        caption = entry.get("description")
         rows.append({"url": page, "title": str(entry.get("title") or page),
-                     "thumbnail": _discover_http_url(_preview_thumbnail_url(entry)),
-                     "width": entry.get("width") if isinstance(entry.get("width"), int) else None,
-                     "height": entry.get("height") if isinstance(entry.get("height"), int) else None,
-                     "tags": [str(tag)[:60] for tag in (list(entry.get("tags") or []) + list(entry.get("categories") or []))[:24]]})
+                     "thumbnail": _discover_artwork(entry),
+                     "width": _discover_dimension(entry.get("width")),
+                     "height": _discover_dimension(entry.get("height")),
+                     "tags": _discover_tags(entry), "creator": creator,
+                     "live": entry.get("is_live") is True or entry.get("live_status") == "is_live",
+                     "caption": caption.strip()[:3000] if isinstance(caption, str) else None})
         if len(rows) >= limit:
             break
     return rows
@@ -1231,10 +1288,12 @@ def _discover_variants(info):
     for item in reversed(info.get("formats") or [info]):
         if not isinstance(item, dict) or item.get("has_drm") or item.get("requested_formats"):
             continue
-        url = _discover_http_url(item.get("url"))
-        if not url or url in seen or item.get("vcodec") == "none" or item.get("acodec") == "none":
+        if item.get("vcodec") == "none" or item.get("acodec") == "none":
             continue
-        hls = str(item.get("protocol") or "").startswith("m3u8") or urllib.parse.urlsplit(url).path.endswith(".m3u8")
+        url, parts = _discover_parsed_url(item.get("url"))
+        if not url or url in seen:
+            continue
+        hls = str(item.get("protocol") or "").startswith("m3u8") or parts.path.endswith(".m3u8")
         codec = str(item.get("vcodec") or "").lower()
         if not hls and (item.get("ext") not in ("mp4", "mov", "m4v") or
                         (codec and not codec.startswith(("avc1", "avc3", "h264", "hvc1", "hev1", "hevc")))):
@@ -1243,7 +1302,11 @@ def _discover_variants(info):
             continue
         seen.add(url)
         choices.append((url, hls, item))
-    choices.sort(key=lambda c: (0 if c[1] else 1, abs((c[2].get("height") or 720) - 720)))
+    def priority(choice):
+        height = choice[2].get("height")
+        return (not choice[1], abs((height or 720) - 720) if isinstance(height, (int, float)) else 0)
+
+    choices.sort(key=priority)
     return choices
 
 

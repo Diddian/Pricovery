@@ -16,6 +16,82 @@ scope = {"urllib": urllib}
 exec(compile(ast.Module(body=functions, type_ignores=[]), str(SOURCE), "exec"), scope)
 
 class DiscoveryTests(unittest.TestCase):
+    def test_six_source_flat_extraction_600_rows_without_network(self):
+        class Offline:
+            def __init__(self, options):
+                self.options = options
+            def __enter__(self):
+                return self
+            def __exit__(self, *args):
+                return False
+            def extract_info(self, url, download=False):
+                assert not download and "cookiefile" not in self.options
+                lo = self.options["playliststart"]
+                hi = min(100, self.options["playlistend"])
+                return {"webpage_url":url, "entries":[
+                    {"original_url":url, "url":url+"?post="+str(i), "uploader_id":"evil_and_based",
+                     "height":1280, "width":720, "tags":["orbits"], "is_live":i%10==0}
+                    for i in range(lo,hi+1)]}
+        class Module:
+            YoutubeDL = Offline
+        from unittest.mock import patch
+        with patch.dict(scope, os=os, json=json, contextlib=contextlib, TailBuffer=io.StringIO,
+                        import_yt_dlp_with_plugins=lambda:Module,
+                        runtime_default_options=lambda:{}, embedded_quickjs=contextlib.nullcontext):
+            seen = set()
+            for site in range(6):
+                url = f"https://site{site}.example/feed"
+                posts = []
+                for offset in range(0,100,30):
+                    data = json.loads(scope["pricovery_discover"](url,page_offset=offset))
+                    self.assertIsNone(data["error"])
+                    self.assertEqual(data["more"],offset<90)
+                    posts.extend(data["items"])
+                self.assertEqual([x["url"] for x in posts],[url+"?post="+str(i) for i in range(1,101)])
+                self.assertEqual(sum(row["live"] for row in posts),10)
+                self.assertTrue(all(row["creator"]=="evil_and_based" for row in posts))
+                seen.update(x["url"] for x in posts)
+            self.assertEqual(len(seen),600)
+
+    def test_bad_optional_metadata_cannot_break_the_swift_batch(self):
+        rows = scope["_discover_rows"]({"entries":[
+            {"url":"https://example.test/a","width":True,"height":-1,"thumbnails":["unexpected"]},
+            {"url":"https://example.test/b","width":10**50,"height":720,"thumbnails":123},
+            {"url":"https://example.test/c","width":480,"height":800}]})
+        self.assertEqual([(r["width"],r["height"]) for r in rows],[(None,None),(None,720),(480,800)])
+        self.assertEqual(rows[0]["thumbnail"],"")
+
+    def test_independent_playlist_identity_and_fields(self):
+        parent="https://example.test/stream?sort=top"
+        posts=[{"webpage_url":parent, "original_url":parent+"#nav", "url":f"https://example.test/p/{i}",
+                "uploader_id":"evil_and_based","description":"  First shot  ", "tags":"science",
+                "categories":42,"live_status":"is_live" if i==0 else "was_live"} for i in range(3)]
+        rows=scope["_discover_rows"]({"entries":posts+[posts[0],{"original_url":parent}], "webpage_url":parent}, parent)
+        self.assertEqual([r["url"] for r in rows],[p["url"] for p in posts])
+        self.assertEqual([r["live"] for r in rows],[True,False,False])
+        self.assertEqual((rows[0]["creator"],rows[0]["caption"],rows[0]["tags"]),("evil_and_based","First shot",["science"]))
+
+    def test_permalink_over_signed_stream_and_shared_parent(self):
+        parent="https://example.test/"
+        direct="https://cdn.example.test/file.mp4?token=private"
+        rows=scope["_discover_rows"]({"entries":[{"original_url":parent,"webpage_url":"https://example.test/p/42","url":direct},
+             {"ie_key":"Youtube","id":"123","webpage_url":parent,"url":direct},{"original_url":parent}]},parent)
+        self.assertEqual([r["url"] for r in rows],["https://example.test/p/42","https://www.youtube.com/watch?v=123"])
+
+    def test_invalid_authority_and_variant_types(self):
+        for url in ["https://@example.org/", "https://example.org:bad", "https://example.org:73737/"]:
+            self.assertEqual(scope["_discover_http_url"](url),"")
+        row={"url":"https://example.org/v.mp4","ext":"mp4","height":"HD"}
+        self.assertEqual(scope["_discover_playable"](row),row["url"])
+
+    def test_ignore_unusable_formats_before_url_work(self):
+        class NoURLRead(dict):
+            def get(self,key,*args):
+                if key=="url":
+                    raise AssertionError("Split tracks cannot be played. Do not parse them")
+                return super().get(key,*args)
+        self.assertEqual(scope["_discover_variants"]({"formats":[NoURLRead(vcodec="none"),NoURLRead(acodec="none")]}),[])
+
     def test_flat_playlist_deduplicates_and_limits(self):
         rows = scope["_discover_rows"]({"entries": [
             {"id": "abc", "ie_key": "Youtube", "title": "First"},
@@ -141,4 +217,3 @@ class DiscoveryTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
-

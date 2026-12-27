@@ -1,0 +1,207 @@
+"""Build 10 wiring checks. These run without Xcode and cannot certify native behavior."""
+from pathlib import Path
+import re
+import unittest
+
+root = Path(__file__).resolve().parents[2]
+views = root / "Palladium/Views"
+swift = (views / "ContentView.swift").read_text()
+tabs = views / "Tabs"
+console = (tabs / "ConsoleTabView.swift").read_text()
+settings = (tabs / "SettingsTabView.swift").read_text()
+downloads = (tabs / "SavedDownloadsTabView.swift").read_text()
+
+
+def section(start, end):
+    return swift.split(start, 1)[1].split(end, 1)[0]
+
+
+feed = section("private final class PricoveryFeedModel", "private struct PricoveryArtwork")
+tapes = section("private struct PricoveryFeedView", "private struct PricoveryProgress")
+explore = section("private struct PricoveryExplore", "private struct PricoveryFeedView")
+browser = section("private struct PricoveryBrowserView", "private struct PricoveryWebSurface")
+options = section("private struct DiscoverOptions", "final class PricoveryBookmarks")
+library = section("struct PricoveryBookmarkList", "private struct PricoveryReplay")
+
+
+class Connections(unittest.TestCase):
+    def includes(self, part, *required):
+        self.assertEqual([x for x in required if x not in part], [])
+
+    def test_Q1_identity(self):
+        key = section("var stableKey:", "func allowsPlayback")
+        self.includes(key, "postLink", "galleryID", '"token"', '"signature"', '"x-amz-"')
+        self.includes(feed, "stableIDs.contains(key)", "stableIDs.insert(key)", "child.galleryID = clip.id")
+
+    def test_Q2_single_catalog(self):
+        self.includes(tapes, "ForEach(model.pages)", ".scrollPosition(id: $model.selected)")
+        self.includes(feed, "return Array(clips.dropFirst(index)) + pending", "guard players[clip.id] != nil || images[clip.id] != nil")
+        self.assertFalse("WKWebView(" in tapes)
+
+    def test_Q3_explicit_choice(self):
+        jump = section("func jump(_ id:", "func stateLabel")
+        self.assertLess(jump.index("selectedByUser = id"), jump.index("activate(id)"))
+        self.includes(options, "model.jump(item.id)", "model.stateLabel(item)")
+        self.includes(feed, "selectedByUser != id", "self.selected != head.id", "queue.readyFirst", "queue.deferred")
+
+    def test_Q4_bounded_multisite(self):
+        self.includes(feed, "withTaskGroup(", "min(3,urls.count)", "refills.count < limit", "cancelRefill(owner)",
+                      "self.refills[url]?.id == stamp", "guard await Self.acquirePython()", "defer { Self.pythonBusy = false }")
+
+    def test_Q5_mix(self):
+        self.includes(section("private func mixed(", "private static var pythonBusy"),
+                      "siteWeights", "learnedTags", "viewerSiteCounts", "isMultiple(of:4)", "Double.random", "popFirst()")
+        self.assertFalse("clips =" in section("func feedback(", "func movedForward("))
+
+    def test_Q6_real_buffer_signals(self):
+        self.includes(section("private enum PlaybackPolicy", "private struct ShortDestination"),
+                      "ahead = 6", "bufferSeconds = 5.0", "watched >= 2.5","sustainedBufferSeconds = 30.0")
+        self.includes(feed, "loadedTimeRanges", "PlaybackPolicy.depth(", "PlaybackPolicy.watchCredit(",
+                      "buffer.ready.count", "PlaybackPolicy.sustainedBufferSeconds")
+
+    def test_Q7_seen(self):
+        self.includes(tapes, ".refreshable", "model.refreshFromTop", "model.includeSeen()")
+        self.includes(feed, "library?.recent(key:key,profile:profileID)", "observed.insert(clip.id)", "guard !replaying")
+        self.assertFalse("markViewed(" in section("private func pump()", "@Published var waitingID"))
+
+    def test_Q8_recovery(self):
+        self.includes(feed,"All sources are off", "No new posts", "retryListing(", "scrubbingID = nil", "pressureTask?.cancel()")
+        self.includes(options,"Retry this site","info.status")
+        self.includes(tapes,".updating($draggingFeed)",".onChange(of:draggingFeed)")
+
+    def test_Q9_return_state(self):
+        self.includes(feed, "resumePaused = pausedID","self.seekStamp == stamp", "self.generation == token")
+        self.includes(explore, ".scrollPosition(", "model.exploreQuery")
+        self.includes(tapes, "model.setEnabled(false)", ".onChange(of: phase)")
+
+    def test_S1_sources(self):
+        self.includes(options,"model.setSourceEnabled", "model.moveSources", "model.removeSource", "model.restoreSource")
+        self.includes(feed,"disabled.contains(owner)", "filter(\\.isEnabled)")
+
+    def test_S2_startup(self):
+        init = section("let legacy = loaded.count", "loadExclusions()")
+        self.assertLess(init.index("== saved"), init.index("== last"))
+        self.includes(init,"startup != nil", "?? legacy")
+        self.assertFalse("youtube.com" in feed)
+
+    def test_S3_only_method_shared(self):
+        method = section("private static func methodKey(", "private static func safeMethod(")
+        self.includes(method, "host", "fingerprint(path)")
+        self.assertFalse("profile.uuidString" in method or ".query" in method)
+        self.includes(swift,"let method = Method(media:value.media,previewMode:value.previewMode)", "site.hidden = value.hidden")
+        self.includes(browser, "publishMethod:media", "onLesson(current,teachWithSession)")
+
+    def test_S4_teaching(self):
+        confirm = section("private func confirmPick()", "var body: some View")
+        self.assertLess(confirm.index("await previewSelection"), confirm.index("SitePrivacy.save("))
+        self.includes(confirm, "matchCount", "live.contains", "token == pickToken","current == web.url")
+        self.includes(browser,"result.items.filter(n=>n.taught===true)", "teachingMode", "pickLevel")
+
+    def test_S5_continuation(self):
+        self.includes(feed,"scanner.takeOver(", "isSessionEnabled(origin)", "restarts.insert(owner", "scanner.more(")
+        self.includes(browser,"sessionAllowed(page)", "live:keep ? web : nil")
+        handoff=section("func appendBrowserLinks(", "func setEnabled(")
+        self.assertNotIn("resetFeed()", handoff)
+        self.includes(handoff, "applyConfirmedLink", "cancelRefill(owner)")
+        self.includes(feed,"matches.count == 1", "previewURLs?.contains(clip.url)", "clip.accountSource == owner")
+        self.includes(swift,"await advancePage(", "stagnant >= 6", "offerDirect(result)", "await remember(")
+
+    def test_S6_picker(self):
+        self.includes(browser,"targetLayer", "layerTotal", "samePosition(", "temporaryHide", "Confirm block", "Undo")
+        self.assertLess(browser.index("if !media && temporaryHide"),browser.index("publishMethod:media"))
+
+    def test_S7_prompt_handling(self):
+        self.includes(swift,"status == 2 && inspecting(url,profile)", "guard status != 3", "onGate(); return nil")
+        self.includes(browser, "inspect(prompt:true)", "SitePrivacy.setInspect(", "SitePrivacy.key(displayedURL,profileID)")
+
+    def test_S8_diagnostics(self):
+        self.includes(settings, "ConsoleTabView(logStore:logs)")
+        self.includes(console, 'Pricovery-Build-10-Diagnostics.json', '"consoleCounts": counts', '"events": events')
+        self.assertFalse("entry.text" in console.split("let payload: [String: Any] =")[-1])
+        self.includes(options,"n[.seenBefore", "n[.imageSize", "n[.noMovement", "n[.playable")
+
+    def test_M1_preview_resolution(self):
+        self.includes(tapes,"model.canCorrect", "model.changeInterpretation", "model.teach(clip,as:.thumbnail)")
+        self.includes(feed,"copy.previewURLs", "clip.allowsPlayback", "copy.creator = clip.creator")
+        self.includes(swift,"offerDirect(snapshot)", "start.recheck")
+
+    def test_M2_image_decoding(self):
+        images = section("private func loadImage(", "private func resolve(_ clip:")
+        self.includes(images, "image/gif", "image/webp", "image/jpeg", "UIImage(data:", "imageDecode", "imageSize", "imageAuth")
+        self.includes(feed,"config.httpShouldSetCookies = false", "config.httpCookieStorage = nil")
+
+    def test_M3_carousel(self):
+        self.includes(feed, "child.galleryID = clip.id", "child.child = n", "isExcluded(gallery[n])")
+        self.includes(tapes,"model.selectChild(", "clip.formatName", "clip.gallery")
+        self.includes(swift, "post:clip.postLink,child:clip.child")
+
+    def test_M4_immersive(self):
+        self.includes(tapes,"showFullScreen(true)", "model.hold(", "MagnificationGesture", "model.togglePlayback", "keepTimeline", "reduceMotion")
+        self.includes(swift,".accessibilityAction(.escape)", "peekAction", "holdAction")
+
+    def test_M5_seek(self):
+        self.includes(tapes, "model.beginScrub", "model.finishScrub","model.warmSeek")
+        self.includes(section("private struct PricoveryProgress", "private struct PricoveryPlayerSurface"),
+                      "seekableTimeRanges", "loadedTimeRanges", "cancelAllCGImageGeneration", ".onChange(of:dragging)")
+        self.includes(feed, "player.seek.ms", "resumeScrub = player.rate > 0", "self.players[id] === player")
+
+    def test_M6_details(self):
+        self.includes(tapes,".onTapGesture { panel = .details }","Full description","Open original website")
+        self.includes(options,"clip.caption","clip.creator","model.routeSummary(clip)", "clip.displayTopics")
+
+    def test_N1_navigation(self):
+        self.assertEqual(re.findall(r'\.tag\(AppTab\.(\w+)\)',swift), ['discover','explore','download','downloads','settings'])
+        self.includes(settings,'PricoveryPreferences()', 'ConsoleTabView(logStore:logs)')
+        self.assertFalse('Toggle("Prefer vertical' in swift)
+
+    def test_N2_controls(self):
+        self.includes(tapes, 'help:"Sources and priority"', 'help:"Search tags"', 'help:"Add website"', 'panel = .add',
+                      'bookmarkAction(clip)', 'more(clip)', 'model.block(clip,domain:false)', 'model.feedback(clip', 'showFullScreen(true)')
+        self.includes(tapes,'Menu("Correct this media"', 'Queue and media locations', 'Download media', 'ellipsis')
+
+    def test_N3_preview_only(self):
+        self.assertEqual(explore.count("GridItem("),2)
+        visible = section("private func tile(_ clip:", ".accessibilityLabel(")
+        self.assertIsNone(re.search(r'\b(Text|Label|Capsule)\(',visible))
+        self.includes(explore,"model.jump(clip.id)","item.displayTopics", "item.creator","PricoveryArtwork")
+        self.assertFalse("navigationTitle(" in explore or "URLSession" in explore)
+
+    def test_N4_feedback_scope(self):
+        self.includes(feed, "library.setLike", "avoid", "isExcluded(clip)", "skipLive", "func unblock", "filtersKey")
+        self.includes(options,"model.toggleLess(", "model.setSkipLive(", "model.unblock(",
+                      "model.directoryRule(", "model.blockDirectory(")
+        self.includes(feed, "percentEncodedPath", "directoryKeys", "directory.v1.", "self.exclusions")
+
+    def test_N5_topics(self):
+        self.includes(section("private struct PricoveryClip:", "private struct PricoveryRanker"),
+                      'word.contains("_")', 'tag != author', 'siteWords', 'default site keywords')
+        self.includes(feed,"PricoveryProfilePolicy.cleanLegacy", "clearLearnedInterests", "addInterest")
+
+    def test_L1_profile_switch(self):
+        switch = section("func selectProfile(", "func createProfile(")
+        self.assertLess(switch.index("resetFeed()"),switch.index("profileID = id"))
+        self.includes(switch,"exploreQuery =","exploreSearchOpen = false","readChoices()","loadExclusions()")
+        self.includes(feed,"artworkCache.removeAllObjects()", "owner == profileID, stamp == generation")
+        self.includes(library,".onChange(of:store.owner)","replay = nil")
+
+    def test_L2_history_and_lists(self):
+        history = library.split('if section == "History" {')[1].split('} else {')[0]
+        self.assertFalse(any(action in history for action in ('Button(', '.swipeActions', 'replay =')))
+        self.includes(library, 'store.place(', 'store.move(', 'store.remove(', 'store.collections.likes')
+        self.includes(downloads,'PricoveryBookmarkList()', 'SavedDownloadScanner.topLevelItems')
+
+    def test_L3_separate_replay(self):
+        self.includes(section("private struct PricoveryReplay:", "private struct ReplaySoundControl"),"PricoveryFeedModel()", "player.replay(entry)", "player.replay(entry,usePost:true)")
+        self.includes(tapes, "model.downloadURL(clip)", "onDownload(url.absoluteString)")
+        self.assertFalse("onDownload(clip.sourceURL)" in swift)
+        self.assertGreaterEqual(swift.count('options:.mappedIfSafe) == bytes'),2)
+        recovered=section("static func refreshedResource(", "func retrySavedResource(")
+        self.includes(recovered, "row.gallery", "stableKey == target", "child.url != entry.target")
+        self.includes(feed, "profileID == entry.owner", "owner?.useSession == true")
+
+
+    def test_L4_upgrade(self):
+        self.includes(swift, "var enabled: Bool? = nil", "enabled ?? true", "pricovery.profiles.v1", "Self.fingerprint(clip.id)")
+        self.includes(settings,"settingsRow(title:\"Console\"")
+        self.assertIn('"APP_BUILD": "10"',(root/"Palladium.xcodeproj/project.xcproj").read_text())
+        self.assertIn("APP_BUILD = 10;",(root/"Xcode26/project.pbxproj").read_text())

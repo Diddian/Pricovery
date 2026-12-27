@@ -31,11 +31,129 @@ Open a site using **Tapes → Sources → Browse and teach**. On a standard HTTP
 - A slow unselected candidate may yield once to a later item. Scrub previews use a bounded image cache. A brief dwell requests a seek on the paused item when the destination is outside its buffer. Gray shows reported loaded ranges. Timing, seek precision, sound and the number of warm items depend on the stream, device and network.
 - History keeps up to 1,500 recent items. Viewed posts are hidden for seven days by default, with Show seen available. A profile can clear history in Settings. No past likes or views are inferred during upgrade. A saved link can expire. An eligible saved video with a known post link gets one fallback attempt.
 
-### Verification before IPA testing
+## Build 10 verification
 
-Run `node scripts/test_portrait_scan.cjs` and `python3 -m unittest discover -s scripts/python_tests` for the portable checks. The scripted page fixtures cover popup inspection, ad and player outlines, stale targets, selector previews, redaction, lazy images, delayed video replacement and scrolling. These checks do not compile Swift.
+**Development candidate. Native acceptance remains open.** The reference is [d744993](https://github.com/Diddian/Pricovery/commit/d744993f5966f5c147ec60836b7ab15ba7df7a0c) on `discover`. Build 9 is the migration baseline. The objective is a single feed from user-chosen media URLs. A fetched item should become available while a different site is still resolving. A page is only opened by an explicit browser action. Websites can require interaction or expose no usable media. Extractor coverage alone cannot establish that a site supplies a feed.
 
-On a Mac with full Xcode 26.6 use `bash Xcode26/build.sh` from the committed checkout for an unsigned test IPA. The separate simulator probe includes profile isolation, session handling, stored methods and library checks. Verify on device with a real overlay, a sign-in, a recycled preview card, a photo carousel and six mixed sources. Check return from Library, a slow seek while paused, actual time to first frame, buffer depth and the exported diagnostic file. No speed or universal coverage claim follows from the fixtures alone.
+### Correct a result
+
+1. From Tapes open **More → Correct this media**. The first section identifies the detection route. **This is an ad** excludes this post for the current profile. Undo it under **Queue and media locations**. To hide a directory, choose **Exclude this path** from the item's Queue menu. Check the exact host and path before confirming. Only the host and a fingerprint of that path are saved. **Teach an ad layer** opens the site so the user can choose the layer and confirm a reversible website rule.
+2. **This is a thumbnail** follows an eligible item link in place. If there is no suitable link, select **Pick full link** on the website. Use **Teach full links** for the repeating layout. Preview the match count, confirm the highlighted target, then use **Add media**. Session permission remains separate. Ambiguous matches must never substitute an unrelated post under the user's finger.
+3. **This is a photo** keeps the available still. A real short clip can remain a video. A short duration by itself does not identify a preview or an ad. **Source diagnostics** separates denied images, wrong type, size and decode errors.
+
+### Evidence and acceptance
+
+All 32 IDs in the approved proposal have a matching check in `scripts/python_tests/test_build10_connections.py`. Those checks read the actual source and cover connections between components. They do not execute Swift. The latest design takes precedence for N3. The grid shows previews only, with no visible titles, subtitles, source labels or format badges on tiles.
+
+- The original suites passed 26 Python tests and 13 JavaScript groups. Running the expanded Python suite on an isolated copy of the reference produced 26 failures and 3 errors out of 69. This includes changed code contracts, so these are not 29 separate user-visible bugs. The candidate passed **69/69** including 48 source checks and 21 Python behavior tests. The embedded scanner and privacy scripts passed **19/19** fixture groups. The Linux ICU check passed 11 address examples. Shell syntax, Swift delimiter checks and the disposable Xcode project conversion passed. Swift compilation remains unverified.
+- Malformed optional thumbnail data formerly terminated a complete batch. Dimensions now reject booleans and out-of-range values before Swift decoding. Three playlist entries that shared a parent URL previously collapsed into the parent. Now the three individual links survive. The full extraction entry point with a synthetic downloader returned 600 distinct posts across 24 pages from six fixture hosts. Every host retained 100 posts and 10 live flags. This verifies extraction and pagination data, not the native mixer.
+- A single reused video element previously triggered seven URL parses, four ad checks and two image queries. The same fixture now needs two, one and one. Changing the resource in that element returns the new item. A full-size image link skips the previous 350 + 550 ms scheduled rechecks when no ambiguous visual remains. This is a timer budget, not measured display latency. Pending posters still get a second pass. A full-video attribute now survives Full links mode while a known hover teaser stays out.
+- The active Swift state owner is `PricoveryFeedModel`. The pager, Explore and Queue read the same catalog. The scan owns its DOM cache for one synchronous read. The profile owns activity, sessions, feed state, likes and history. Only a constrained host/layout rule is reusable across profiles. Per-site task identity prevents stale completion from retiring another site's task. Queue validation, continuation and the single Python interpreter have separate lifetimes. One extra direct item can compete after 220 ms when capacity allows. Low Power Mode turns this off. Playback and explicit selection take priority.
+- The bounded review covered the touched Swift view/model, Python discovery helper, simulator harness, tests, benchmarks and this ledger. The manual trace found a global refill bottleneck, a lock held through WebKit fallback, missing playlist identity, repeated metadata work and destructive resets during single-site teaching. The patch addresses these paths. Remaining risks include the large view/model file, main-thread storage and readback, concurrent cancellation, real website behavior, artwork isolation and device memory. No native trace, visual review or automated architecture report was available here.
+
+Each lane has four mandatory cases worth 25 points each. A blocked case earns zero. The acceptance minimum is 90 with no mandatory case outstanding. These scores describe evidence coverage, not implementation progress.
+
+| Lane | Case 1 | Case 2 | Case 3 | Case 4 | Result |
+|---|---|---|---|---|---|
+| Discovery | Pass · ordered scans, ads and recycled slots | Pass · photo decision, full links, popups and JS gallery exclusions | Pass · extraction, metadata and stream safety | Blocked · six real WebKit sources and sessions | 75/100, open |
+| Efficiency | Pass · paired scanner timing and output | Pass · paired format selection and output | Blocked · redundant work covered, cross-profile native cache test outstanding | Blocked · iPhone latency, buffers, seek, scroll and 1,000× target | 50/100, open |
+| App coherence | Blocked · source connections pass, redraw unverified | Pass · fixture redaction, preview, stale selection and host guards | Blocked · simulator playback, fair ordering, persistence and isolation | Blocked · device upgrade, VoiceOver and control paths | 25/100, open |
+
+### Paired timings
+
+Linux x86_64, Node 24.24.0 and Python 3.12.16. Three independent runs per workload. Each run alternated baseline and candidate, discarded nine warmups and kept 51 samples per revision. Values below are medians of the three run medians and three run p95s, in milliseconds. Speed is the ratio of medians. Each JS run checks the same ordered media signature and stable per-version JSON. The Python harness checks the entire ordered format result. Cold clears the URL parser cache before a trial. Reuse leaves it in place. Workloads use synthetic input with no live network. The photo scan retains its 300-image inspection limit and all scans return at most 40 rows.
+
+| Workload | Input | Median before → after | p95 before → after | Speed |
+|---|---:|---:|---:|---:|
+| Mixed scan | 60 | 0.670 → 0.383 | 1.490 → 1.065 | 1.75× |
+| Mixed scan | 240 | 1.930 → 1.089 | 3.456 → 2.323 | 1.77× |
+| Mixed scan | 600 | 4.959 → 2.609 | 9.416 → 6.990 | 1.90× |
+| Photo scan | 60 | 0.191 → 0.133 | 0.434 → 0.311 | 1.44× |
+| Photo scan | 240 | 0.609 → 0.360 | 1.298 → 0.707 | 1.69× |
+| Photo scan | 600 | 0.941 → 0.579 | 2.504 → 1.574 | 1.63× |
+| Formats, cold | 60 | 0.1542 → 0.0485 | 0.3201 → 0.0861 | 3.18× |
+| Formats, cold | 240 | 0.7201 → 0.2159 | 1.2215 → 0.4632 | 3.34× |
+| Formats, cold | 600 | 1.8362 → 0.5756 | 2.5264 → 1.1541 | 3.19× |
+| Formats, reuse | 60 | 0.0517 → 0.0273 | 0.1509 → 0.0738 | 1.89× |
+| Formats, reuse | 240 | 0.7029 → 0.1744 | 1.2151 → 0.3204 | 4.03× |
+| Formats, reuse | 600 | 1.8061 → 0.5460 | 5.2956 → 1.0219 | 3.31× |
+
+These are offline component timings. They exclude parsing live site HTML, rendering WebKit, network requests, SwiftUI layout, decoding media, thermal limits, power usage and real playback. No end-to-end speedup or 1,000× result has been established.
+
+### Trace of the 32 proposal items
+
+Every row passed its source check. Numbers refer to `Palladium/Views/ContentView.swift` in this patch unless another file is named. The final column is required before accepting the feature. An offline fixture does not establish a successful interaction on a device.
+
+| ID | Connection reviewed | Remaining functional check or gap |
+|---|---|---|
+| Q1 | 1222, 1506, 3060 and `ytdlp.py` 1248 separate post identity, children and streams. Reused-slot fixtures pass. | Revisit an old post after a real site recycles its player. Check rotated addresses. |
+| Q2 | 1452, 3963, 6664 share admitted and pending items across Tapes and Queue. | Swipe past loading and failed items. Check only one player is audible. |
+| Q3 | 1484, 1691, 2423, 3229 protect jumps, hold the dragged order and let a ready alternative advance. | Stall the head, jump to it explicitly, retry and interrupt a swipe. Check cooldown and no displaced selection. |
+| Q4 | 2039, 2070, 2909, 2957 cap initial scans at three and continuations at two, with one Python owner. | Run six websites including one blocked site. A rotated browser can reopen its listing. An arbitrary remote scroll cursor cannot always be restored. |
+| Q5 | 1626, 2310, 2423 weight sites and topics and reserve every fourth ranked slot. | Verify all six equally ready sources appear within 12 automatic choices and record actual admission order under delays. A ranking slot cannot guarantee a ready item. |
+| Q6 | 1129, 2364, 2495 sample real buffers and exclude stalls and seeks from watch time. | Prove five contiguous seconds or the remainder for six upcoming items and a 30-second request after 2.5 seconds of real playback. Measure low-power memory and data use. |
+| Q7 | 1475, 3060, 6816 connect pull-to-refresh, seven-day suppression, history indexes and Show seen. | Cold launch, refresh, replay and clear history. Verify preloads never mark items viewed. |
+| Q8 | 1348, 1490, 2660, 6554 report queue, website and image failures. | Trigger every end state, empty queue, cancelled seek and rotation. Verify the recovery action always works. |
+| Q9 | 2235, 3178, 3558, 7062 cover late callbacks, paused state, search and isolated replay. | Visit every tab, sheet and browser. Confirm exact return position, query, audio and focus. |
+| S1 | 1459, 2333, 2349, 6516 connect insertion, ordering, enable, delete and Undo. | Disable a source mid-scan. Verify remaining playback context and ordering. Source order controls launch order. Equal-weight mixer ties are randomized. |
+| S2 | Startup uses explicit default, last chosen profile or a single populated legacy profile. No seeded site. | Try fresh, legacy, missing and all-disabled configurations on cold launch. |
+| S3 | 2850, 4539, 4552 separate a profile's listing and permissions from constrained layout rules. | Confirm two accounts can reuse a method without sharing history, hidden layers, session permission or private URL data. |
+| S4 | 5935, 5965, 5986 preview matches and reject stale or empty replacements. The inspector compares observations. | Teach multiple real cards and test a third after restart. A matching selector alone cannot prove the desired post. Arbitrary multi-step click sequences are outside this method. |
+| S5 | 1584, 3106, 5240, 5418 preserve other posts and use bounded scrolling. Ad gaps and lazy rows pass fixtures. | Verify a real nested list, late insert, recycled slot, next page and anonymous restart. |
+| S6 | 4614, 5935, 5986 connect target outline, layer, parent, temporary hide, confirmation and Undo. | Check hit boxes while zoomed or scrolled. A protected form or opaque cross-origin frame remains interactive. |
+| S7 | 4420, 4571, 4791, 5645 inspect already exposed resources separately from login and verification. | Check inspection off and on with actual consent, sign-in and verification. Verify no acceptance or submission occurs. |
+| S8 | 6554 and `ConsoleTabView.swift` 176 record numeric events, reasons, source summaries, seek and buffer timing. | Inspect the actual exported file for sensitive strings, false successes and omitted failure reasons. |
+| M1 | 1533, 1584, 3861, 4833, 5172 handle poster swaps, preview rejection and in-place correction. | Check a genuine short, manual full link, delayed autoplay, no-match and two conflicting matches. |
+| M2 | 3353, 4833, 6242 recognize and decode images. Offline mixed image fixtures pass. | Check animation, lazy WebP, wrong MIME, 401/403, oversized files and decode failure on hardware. |
+| M3 | 1506, 2747, 5377 preserve post identity and filter all known gallery children. | Swipe across mixed children, bookmark one, rotate its URL and confirm replay and download use that exact child. |
+| M4 | 2451, 3643, 3963 and the native surface route taps, holds, pinch, rotation and full screen. | Check gesture priority, cancelled touches, Reduce Motion, VoiceOver and fit reset. |
+| M5 | 2637, 2660, 4150 connect seek warming, preview, buffered ranges and pause restoration. | Check rapid scrubs, interrupted seek, delay feedback and unseekable live content. The new seek time records completion of the seek, not first rendered frame. |
+| M6 | 3861, 6375, 6581 connect captions, creator, tags, evidence, help and original link. | Test long and missing text, large type, accessibility labels and explicit browser return. |
+| N1 | Tab tags at 338–496 and `SettingsTabView.swift` 187–194 give five tabs and a nested Console. | Check tab bar clearance, keyboard, timeline, rotation and navigation state. |
+| N2 | 3768 and 3861 put source controls and search above the feed and common actions beside it. | Check the five rail buttons, one-tap bookmark, corrections, audio and download handoff. |
+| N3 | 3558 renders two columns of previews with local search and accessible descriptions. | Check no headings or metadata over populated tiles, query/scroll restoration and the tapped target in Tapes. |
+| N4 | 1431, 1437, 1931, 2310 connect local likes, reduced suggestions, live filtering, post, directory and host exclusions. | Test Undo, profile boundaries and CDN token rotation. Verify the confirmed directory excludes descendants but allows similarly named paths and unrelated hosts. The picker offers an existing directory up to five levels deep. |
+| N5 | 1065, 1272, 1285, 6284 separate site fragments, creator handles and explicit interests. | Verify imported weights, manual tags, captions and accented or mixed-language handles. |
+| L1 | 2210, 2235, 6722 clear active work, artwork, search and indexes by profile. | Switch accounts during video, artwork and DOM work. Confirm no old callback paints or plays. |
+| L2 | 6722, 6948 and `SavedDownloadsTabView.swift` 21 separate lists, playlists, read-only History and Downloads. | Verify file readback, reorder, remove, error recovery and preservation of old files on a disposable install. |
+| L3 | 2747, 2778, 3861, 7062 separate saved identity, selected stream and replay. | Test expiry. A renewed gallery URL must match the saved resource after removing known volatile tokens. If no stable match exists, show a retry instead of a neighbor. |
+| L4 | 966, 6406, 6881 and both project formats preserve optional source fields and Build 10 identity. | Run an actual Build 9 upgrade and check old bookmarks, settings, session choices, source order, localization and empty states. |
+
+### Reproduce and finish verification
+
+From a disposable checkout of this commit with the reference available locally, run the portable suite and benchmarks. Each line of benchmark JSON contains a pair of [median, p95] values per version in baseline-first order.
+
+```sh
+set -e
+base=d744993f5966f5c147ec60836b7ab15ba7df7a0c
+python3 -m unittest discover -s scripts/python_tests
+node scripts/test_portrait_scan.cjs
+for round in 1 2 3
+do
+  node scripts/bench_scan.cjs "$base"
+  python3 scripts/bench_variants.py "$base"
+done
+```
+
+The native checks require a Mac with full Xcode 26.6 for this adapter, an installed iPhone simulator runtime and the repository dependencies. The isolated simulator harness uses a fresh bundle ID for each run and removes only its own probe on exit. Its loopback server and extraction doubles cannot certify actual website access. Run in order and stop at the first failed command.
+
+```sh
+set -e
+python3 scripts/test_short_routes.py
+python3 scripts/test_diagnostics.py
+python3 scripts/feed_test/run.py
+bash Xcode26/build.sh
+```
+
+A successful final command copies an unsigned test IPA to the Mac's Downloads folder. No workflow or release is needed. The macOS commands were not executed here. The paired device test must use the same iPhone, network conditions, media and account fixtures across revisions. Record cold and warm first-frame times, next-swipe waits, stutters, six individual buffer depths, seek-to-render times, timeouts, memory and bytes transferred. Report median and p95 plus failures. Do not equate media preparation with first frame.
+
+1. Install over disposable Build 9 data. Repeat cold launch and switch profiles during active work.
+2. Run six equally ready sources, then make one slow, one gated, one duplicated and one delayed. Record the first twelve shown and the reason for each skip.
+3. Teach a repeating listing. Cross an irregular ad gap and a delayed page. Restart, retry and verify continuation with and without session permission.
+4. Check a hover teaser, real short, late video, photo, GIF, WebP, carousel and live item. Correct an ad and thumbnail from the feed, then reopen the same post.
+5. Interrupt a seek, swipe through failure, jump from Queue, hold both edges and center, rotate, pinch and navigate every sheet. Check only one player speaks.
+6. Verify topic hygiene, negative feedback, viewed suppression and read-only history. Test both profiles, replay, folders and the specific download URL.
+7. Verify prompt interaction and the redacted JSON. Record the commit and build ID. If any gate fails, retain evidence and return to the reference checkout using a separate worktree. Keep real profiles and downloads out of rollback testing.
 
 ## Earlier build notes
 

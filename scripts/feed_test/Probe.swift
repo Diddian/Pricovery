@@ -298,6 +298,119 @@ struct FeedProbe: App {
         precondition(model.reactions[live.id] == nil)
         model.clearLearnedInterests()
         precondition(model.activeProfile.learnedTags.isEmpty)
+        model.setEnabled(false)
+        checkOrderAndCorrections()
+        if !ProcessInfo.processInfo.isLowPowerModeEnabled {
+            model.createProfile("Held head")
+            let slow = clip("held.mp4"), photo = clip("ready.png","image")
+            model.setEnabled(true)
+            model.append([slow,photo])
+            await expect("ready photo passes blocked video without losing it", seconds:5) {
+                model.selected == photo.id && model.images[photo.id] != nil &&
+                model.pages.contains(where:{ $0.id == slow.id }) &&
+                Diagnostics.events.contains(where:{ $0.0 == "queue.readyFirst" })
+            }
+            model.setEnabled(false)
+        } else {
+            finish("BLOCKED ready-first check requires Low Power Mode off")
+            return
+        }
         finish("PASS")
+    }
+
+    private func checkOrderAndCorrections() {
+        // Keep playback off. These six synthetic hosts must never be requested.
+        model.createProfile("Six local queues")
+        let sites = (0..<6).map { URL(string:"https://site\($0).example/feed")! }
+        let groups: [[PricoveryClip]] = sites.map { site in
+            model.addSource(site)
+            return (0..<12).map { index in
+                PricoveryClip(url:site.appendingPathComponent(String(index)+".mp4").absoluteString,
+                               title:"Science",thumbnail:nil,kind:"directVideo",accountSource:site.absoluteString)
+            }
+        }
+        for group in groups { model.append(group) }
+        precondition(model.pages.count == 72)
+        precondition(Set(model.pages.prefix(12).compactMap(\.accountSource)) == Set(sites.map(\.absoluteString)))
+        let target = groups[5][10]
+        model.jump(target.id)
+        precondition(model.selected == target.id)
+        let first = model.activeProfile.sources[0]
+        model.setSourceEnabled(false,source:first)
+        model.append(groups.flatMap { $0 })
+        precondition(model.pages.count == 60 && !model.pages.contains(where:{ $0.accountSource == first.url }))
+        print("PASS six-source pending order, exact jump, disabled site")
+        model.createProfile("Correction")
+        var image = PricoveryClip(url:"https://cdn.example/cover.jpg?token=one", title:"Default site keywords @evil_and_based",
+                                   thumbnail:nil,kind:"image",accountSource:"https://site.example/feed",
+                                   tags:["default site keywords","@evil_and_based","evil_and_based","science"])
+        image.creator = "evil_and_based"
+        image.postLink = "https://site.example/posts/42"
+        image.caption = "Source description"
+        precondition(image.interestTags == ["science"])
+        precondition(model.canCorrect(image,photo:false))
+        var foreign = image
+        foreign.postLink = "https://unrelated.example/posts/42"
+        precondition(!model.canCorrect(foreign,photo:false))
+        model.append([image])
+        model.jump(image.id)
+        model.changeInterpretation(image,photo:false)
+        guard let full = model.pages.first else { preconditionFailure("lost corrected post") }
+        precondition(full.id == image.id && full.url == image.postLink && full.linkedVideo == true)
+        precondition(full.creator == image.creator && full.caption == image.caption)
+        precondition(full.previewURLs?.contains(image.url) == true)
+        model.block(full,domain:false)
+        var another = PricoveryClip(url:"https://cdn.example/other.mp4?token=two",title:"Rotated stream",
+                                    thumbnail:nil,kind:"directVideo",postLink:image.postLink)
+        model.append([another])
+        precondition(model.pages.isEmpty)
+        another.postLink = "https://site.example/posts/43"
+        model.append([another])
+        precondition(model.pages.count == 1)
+        let owner = model.profileID
+        model.createProfile("Other accounts")
+        model.append([image])
+        precondition(model.pages.count == 1 && model.exclusions.isEmpty)
+        model.selectProfile(owner)
+        model.append([image])
+        precondition(model.pages.isEmpty && model.exclusions.count == 1)
+        print("PASS creator hygiene, correction identity, ad exclusion across stream changes and profiles")
+        let expiry = PricoveryBookmarks.Entry(id:"saved",owner:owner,title:"Carousel",target:image.url,
+            kind:"image",sourceKey:nil,linked:false,saved:Date(),post:image.postLink,child:1)
+        let other = PricoveryClip(url:"https://cdn.example/other.jpg",title:"Other",thumbnail:nil,kind:"image")
+        let same = PricoveryClip(url:"https://cdn.example/cover.jpg?token=two",title:"Saved",thumbnail:nil,kind:"image")
+        var reordered = other
+        reordered.gallery = [same,other]
+        precondition(PricoveryFeedModel.refreshedResource(expiry,in:[reordered])?.url == same.url)
+        precondition(PricoveryFeedModel.refreshedResource(expiry,in:[other]) == nil)
+        print("PASS expired carousel resource uses stable match, never a neighbor at the previous index")
+
+        model.createProfile("One source")
+        let page = URL(string:"https://site.example/feed")!
+        model.addSource(page)
+        var still = image
+        still.postLink = nil
+        var waiting = other
+        waiting.accountSource = page.absoluteString
+        model.clips = [still]
+        model.append([waiting])
+        model.jump(still.id)
+        let resolved = PricoveryClip(url:"https://site.example/posts/42",title:"Test",thumbnail:nil,
+            taught:true,linkedVideo:true,previewURLs:[still.url])
+        model.teach(still,as:.thumbnail)
+        model.appendBrowserLinks(BrowserBatch(page:page,links:[resolved],profile:model.profileID,live:nil))
+        precondition(model.pages.count == 2 && model.selected == still.id)
+        precondition(model.pages.contains(where:{ $0.id == still.id && $0.url == resolved.url }))
+        precondition(model.pages.contains(where:{ $0.id == waiting.id && $0.url == waiting.url }))
+        print("PASS a confirmed full link preserves the visible slot and unrelated posts")
+        guard let rule = model.directoryRule(resolved) else { preconditionFailure("missing path choice") }
+        model.blockDirectory(rule)
+        precondition(model.excluded(URL(string:"https://site.example/posts/section/99?token=changed")!))
+        precondition(!model.excluded(URL(string:"https://site.example/posts-old/99")!))
+        precondition(!model.excluded(URL(string:"https://unrelated.example/posts/99")!))
+        precondition(!rule.exclusion.id.contains("posts"))
+        model.unblock(rule.exclusion)
+        precondition(!model.excluded(URL(string:resolved.url)!))
+        print("PASS path boundary, descendant matching, host isolation and Undo")
     }
 }

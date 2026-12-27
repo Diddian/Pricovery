@@ -1,6 +1,6 @@
 """Run an isolated iOS feed model against local HTTP media with byte ranges."""
 from pathlib import Path
-import base64, sys, json, platform, plistlib, re, subprocess, tempfile, threading, time
+import base64, sys, json, platform, plistlib, re, subprocess, tempfile, threading, time, uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 here = Path(__file__).resolve().parent
@@ -12,6 +12,8 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         self.serve(True)
     def serve(self, body):
+        if self.path == '/held.mp4':
+            time.sleep(3)
         if self.path == '/slow.mp4':
             time.sleep(1)
         key = self.path.rsplit('.',1)[-1]
@@ -52,7 +54,8 @@ def run():
         app = Path(folder)/'FeedProbe.app'
         app.mkdir()
         cmd(sys.executable, str(here.parent / "pricovery_filters.py"), str(app/"PricoveryFilters"), "--fixture")
-        bundle = 'org.pricovery.qa.feedprobe'
+        # A previous simulator run must never provide startup or website data.
+        bundle = 'org.pricovery.qa.feedprobe.b' + uuid.uuid4().hex
         (app/'Info.plist').write_bytes(plistlib.dumps(dict(CFBundleIdentifier=bundle,CFBundleName='FeedProbe',
             CFBundleExecutable='FeedProbe',CFBundlePackageType='APPL',CFBundleVersion='1',CFBundleShortVersionString='1.0',
             UILaunchScreen={},MinimumOSVersion='17.0',NSAppTransportSecurity={'NSAllowsLocalNetworking':True})))
@@ -64,17 +67,20 @@ def run():
         cmd('codesign','--force','--sign','-',str(app))
         cmd(*sim,'bootstatus',device,'-b')
         cmd(*sim,'install',device,str(app))
-        home = Path(cmd(*sim,'get_app_container',device,bundle,'data'))
-        verdict = home/'Documents/verdict'
-        verdict.unlink(missing_ok=True)
-        cmd(*sim,'launch','--stdout='+str(home/'Documents/log'),device,bundle)
-        for _ in range(150):
-            if verdict.exists(): break
-            time.sleep(1)
-        log = home/'Documents/log'
-        if log.exists(): print(log.read_text()[-4000:])
-        if not verdict.exists(): raise RuntimeError("Probe stopped without a verdict")
-        print(verdict.read_text())
-        if verdict.read_text() != 'PASS': raise RuntimeError("Device model gate failed")
+        try:
+            home = Path(cmd(*sim,'get_app_container',device,bundle,'data'))
+            verdict = home/'Documents/verdict'
+            verdict.unlink(missing_ok=True)
+            cmd(*sim,'launch','--stdout='+str(home/'Documents/log'),device,bundle)
+            for _ in range(150):
+                if verdict.exists(): break
+                time.sleep(1)
+            log = home/'Documents/log'
+            if log.exists(): print(log.read_text()[-4000:])
+            if not verdict.exists(): raise RuntimeError("Probe stopped without a verdict")
+            print(verdict.read_text())
+            if verdict.read_text() != 'PASS': raise RuntimeError("Device model gate failed")
+        finally:
+            cmd(*sim,'uninstall',device,bundle)
 if __name__ == '__main__':
     run()

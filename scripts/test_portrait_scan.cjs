@@ -344,3 +344,90 @@ setTimeout(()=>{assert.equal(ad.display,'none'); console.log("PASS selector gene
   delete globalThis.__pricoveryMedia;
   console.log('PASS saved rule preserved during preview, two independent examples and wrong-origin refusal.');
 }
+
+// Expensive URL work must be local to a single DOM snapshot. The feed can
+// reuse exactly the same video element for a new post after a swipe.
+{
+  let parses=0,photos=0,adChecks=0;
+  class MeasuredURL extends URL { constructor(...args){ super(...args); parses++; } }
+  const measure=new Function("document","location","URL","return "+body.trim());
+  const clip={...video(720,1280),localName:'video',src:'https://cdn.example/720.mp4',
+    closest:q=>{if(q.includes('data-ad-slot'))adChecks++;return null}};
+  const page=doc();
+  page.querySelectorAll=q=>{if(q==='img')photos++;return q==='video,img,source,a[href]'||q==='video'?[clip]:[]};
+  const once=()=>JSON.parse(measure(page,{href:'https://video.example/'},MeasuredURL));
+  assert.equal(once().items[0].url,clip.src);
+  assert.deepEqual({photos,adChecks,parses},{photos:1,adChecks:1,parses:2});
+  clip.currentSrc=clip.src='https://cdn.example/second.mp4';
+  assert.equal(once().items[0].url,clip.src);
+  console.log('PASS one image query, one ad lookup and two URL parses, no stale result after slot reuse.');
+}
+{
+  const d=doc(),a=anchor('/originals/42.webp');
+  const img={...picture('/small.jpg',720,1000),closest:q=>q==='a[href]'?a:null};
+  d.querySelectorAll=q=>q==='img'?[img]:[];
+  const result=()=>JSON.parse(scan(d,{href:'https://video.example/'}));
+  assert.equal(result().items[0].url,a.href);
+  assert.equal(result().needsVisualCheck,false);
+  img.closest=()=>null;
+  assert.equal(result().needsVisualCheck,true);
+  img.closest=q=>q.includes('video-poster')?{}:null;
+  assert.equal(result().needsVisualCheck,true);
+  assert.equal(result().items.length,0);
+  img.getAttribute=k=>k==='data-video-src'?'/full.mp4':null;
+  assert.equal(result().needsVisualCheck,false);
+  assert.equal(result().items[0].url,'https://video.example/full.mp4');
+  console.log('PASS full photo skips settle, ambiguous poster waits, newly exposed full video replaces it.');
+}
+{
+  const parent={querySelector:q=>q.includes('author')?{textContent:'@evil_and_based'}:q.includes('description')?{textContent:'full caption'}:null};
+  const card=anchor('/watch/22');
+  const teaser={...video(480,720),localName:'video',currentSrc:'/hover/22.mp4',
+      closest:q=>q==='a[href]'?card:q.startsWith('article,')?parent:q.includes('data-live')?{}:null};
+  const item=run([card],[teaser]).items[0];
+  assert.deepEqual([item.url,item.creator,item.caption,item.live], [card.href,'@evil_and_based','full caption',true]);
+  assert.deepEqual(item.previewURLs,['https://video.example/hover/22.mp4']);
+  console.log('PASS card-level creator, live flag and caption survive full-link resolution.');
+}
+{
+  const page=doc(), group={}, parent={};
+  const children=[1,2,3].map(i=>({...picture('/child'+i+'.jpg',720,1100),
+    closest:q=>q.includes('aria-roledescription')?group:q.startsWith('article,')?parent:null}));
+  page.querySelectorAll=q=>q==='img'?children:[];
+  const items=rendered(page);
+  assert.equal(items.length,1);
+  assert.equal(items[0].gallery.length,3);
+  const mark=source.split('private func remember(_ items:')[1].split('"""')[1];
+  assert.match(source.split('private func remember(_ items:')[1].split('"""')[0],/clip\.gallery/);
+  const remember=new Function('ids',mark);
+  remember(items.flatMap(item=>[item.url,...item.gallery.map(x=>x.url)]));
+  assert.equal(rendered(page).length,0);
+  delete globalThis.__pricoveryExclude;
+  console.log('PASS all children of one gallery stay seen across repeat scans.');
+}
+
+{
+  const page=doc();
+  const tile={...picture('/cover.jpg',500,750),getAttribute:q=>q==='data-video-src'?'/full/movie.mp4':null};
+  page.querySelectorAll=q=>q==='img'||q==='.tile'?[tile]:[];
+  globalThis.__pricoveryMedia='.tile';
+  globalThis.__pricoveryMode='linked';
+  const read=()=>rendered(page);
+  assert.deepEqual(read().map(m=>[m.url,m.kind,m.taught]),[['https://art.example/full/movie.mp4','directVideo',true]]);
+  tile.getAttribute=q=>q==='data-video-src'?'/hover/teaser.mp4':null;
+  assert.equal(read().length,0);
+  delete globalThis.__pricoveryMedia;
+  delete globalThis.__pricoveryMode;
+  console.log('PASS taught full source survives Full links mode without accepting hover paths.');
+}
+{
+  const a=anchor('/watch/86','Film');
+  const ad={...video(720,1280),localName:'video',currentSrc:'https://video.example/ad-video.mp4',
+    closest:q=>q.includes('data-ad-slot')?{}:null};
+  const page=doc([a],[ad]);
+  const query=page.querySelectorAll;
+  page.querySelectorAll=q=>q==='video,img,source,a[href]'?[a,ad]:query(q);
+  page.querySelector=q=>q==='meta[property="og:video"]'?{content:ad.currentSrc}:null;
+  assert.deepEqual(rendered(page,'https://video.example/feed').map(m=>m.url),[a.href]);
+  console.log('PASS a known ad cannot re-enter through Open Graph fallback.');
+}
