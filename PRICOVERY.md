@@ -12,6 +12,19 @@ This is the product contract, implementation map and acceptance ledger for Tapes
 6. Keep local preferences independent of remote likes. Longer-term work includes site-specific opt-in reactions, richer interest-driven retrieval and optional local article summarization. These require separate capability checks and acceptance. No implicit posting or location sharing.
 7. Console exports one local JSON session with numeric events. Never include URLs, credentials, titles, raw logs or profile names. Sharing remains manual.
 
+## Build 10 · Hide Distracting Items
+
+In the browser, tap the **crossed-out eye** beside Back or choose **Hide Distracting Items** in the shield menu. Tap the cover you see. Slide toward **Parent** if the outline encloses only an icon. Tap **Hide**. The cover disappears, the picker stays open and the next element at that point is selected. Repeat until you see the media. **Undo** puts the most recent layer back. **Done** keeps temporary changes on this document. **Show Hidden Items** in the shield menu restores them together without reloading.
+
+- **Use media** takes the selected element into teaching. Check the match count and confirm with the checkmark. **Add media** sends matches to Tapes.
+- **Media list** shows resources the browser has already seen. Use it when the player has no reusable location or is painted on a canvas.
+- **Always hide an element** in the shield saves a rule for this site and profile. The quick picker has its own temporary undo stack and never creates a permanent rule.
+
+The quick picker keeps references inside the current page. It can hide a whole iframe and ordinary overlays regardless of their size, depth, media type or pointer behavior. The browser controls access inside other origins and closed components. A local display change does not sign in, submit anything, satisfy a site check or decrypt media.
+
+The regression case failed on f8495ec. Run `node scripts/test_portrait_scan.cjs` to check two opaque layers, selection of the revealed video, undo, stale references and a 44-level layout. The simulator fixture in `scripts/feed_test/Probe.swift` exercises the same JavaScript in WebKit. Confirm the toolbar, rotation and gesture behavior on the phone as well.
+
+
 ## Build 10 follow-up · Reel discovery and Media inspector
 
 This development patch keeps the Build 10 number. Compare the source revision with [31a9de5](https://github.com/Diddian/Pricovery/commit/31a9de59d2d1b08234bf7272cbe8532dad627f45) before installing. The historical line numbers and results in the verification section below refer to that revision.

@@ -4725,13 +4725,93 @@ return JSON.stringify(list);
   return status;
 })()
 """#
+    static let visualPicker = #"""
+// Visual selection is a document-local operation. Nothing here saves a site
+// rule or needs a recognized element, a media URL or a serializable CSS path.
+if(location.origin!==origin)return '';
+const state=globalThis.__pricoveryVisual??={stack:[],active:new Map(),seq:0};
+const vv=window.visualViewport;
+const w=vv?.width||innerWidth,h=vv?.height||innerHeight;
+const dx=vv?.offsetLeft||0,dy=vv?.offsetTop||0;
+const x=px*w+dx,y=py*h+dy;
+function rect(node){
+  const r=node.getBoundingClientRect();
+  const x1=Math.max(0,r.left-dx),y1=Math.max(0,r.top-dy);
+  const x2=Math.min(w,r.left-dx+r.width),y2=Math.min(h,r.top-dy+r.height);
+  if(x2<=x1||y2<=y1)return null;
+  return {x:x1/w,y:y1/h,width:(x2-x1)/w,height:(y2-y1)/h};
+}
+function atPoint(){
+  // Check paint order with pointer-transparent covers included. Leave
+  // all original pointer behavior intact before returning control.
+  let temp,hit;
+  try{
+    if(document.head && document.createElement){
+      temp=document.createElement('style');
+      temp.textContent='body *{pointer-events:auto!important}';
+      document.head.appendChild(temp);
+    }
+    hit=document.elementFromPoint(x,y);
+    const visited=new Set();
+    while(hit?.shadowRoot?.elementFromPoint && !visited.has(hit)){
+      visited.add(hit);
+      const deep=hit.shadowRoot.elementFromPoint(x,y);
+      if(!deep || deep===hit)break;
+      hit=deep;
+    }
+  }finally{temp?.remove();}
+  return hit;
+}
+function ancestors(){
+  const nodes=[];
+  for(let n=atPoint(); n && n!==document.body && n!==document.documentElement; n=n.parentElement||n.getRootNode?.().host){
+    if(n.style && n.getBoundingClientRect)nodes.push(n);
+  }
+  return nodes;
+}
+const old=state.active.get(selection);
+state.active.clear();
+let changed=false;
+if(command==='hide'){
+  const node=old?.node.deref();
+  if(node?.isConnected && old.page===location.href && ancestors().includes(node)){
+    const r=rect(node);
+    if(r && ['x','y','width','height'].every(k=>Math.abs(r[k]-old.frame[k])<.015)){
+      const style=node.style;
+      const saved={node:old.node,value:style.getPropertyValue('display'),priority:style.getPropertyPriority('display')};
+      style.setProperty('display','none','important');
+      if(style.getPropertyValue('display')==='none'){state.stack.push(saved);changed=true;}
+    }
+  }
+}else if(command==='undo'||command==='restore'){
+  while(state.stack.length){
+    const previous=state.stack.pop(),style=previous.node.deref()?.style;
+    if(!style || style.getPropertyValue('display')!=='none'||style.getPropertyPriority('display')!=='important')continue;
+    if(previous.value)style.setProperty('display',previous.value,previous.priority);
+    else style.removeProperty('display');
+    changed=true;
+    if(command==='undo')break;
+  }
+}
+const boxes=[];
+if(command==='pick'||command==='hide'){
+  for(const node of ancestors()){
+    const frame=rect(node);
+    if(!frame)continue;
+    const selector=String(++state.seq);
+    state.active.set(selector,{node:new WeakRef(node),frame,page:location.href,source:node.currentSrc||node.src||node.href||''});
+    boxes.push({selector,tag:String(node.localName).slice(0,32),...frame});
+  }
+}
+return JSON.stringify({boxes,count:state.stack.length,changed});
+"""#
     static let picker = #"""
 const vv=window.visualViewport;
 const x=px*(vv?.width||innerWidth)+(vv?.offsetLeft||0),y=py*(vv?.height||innerHeight)+(vv?.offsetTop||0);
 const layers=Array.from(document.elementsFromPoint?.(x,y)||[]).filter(n=>n!==document.body&&n!==document.documentElement);
 // elementsFromPoint omits pointer-events:none. Recover overlapping media
 // and their wrappers only on a user tap. Include offscreen rows via Inspector.
-if(typeof evidenceIndex!=='number'||evidenceIndex<0){
+if((typeof visualID!=='string'||!visualID) && (typeof evidenceIndex!=='number'||evidenceIndex<0)){
   if(document.head && document.createElement){
     const style=document.createElement('style');
     try{
@@ -4757,16 +4837,19 @@ globalThis.__pricoveryLayerCount=layers.length;
 const depth=typeof targetDepth==="number"?targetDepth:0;
 const direct=typeof evidenceIndex==='number' && evidenceIndex>=0;
 const record=direct?globalThis.__pricoveryEvidenceTargets?.[evidenceIndex]:null;
-const hit=direct?record?.node?.deref():(layers[depth]||(depth===0?document.elementFromPoint(x,y):null));
+const chosen=typeof visualID==='string' && visualID!=='';
+const box=chosen?globalThis.__pricoveryVisual?.active.get(visualID):null;
+const hit=chosen?box?.node.deref():direct?record?.node?.deref():(layers[depth]||(depth===0?document.elementFromPoint(x,y):null));
+if(chosen && (!hit?.isConnected || box.page!==location.href || box.source!==(hit.currentSrc||hit.src||hit.href||'')))return '';
 if(direct && (!hit?.isConnected || globalThis.__pricoveryEvidencePage!==location.href ||
   record.source!==(hit.currentSrc||hit.src||'') || (record.link && hit.closest?.('a[href]')?.href && record.link!==hit.closest('a[href]').href)))return '';
 if(!hit || origin!==location.origin) return '';
 const guard='input[type="password"],input[autocomplete="one-time-code"],input[autocomplete="cc-number"],[data-age-gate],[id*="captcha" i],form:has(input[type="password"]),[role="dialog"]:has(input[type="password"]),dialog:has(input[type="password"]),[aria-modal="true"]:has(input[autocomplete="one-time-code"])';
 if(hit.closest(guard) && (!media || direct || depth)) return '';
-const behind=media && !direct && !depth ? layers.find(n=>n.matches?.('video,img') && !n.closest(guard)) : null;
+const behind=media && !chosen && !direct && !depth ? layers.find(n=>n.matches?.('video,img') && !n.closest(guard)) : null;
 if(hit.closest(guard) && !behind)return '';
 const candidate=hit.closest('video,img,a[href]');
-const e=media ? (candidate && !candidate.closest?.(guard) ? candidate :
+const e=chosen ? hit : media ? (candidate && !candidate.closest?.(guard) ? candidate :
   behind||hit.querySelector?.('a[href],video,img')||hit.closest?.('[data-href],[data-permalink],[data-video-src],[data-mp4]')||hit) : hit;
 if(!e || e===document.body || e===document.documentElement || e.closest(guard) ||
    (!media && e.querySelector(guard))) return '';
@@ -6101,6 +6184,9 @@ private struct PricoveryBrowserView: View {
         _protection = State(initialValue: SitePrivacy.rules(url, profileID).enabled)
     }
     private func showHost(_ current: URL) {
+        visualMode = false
+        visualBusy = false
+        mediaHandoff = nil
         if current != openedPost { openedPost = nil; parentListing = nil }
         let rules = SitePrivacy.rules(current, profileID)
         if current != displayedURL {
@@ -6140,9 +6226,10 @@ private struct PricoveryBrowserView: View {
     private var privacyMenu: some View {
         Menu {
             Section("Inspect this site") {
+                Button("Hide Distracting Items",systemImage:"eye.slash") { startVisualPicker() }
                 Toggle("Inspect behind popups",isOn:inspectBinding)
                 Button("Media inspector",systemImage:"waveform.path.ecg") { inspect() }
-                Button("Restore temporary hides",systemImage:"arrow.counterclockwise") { web.reload() }
+                Button("Show Hidden Items",systemImage:"arrow.counterclockwise") { reveal("restore") }
             }
             Section("Tapes") {
                 Button("Teach media location", systemImage: "scope") { beginPick(true) }
@@ -6168,7 +6255,7 @@ private struct PricoveryBrowserView: View {
                     .disabled(SitePrivacy.key(url, profileID) == nil || SitePrivacy.key(url, profileID) != SitePrivacy.key(displayedURL, profileID))
             }
             Section(SitePrivacy.filterLabel) {
-                Button("Hide an ad or element", systemImage: "eye.slash") { beginPick(false) }.disabled(!protection)
+                Button("Always hide an element", systemImage: "shield.slash") { beginPick(false) }
                 if canUndoHide {
                     Button("Undo last hide", systemImage: "arrow.uturn.backward") {
                         changeRules { if !$0.hidden.isEmpty { $0.hidden.removeLast() } }
@@ -6186,6 +6273,106 @@ private struct PricoveryBrowserView: View {
         } label: { Image(systemName: protection ? "shield.lefthalf.filled" : "shield.slash") }
         .accessibilityLabel("Site privacy and media tools")
     }
+    // Selecting a visible layer is independent of parsing media and saving rules.
+    // The isolated WebKit world owns the exact nodes and their undo history.
+    private struct VisualResult: Decodable {
+        let boxes: [PickedRect]
+        let count: Int
+        let changed: Bool
+    }
+    @State private var visualMode = false
+    @State private var visualBusy = false
+    @State private var hiddenLayers = 0
+    @State private var mediaHandoff: String?
+    private func startVisualPicker() {
+        guard let page = web.url, ["http","https"].contains(page.scheme?.lowercased() ?? ""),
+              page.host != nil else { notice = "Open a page first."; return }
+        web.endEditing(true)
+        showHost(page)
+        visualMode = true
+        scanned = false
+        lastPoint = nil
+        reveal("count")
+    }
+    private func finishVisualPicker() {
+        clearPick()
+        visualMode = false
+        visualBusy = false
+        lastPoint = nil
+        notice = hiddenLayers > 0 ? "Items hidden. Use Show Hidden Items to restore them." : ""
+    }
+    private func reveal(_ command: String, at point: CGPoint? = nil) {
+        guard !visualBusy, let page = web.url, let host = page.host?.lowercased(),
+              let scheme = page.scheme?.lowercased(), ["https","http"].contains(scheme),
+              let previous = displayedURL.host?.lowercased(), previous == host,
+              page.scheme == displayedURL.scheme, page.port == displayedURL.port else { return }
+        if command == "hide" && selectedBox == nil { return }
+        if let point { lastPoint = point }
+        let here = lastPoint ?? .zero
+        let origin = scheme + "://" + host + (page.port.map { ":" + String($0) } ?? "")
+        let args: [String:Any] = ["origin":origin, "command":command, "selection":selectedBox?.selector ?? "",
+            "px":Double(here.x / max(1,web.bounds.width)), "py":Double(here.y / max(1,web.bounds.height))]
+        let stamp = UUID()
+        pickToken = stamp
+        visualBusy = true
+        Task { @MainActor in
+            let raw = await SitePrivacy.run(web,SitePrivacy.visualPicker,arguments:args,as:String.self)
+            guard stamp == pickToken else { return }
+            visualBusy = false
+            choices = []
+            pickLevel = 0
+            guard web.url == page, let raw,
+                  let result = try? JSONDecoder().decode(VisualResult.self,from:Data(raw.utf8)) else {
+                notice = "Page changed. Tap the cover again."
+                return
+            }
+            displayedURL = page
+            choices = result.boxes
+            hiddenLayers = result.count
+            if command == "restore" { notice = "Hidden items restored."; return }
+            if command == "hide" && !result.changed { notice = "Page moved. Check the new selection."; return }
+            if command == "hide" { notice = "Tap another item or choose Use media."; return }
+            notice = result.boxes.isEmpty ? "Tap an item, then tap Hide." : ""
+        }
+    }
+    private func useVisibleElement() {
+        guard let box = selectedBox, let page = web.url, !visualBusy else { return }
+        guard page == displayedURL, SitePrivacy.key(page,profileID) != nil else {
+            notice = "Open the current HTTPS page to save a media location."
+            return
+        }
+        let identifier = box.selector
+        finishVisualPicker()
+        beginPick(true)
+        mediaHandoff = identifier
+    }
+    private var visualControls: some View {
+        VStack(spacing:4) {
+            HStack(spacing:12) {
+                Text(hiddenLayers == 0 ? "Hide Distracting Items" : String(hiddenLayers) + " hidden")
+                    .font(.subheadline.weight(.semibold)).lineLimit(1)
+                Spacer()
+                Button("Media list",systemImage:"list.bullet") {
+                    finishVisualPicker()
+                    inspect()
+                }.font(.subheadline)
+            }
+            HStack(spacing:10) {
+                Text("Child")
+                Slider(value:$pickLevel,in:0...Double(max(1,choices.count - 1)),step:1)
+                    .accessibilityLabel("Element level").disabled(choices.count < 2)
+                Text("Parent")
+                Button("Hide") { reveal("hide") }
+                    .buttonStyle(.borderedProminent).disabled(selectedBox == nil)
+                    .accessibilityLabel("Hide selected layer")
+            }.font(.subheadline)
+            Text(notice.isEmpty ? "Tap Hide to show what’s underneath." : notice)
+                .font(.caption).foregroundStyle(.secondary).lineLimit(2)
+                .frame(maxWidth:.infinity,minHeight:36,alignment:.leading)
+        }
+        .padding(.horizontal,16).disabled(visualBusy)
+    }
+
     private var selectionControls: some View {
         VStack(spacing:4) {
             if let box = selectedBox {
@@ -6230,11 +6417,13 @@ private struct PricoveryBrowserView: View {
         }
     }
     @ViewBuilder private var pickOverlay: some View {
-        if let mode = picking {
+        if visualMode || picking != nil {
+            let mode = picking == true
             GeometryReader { geo in
                 ZStack(alignment:.topLeading) {
                     Color.clear.contentShape(Rectangle()).gesture(SpatialTapGesture().onEnded {
-                        pick($0.location,media:mode)
+                        if visualMode { reveal("pick",at:$0.location) }
+                        else { pick($0.location,media:mode) }
                     })
                     if let rect = selectedBox {
                         let color: Color = mode ? .green : .cyan
@@ -6245,7 +6434,11 @@ private struct PricoveryBrowserView: View {
                             .offset(x:geo.size.width*CGFloat(rect.x),y:geo.size.height*CGFloat(rect.y))
                             .allowsHitTesting(false)
                     }
-                }.onChange(of:geo.size) { _,_ in clearPick(); notice = "Tap the target again." }
+                }.onChange(of:geo.size) { _,_ in
+                    visualBusy = false
+                    clearPick()
+                    notice = "Tap the target again."
+                }
             }
         }
     }
@@ -6300,7 +6493,7 @@ private struct PricoveryBrowserView: View {
         picking = media
         notice = media ? "Tap a video, image or media link." : "Tap an ad, then adjust the highlighted area."
     }
-    private func pick(_ point: CGPoint, media: Bool, depth: Int = 0, evidenceIndex: Int = -1) {
+    private func pick(_ point: CGPoint, media: Bool, depth: Int = 0, evidenceIndex: Int = -1, visualID: String = "") {
         guard !savingPick, let current = web.url, let host = current.host?.lowercased(),
               SitePrivacy.key(current,profileID) != nil,
               SitePrivacy.key(current,profileID) == SitePrivacy.key(displayedURL,profileID),
@@ -6310,18 +6503,24 @@ private struct PricoveryBrowserView: View {
             displayedURL = current
         }
         clearPick()
-        lastPoint = point
+        lastPoint = visualID.isEmpty ? point : nil
         targetLayer = depth
         let token = pickToken
         let args: [String:Any] = ["px":Double(point.x / web.bounds.width), "py":Double(point.y / web.bounds.height),
-                                  "origin":"https://" + host, "media":media,"targetDepth":depth,"evidenceIndex":evidenceIndex]
+                                  "origin":"https://" + host, "media":media,"targetDepth":depth,"evidenceIndex":evidenceIndex,"visualID":visualID]
         Task {
             let path = await SitePrivacy.run(web,SitePrivacy.picker,arguments:args,as:String.self) ?? ""
             let layers = await SitePrivacy.run(web,"Number(globalThis.__pricoveryLayerCount || 0)",as:Int.self) ?? 0
             let result: [PickedRect] = path.isEmpty || path.count > 800 ? [] : await boxes(for:path,on:host,media:media)
             guard token == pickToken, current == web.url, picking == media else { return }
-            layerTotal = evidenceIndex >= 0 ? 0 : layers
+            layerTotal = evidenceIndex >= 0 || !visualID.isEmpty ? 0 : layers
             guard !result.isEmpty else {
+                if !visualID.isEmpty {
+                    picking = nil
+                    notice = "This layer has no reusable path. Choose a loaded video in Media inspector."
+                    inspect()
+                    return
+                }
                 if evidenceIndex >= 0 {
                     notice = "This item changed, is outside the page or belongs to a protected prompt. Rescan or tap a different target."
                     return
@@ -6383,14 +6582,17 @@ private struct PricoveryBrowserView: View {
                 let script = """
                 if (location.origin!==origin) return false;
                 const target=document.querySelector(selector);
-                if(!target||!target.contains(globalThis.__pricoveryTarget)||target.closest('[data-age-gate],[id*="captcha" i]')||target.querySelector('input[type=password],[data-age-gate]'))return false;
-                target.style.setProperty('visibility','hidden','important');
+                if(!target||!target.contains(globalThis.__pricoveryTarget))return false;
+                const state=globalThis.__pricoveryVisual??={stack:[],active:new Map(),seq:0};
+                const style=target.style;
+                state.stack.push({node:new WeakRef(target),value:style.getPropertyValue('display'),priority:style.getPropertyPriority('display')});
+                style.setProperty('display','none','important');
                 return true;
                 """
                 let ok = await SitePrivacy.run(web,script,arguments:["origin":"https://" + host,"selector":path],as:Bool.self)
                 guard token == pickToken, web.url == current else { return }
-                if ok == true { clearPick(); picking = nil; notice = "Hidden until reload. Restore from the shield." }
-                else { notice = "The target changed or contains a protected form. Choose another layer." }
+                if ok == true { clearPick(); picking = nil; notice = "Hidden until reload. Undo in the picker." }
+                else { notice = "The target changed. Tap it again." }
                 return
             }
             if media {
@@ -6429,7 +6631,16 @@ private struct PricoveryBrowserView: View {
                     PricoveryWebSurface(web: web, url: url, profile: profileID, onVisit: showHost)
                         .overlay { pickOverlay }
                 } else { ProgressView() }
-                if picking != nil { selectionControls }
+                if visualMode { visualControls }
+                else if picking != nil {
+                    selectionControls.task(id:mediaHandoff) {
+                        guard let identifier = mediaHandoff else { return }
+                        await Task.yield()
+                        guard !Task.isCancelled, picking == true, mediaHandoff == identifier else { return }
+                        mediaHandoff = nil
+                        pick(.zero,media:true,visualID:identifier)
+                    }
+                }
                 else if let lesson = correction, displayedURL.host?.lowercased() == url.host?.lowercased() {
                     VStack(spacing:4) {
                         Text(lesson == .thumbnail ? "Find a preview, then select its card or full link." : "Find the ad, then select the layer to hide in this profile.")
@@ -6487,9 +6698,18 @@ private struct PricoveryBrowserView: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Close") { dismiss() } }
-                ToolbarItem(placement: .primaryAction) { privacyMenu }
+                ToolbarItem(placement: .primaryAction) { privacyMenu.disabled(visualBusy || savingPick) }
                 ToolbarItemGroup(placement: .bottomBar) {
-                    if let mode = picking {
+                    if visualMode {
+                        Button("Done") { finishVisualPicker() }.disabled(visualBusy)
+                        Spacer()
+                        Button("Undo",systemImage:"arrow.uturn.backward") { reveal("undo") }
+                            .disabled(hiddenLayers == 0 || visualBusy)
+                            .accessibilityValue(String(hiddenLayers) + " hidden")
+                        Spacer()
+                        Button("Use media") { useVisibleElement() }.fontWeight(.semibold)
+                            .disabled(selectedBox == nil || visualBusy)
+                    } else if let mode = picking {
                         Button("Cancel") { clearPick(); picking = nil; notice = "" }
                         Spacer()
                         Button { confirmPick() } label: { Image(systemName:"checkmark").fontWeight(.bold) }
@@ -6497,6 +6717,10 @@ private struct PricoveryBrowserView: View {
                             .disabled(selectedBox == nil || savingPick)
                     } else {
                     Button { web.goBack() } label: { Image(systemName: "chevron.left") }.accessibilityLabel("Back")
+                    Spacer()
+                    Button { startVisualPicker() } label: { Image(systemName:"eye.slash") }
+                        .accessibilityLabel("Hide Distracting Items")
+                        .disabled(collecting)
                     Spacer()
                     Button("Add media") { scan() }.fontWeight(.semibold).disabled(collecting)
                     Spacer()

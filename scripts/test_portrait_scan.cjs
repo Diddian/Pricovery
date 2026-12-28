@@ -431,3 +431,74 @@ setTimeout(()=>{assert.equal(ad.display,'none'); console.log("PASS selector gene
   assert.deepEqual(rendered(page,'https://video.example/feed').map(m=>m.url),[a.href]);
   console.log('PASS a known ad cannot re-enter through Open Graph fallback.');
 }
+
+// The quick picker must change what the user sees, even when a layer cannot
+// be described by a persistent CSS selector. No site URLs or DOM text in Swift.
+{
+  const js=source.split('static let visualPicker = #"""')[1]?.split('"""#')[0];
+  assert(js,'Missing visual picker with reversible cover removal');
+  const op=new Function('document','window','location','origin','command','px','py','selection','innerWidth','innerHeight',js);
+  const where=new URL('https://reader.test/video?id=5');
+  const body={localName:'body'}, doc={body,documentElement:{},head:null};
+  function el(tag,parent=body){
+    const attrs=new Map();
+    const style={getPropertyValue:k=>attrs.get(k)?.[0]||'',getPropertyPriority:k=>attrs.get(k)?.[1]||'',
+      setProperty:(k,v,p)=>attrs.set(k,[v,p]),removeProperty:k=>attrs.delete(k)};
+    return {localName:tag,style,isConnected:true,parentElement:parent,
+      getBoundingClientRect:()=>({left:0,top:0,width:390,height:844}),querySelector:()=>null,
+      matches:q=>q===tag,closest(q){return q==='video,img,a[href]' && tag==='video'?this:null}};
+  }
+  const cover=el('custom-mask'), icon=el('span',cover), frame=el('iframe'), movie=el('video');
+  movie.currentSrc='https://cdn.test/now.mp4?sig=private';
+  cover.style.setProperty('display','grid','important');
+  const layers=[icon,cover,frame,movie];
+  const visible=n=>n.isConnected && n.style.getPropertyValue('display')!=='none' && (n.parentElement===body || visible(n.parentElement));
+  doc.elementsFromPoint=()=>layers.filter(visible);
+  doc.elementFromPoint=()=>doc.elementsFromPoint()[0];
+  doc.querySelectorAll=()=>[];
+  const run=(cmd,id='',domain=where.origin)=>{
+    const payload=op(doc,{},where,domain,cmd,.5,.5,id,390,844);
+    assert.doesNotMatch(payload,/private|cdn\.test|sig=|video\?id/);
+    return payload?JSON.parse(payload):null;
+  };
+  const top=run('pick');
+  assert.deepEqual(top.boxes.map(b=>b.tag),['span','custom-mask']);
+  assert.equal(visible(cover),true);
+  assert(!run('hide',top.boxes[1].selector,'https://different.test'));
+  const next=run('hide',top.boxes[1].selector);
+  assert.equal(visible(cover),false);
+  assert.equal(next.count,1);
+  assert.equal(next.boxes[0].tag,'iframe');
+  const open=run('hide',next.boxes[0].selector);
+  assert.equal(open.count,2);
+  assert.equal(doc.elementFromPoint(),movie);
+  assert.equal(open.boxes[0].tag,'video');
+  const pickMovie=new Function('document','window','location','origin','innerWidth','innerHeight','px','py','media','visualID',source.split('static let picker = #"""')[1].split('"""#')[0]);
+  assert.equal(pickMovie(doc,{},where,where.origin,390,844,.5,.5,true,open.boxes[0].selector),'body>video:nth-of-type(1)');
+  assert.equal(run('undo').count,1);assert.equal(doc.elementFromPoint(),frame);
+  assert.equal(run('undo').count,0);assert.equal(cover.style.getPropertyValue('display'),'grid');
+  assert.equal(cover.style.getPropertyPriority('display'),'important');
+  assert.equal(doc.elementFromPoint(),icon);
+  console.log('PASS foreground child and parent, two opaque covers, iframe, media handoff and exact undo.');
+  const stale=run('pick').boxes[0].selector;
+  icon.isConnected=false;
+  assert.equal(run('hide',stale).count,0);
+  assert(visible(cover));
+  const old=run('pick').boxes[0].selector;
+  where.search='?id=88';
+  assert.equal(run('hide',old).count,0);
+  assert(visible(cover));
+  console.log('PASS detached layer and stale page cannot hide a replacement.');
+  const nested=Array.from({length:44},()=>el('div'));
+  nested.forEach((v,i)=>{v.parentElement=nested[i+1]||body});
+  layers.unshift(...nested);
+  const deep=run('pick');
+  assert.equal(deep.boxes.length,44);
+  assert.equal(run('hide',deep.boxes[43].selector).count,1);
+  assert.equal(doc.elementFromPoint(),cover);
+  assert.equal(run('restore').count,0);
+  assert.equal(doc.elementFromPoint(),nested[0]);
+  assert(!/fetch\(|\.click\(|\.submit\(|innerText|\.cookie|localStorage/.test(js));
+  console.log('PASS deep layout without a CSS path and restore without reloading.');
+  delete globalThis.__pricoveryVisual;
+}

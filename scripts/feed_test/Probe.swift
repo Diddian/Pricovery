@@ -395,6 +395,41 @@ struct FeedProbe: App {
             finish("FAIL inspector method")
             return false
         }
+        // Exercise the same hit-testing script against an actual WKWebView.
+        // The top opaque mask ignores pointer events and covers a second layer.
+        let layers = """
+        const movie=document.querySelector('video');
+        movie.style.cssText='position:fixed;inset:0;width:100%;height:100%;z-index:10';
+        for(const tag of ['aside','section']){
+            const cover=document.createElement(tag);
+            cover.style.cssText='position:fixed;inset:0;background:black;z-index:20;display:grid!important';
+            if(tag==='section')cover.style.pointerEvents='none';
+            document.body.appendChild(cover);
+        }
+        return true;
+        """
+        guard await SitePrivacy.run(web,layers,arguments:[:],as:Bool.self) == true else {
+            finish("FAIL prepare visual picker"); return false
+        }
+        struct Visual: Decodable {
+            struct Box: Decodable { let selector, tag: String }
+            let boxes: [Box]
+            let count: Int
+        }
+        func hit(_ command: String, _ key: String = "") async -> Visual? {
+            let input: [String:Any] = ["origin":"https://www.sample.test","command":command,"selection":key,"px":0.5,"py":0.5]
+            guard let raw = await SitePrivacy.run(web,SitePrivacy.visualPicker,arguments:input,as:String.self) else { return nil }
+            return try? JSONDecoder().decode(Visual.self,from:Data(raw.utf8))
+        }
+        guard let top = await hit("pick"), let section = top.boxes.first, section.tag == "section",
+              let middle = await hit("hide",section.selector), let aside = middle.boxes.first, aside.tag == "aside",
+              let bottom = await hit("hide",aside.selector), bottom.count == 2, bottom.boxes.first?.tag == "video",
+              let undo = await hit("undo"), undo.count == 1,
+              let reset = await hit("restore"), reset.count == 0,
+              let restored = await hit("pick"), restored.boxes.first?.tag == "section" else {
+            finish("FAIL WebKit stacked layers or undo"); return false
+        }
+        print("PASS reversible foreground picker over two opaque layers")
         let rotated = await PortraitScanner.collect(second,profile:profile,signedIn:false,singlePage:true) { web,url in
             web.loadHTMLString("<video controls data-src='https://cdn.test/two.mp4?token=changed'></video>",baseURL:url)
         }
