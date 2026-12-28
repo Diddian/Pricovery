@@ -1,5 +1,7 @@
 # Pricovery · Private Discovery
 
+See the [roadmap for Builds 11–14](ROADMAP.md) for planned changes, acceptance tests and the build recovery procedure.
+
 This is the product contract, implementation map and acceptance ledger for Tapes and Explore. Pricovery is a private, local-first media feed based on Palladium. Preserve upstream GPL notices and download, library, settings and console workflows. The primary job is to open one personal queue of media from chosen websites and swipe between items without learning each site's interface.
 
 ## Ownership and journey
