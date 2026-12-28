@@ -50,14 +50,18 @@ struct FeedProbe: App {
             if check() { print("PASS", label); return }
             try? await Task.sleep(nanoseconds: 100_000_000)
         }
-        print("FAIL", label, Diagnostics.events.suffix(24))
-        finish("FAIL " + label + " " + String(describing: Diagnostics.events.suffix(24)))
+        let index = model.clips.firstIndex { $0.id == model.selected } ?? -1
+        let running = model.players.values.filter { $0.rate > 0 }.count
+        let state = "index=\(index) pages=\(model.pages.count) players=\(model.players.count) running=\(running)"
+        finish("FAIL \(label) \(state) " + String(describing: Diagnostics.events.suffix(24)))
         fatalError(label)
     }
     func finish(_ result: String) {
         try! result.write(to: URL.documentsDirectory.appendingPathComponent("verdict"), atomically: true, encoding: .utf8)
     }
     func run() async {
+        // Preserve the last successful step if a synchronous assertion trips.
+        setbuf(stdout, nil)
         let base = "http://127.0.0.1:PROBEPORT/"
         func clip(_ path: String, _ kind: String = "directVideo") -> PricoveryClip {
             PricoveryClip(url: base + path, title: "Science", thumbnail: nil, kind: kind)
@@ -76,57 +80,77 @@ struct FeedProbe: App {
         print("PASS blank, default persistence and profile isolation")
         model.setEnabled(true)
         let items = (1...9).map { clip(String($0) + ".mp4") }
-        model.append([clip("invalid.mp4")] + items + items)
+        let invalid = clip("invalid.mp4")
+        let expected = Set(items.map(\.id))
+        model.append([invalid] + items + items)
+        // The ready-first queue can admit a fast alternate while an earlier
+        // request is in flight. Validate the actual selection and the rejected
+        // response independently, without fixing the order of network results.
         await expect("reject HTML and start video", seconds: 25) {
-            model.selected == items[0].id && (model.players[items[0].id]?.currentTime().seconds ?? 0) > 0
+            guard let id = model.selected, expected.contains(id),
+                  model.clips.first?.id == id, let active = model.players[id] else { return false }
+            return active.timeControlStatus == .playing && active.currentTime().seconds > 0 &&
+                model.players.values.filter { $0.rate > 0 }.count == 1 &&
+                model.players[invalid.id] == nil && !model.pages.contains { $0.id == invalid.id } &&
+                Diagnostics.events.contains { $0.0 == "candidate.rejected" }
         }
-        guard let player = model.players[items[0].id] else { return }
-        model.togglePlayback(items[0])
+        guard let playing = model.clips.first, let player = model.players[playing.id] else {
+            finish("FAIL missing active player")
+            return
+        }
+        precondition(model.pages.count == expected.count && Set(model.pages.map(\.id)) == expected)
+        print("PASS first playable fixture", items.firstIndex(of:playing) ?? -1)
+        model.togglePlayback(playing)
         precondition(player.rate == 0)
         model.setMuted(true)
         precondition(player.isMuted)
         model.setMuted(false)
         precondition(!player.isMuted && player.volume == 1)
-        precondition(model.downloadURL(items[0])?.absoluteString == items[0].url)
-        model.beginScrub(items[0].id,player:player)
-        precondition(model.scrubbingID == items[0].id)
-        model.finishScrub(items[0].id,player:player,target:1)
+        precondition(model.downloadURL(playing)?.absoluteString == playing.url)
+        model.beginScrub(playing.id,player:player)
+        precondition(model.scrubbingID == playing.id)
+        model.finishScrub(playing.id,player:player,target:1)
         await expect("seek to one second while paused") { abs(player.currentTime().seconds - 1) < 0.1 && player.rate == 0 }
-        model.togglePlayback(items[0])
+        model.togglePlayback(playing)
         await expect("resume") { player.timeControlStatus == .playing }
-        model.hold(items[0].id, down: true)
+        model.hold(playing.id, down: true)
         precondition(player.rate == 2)
-        model.hold(items[0].id, down: false)
+        model.hold(playing.id, down: false)
         precondition(player.rate == 1)
         await expect("promotion") { player.currentItem?.preferredForwardBufferDuration == 30 }
         await expect("six measured ready buffers", seconds: 20) {
             Diagnostics.events.contains { $0.0 == "buffer.ready.count" && $0.1 == 6 }
         }
         precondition(model.clips.count == 7)
+        let admitted = model.clips
+        precondition(admitted.first?.id == playing.id && model.players.count == 7)
         for i in [1,2,1,2] {
-            model.selected = items[i].id
-            model.activate(items[i].id)
+            let target = admitted[i].id
+            model.jump(target)
             await expect("selection and exclusive playback") {
-                model.players[items[i].id]?.timeControlStatus == .playing &&
+                model.selected == target && model.players[target]?.timeControlStatus == .playing &&
                     model.players.values.filter { $0.rate > 0 }.count == 1
             }
         }
-        await expect("refill after reverse navigation") { model.clips.count == 9 && model.players.count == 7 }
+        await expect("refill after reverse navigation") {
+            model.clips.count == 9 && Set(model.clips.map(\.id)) == expected &&
+                Set(model.players.keys) == Set(model.clips.dropFirst(2).map(\.id))
+        }
         model.setEnabled(false)
         precondition(model.players.values.allSatisfy { $0.rate == 0 })
         // A bookmark goes to a profile's independent online library, with
         // no local media copy or saved-download action.
         let saved = PricoveryBookmarks()
         saved.sync(model.profiles,current:first)
-        precondition(saved.add(items[0],profile:first,actual:URL(string:items[0].url)))
-        precondition(saved.add(items[0],profile:first,actual:URL(string:items[0].url)))
+        precondition(saved.add(playing,profile:first,actual:URL(string:playing.url)))
+        precondition(saved.add(playing,profile:first,actual:URL(string:playing.url)))
         precondition(saved.items.count == 1 && saved.showingBookmarks)
         let reopened = PricoveryBookmarks()
         reopened.sync(model.profiles,current:first)
-        precondition(reopened.items.count == 1 && reopened.items[0].target == items[0].url)
+        precondition(reopened.items.count == 1 && reopened.items[0].target == playing.url)
         let original = reopened.items[0]
-        precondition(reopened.setLike(items[0],profile:first,actual:nil,liked:true))
-        reopened.markViewed(items[0],profile:first,actual:nil)
+        precondition(reopened.setLike(playing,profile:first,actual:nil,liked:true))
+        reopened.markViewed(playing,profile:first,actual:nil)
         reopened.createList("Space")
         reopened.place(original,in:reopened.collections.playlists[0].id)
         if let second = model.profiles.first(where:{ $0.id != first }) {
@@ -135,12 +159,12 @@ struct FeedProbe: App {
             precondition(reopened.collections.history.isEmpty && reopened.collections.likes.isEmpty && reopened.collections.playlists.isEmpty)
         }
         reopened.select(first)
-        precondition(reopened.isLiked(items[0],profile:first))
-        precondition(reopened.recent(items[0],profile:first))
+        precondition(reopened.isLiked(playing,profile:first))
+        precondition(reopened.recent(playing,profile:first))
         precondition(reopened.collections.playlists.first?.entries.first?.id == original.id)
         let replay = PricoveryFeedModel()
         precondition(replay.replay(original))
-        await expect("online bookmark replay") { replay.players[items[0].id]?.timeControlStatus == .playing }
+        await expect("online bookmark replay") { replay.players[playing.id]?.timeControlStatus == .playing }
         replay.setEnabled(false)
         precondition(reopened.remove(original.id))
         var linked = PricoveryClip(url:"https://media.example/watch/5",title:"A lecture",thumbnail:nil)
@@ -150,9 +174,9 @@ struct FeedProbe: App {
         precondition(reopened.remove(reopened.items[0].id))
         reopened.select(first)
         precondition(reopened.items.isEmpty)
-        model.block(items[0],domain:false)
-        precondition(model.excluded(URL(string:items[0].url)!) && !model.excluded(URL(string:items[1].url)!))
-        precondition(!model.clips.contains { $0.id == items[0].id })
+        model.block(playing,domain:false)
+        precondition(model.excluded(URL(string:playing.url)!) && !model.excluded(URL(string:admitted[1].url)!))
+        precondition(!model.clips.contains { $0.id == playing.id })
         model.createProfile("Pictures")
         precondition(model.exclusions.isEmpty)
         model.setEnabled(true)
@@ -175,7 +199,7 @@ struct FeedProbe: App {
         precondition(model.clips.isEmpty && model.players.isEmpty && model.images.isEmpty)
         precondition(model.exclusions.count == 1)
         model.unblock(model.exclusions[0])
-        precondition(!model.excluded(URL(string:items[0].url)!))
+        precondition(!model.excluded(URL(string:playing.url)!))
         let firstStore = PricoverySessions.store(profileID: first)
         let secondStore = PricoverySessions.store(profileID: UUID())
         let fixture = HTTPCookie(properties: [.name:"fixture", .value:"1", .domain:"media.example", .path:"/", .expires:Date().addingTimeInterval(600)])!
@@ -249,29 +273,29 @@ struct FeedProbe: App {
         SitePrivacy.setInspect(false,page:origin,profile:first)
         precondition(!SitePrivacy.inspecting(origin,first))
         print("PASS site layout methods shared, hidden elements and inspection isolated")
-        let hover = await PortraitScanner.collect(origin,profile:first,signedIn:false) { web,url in
+        let hover = await PortraitScanner.collect(origin,profile:first,signedIn:false, load: { web,url in
             web.loadHTMLString("""
             <!doctype html><article><video muted loop data-src="/teaser.mp4" width="300" height="200"></video>
             <a href="/detail/982">Watch the full video</a></article>
             """,baseURL:url)
-        }
+        })
         guard hover.count == 1, let card = hover.first, card.url == "https://media.example/detail/982",
               card.taught == true, card.linkedVideo == true,
               !card.allowsPlayback(URL(string:"https://media.example/teaser.mp4")!) else {
             finish("FAIL full-video teaching " + String(hover.count)); return
         }
-        let full = await PortraitScanner.collect(URL(string:card.url)!,profile:first,signedIn:false,singlePage:true) { web,url in
+        let full = await PortraitScanner.collect(URL(string:card.url)!,profile:first,signedIn:false,singlePage:true, load: { web,url in
             web.loadHTMLString("<video controls data-src='/full.mp4'></video>",baseURL:url)
-        }
+        })
         guard full.count == 1, full.first?.url == "https://media.example/full.mp4" else {
             finish("FAIL full video on detail page"); return
         }
         print("PASS per-profile preview mode and full media resolution")
         precondition(SitePrivacy.save(SitePrivacy.Rules(), origin, first))
         var gate = false
-        let blocked = await PortraitScanner.collect(origin, profile: first, signedIn: false, onGate: { gate = true }) { web, url in
+        let blocked = await PortraitScanner.collect(origin, profile: first, signedIn: false, onGate: { gate = true }, load: { web, url in
             web.loadHTMLString("<div role='dialog'>Verify your age</div><a href='/shorts/42'>Science</a>", baseURL: url)
-        }
+        })
         guard blocked.isEmpty && gate else { finish("FAIL manual verification boundary"); return }
         let rules = SitePrivacy.Rules(hidden: ["body>div:nth-of-type(1)"], media: "body>a:nth-of-type(1)")
         precondition(SitePrivacy.save(rules, origin, first))
@@ -336,46 +360,46 @@ struct FeedProbe: App {
         precondition(!PortraitScanner.sameListing(start,first,detail:true))
         precondition(!PortraitScanner.sameListing(start,mobile,detail:false))
         precondition(!PortraitScanner.sameListing(start,URL(string:"http://www.sample.test/video?id=1"),detail:false))
-        let rows = await PortraitScanner.collect(start,profile:profile,signedIn:false) { web,url in
+        let rows = await PortraitScanner.collect(start,profile:profile,signedIn:false, load: { web,url in
             web.loadHTMLString("""
             <!doctype html><meta name="viewport" content="width=device-width, initial-scale=1">
             <a href="?id=1"><img width="260" height="360" data-src="/a.jpg"></a>
             <a href="?id=2"><img width="260" height="360" data-src="/b.jpg"></a>
             """,baseURL:url)
-        }
+        })
         guard rows.map(\.url) == [first.absoluteString,second.absoluteString],
               rows.allSatisfy({ $0.linkedVideo == true && !$0.isImage }) else {
             finish("FAIL query thumbnails")
             return false
         }
-        let mobileRows = await PortraitScanner.collect(mobile,profile:profile,signedIn:false) { web,url in
+        let mobileRows = await PortraitScanner.collect(mobile,profile:profile,signedIn:false, load: { web,url in
             web.loadHTMLString("""
             <!doctype html><link rel="canonical" href="https://www.youtube.com/shorts/abcdefgh123">
             """,baseURL:url)
-        }
+        })
         guard mobileRows.count == 1, mobileRows.first?.url.lowercased() == "https://m.youtube.com/shorts/abcdefgh123" else {
             finish("FAIL mobile canonical")
             return false
         }
-        let changing = await PortraitScanner.collect(start,profile:profile,signedIn:false) { web,url in
+        let changing = await PortraitScanner.collect(start,profile:profile,signedIn:false, load: { web,url in
             web.loadHTMLString("""
             <!doctype html><body><script>
             setTimeout(()=>history.replaceState(null,'','?id=2'),400)
             </script>
             """,baseURL:url)
-        }
+        })
         guard changing.contains(where:{ $0.url == second.absoluteString }) else {
             finish("FAIL history changed during scan")
             return false
         }
         var browser: WKWebView?
-        _ = await PortraitScanner.collect(first,profile:profile,signedIn:false) { web,url in
+        _ = await PortraitScanner.collect(first,profile:profile,signedIn:false, load: { web,url in
             browser = web
             web.loadHTMLString("""
             <!doctype html><a href="?id=2"><img width="250" height="160" data-src="/poster.jpg"></a>
             <video controls data-src="https://cdn.test/one.mp4?token=sample"></video>
             """,baseURL:url)
-        }
+        })
         guard let web = browser,
               let rows = await SitePrivacy.inspect(web,page:first,profile:profile),
               let link = rows.first(where:{ !$0.openHost.isEmpty }),
@@ -430,9 +454,9 @@ struct FeedProbe: App {
             finish("FAIL WebKit stacked layers or undo"); return false
         }
         print("PASS reversible foreground picker over two opaque layers")
-        let rotated = await PortraitScanner.collect(second,profile:profile,signedIn:false,singlePage:true) { web,url in
+        let rotated = await PortraitScanner.collect(second,profile:profile,signedIn:false,singlePage:true, load: { web,url in
             web.loadHTMLString("<video controls data-src='https://cdn.test/two.mp4?token=changed'></video>",baseURL:url)
-        }
+        })
         guard rotated.contains(where:{ $0.url.hasSuffix("/two.mp4?token=changed") && $0.taught == true }) else {
             finish("FAIL detail lesson after URL change")
             return false

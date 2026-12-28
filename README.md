@@ -1,120 +1,31 @@
-# Pricovery — Private Discovery
+# Pricovery · Private Discovery
 
-Build 1 introduces a video discovery feed and website browser to the GPL-3.0 [Palladium](https://github.com/tfourj/Palladium) project by TfourJ. The original source and Git history are retained. The existing download engine is unchanged.
+Pricovery brings videos, photos and GIFs from websites you choose into one iOS feed. It ranks posts on your device using your interests and viewing history. The app builds on [Palladium](https://github.com/tfourj/Palladium) by TfourJ.
 
-This prototype uses metadata-only yt-dlp extraction and on-device AVFoundation. It learns a bounded per-site preference among yt-dlp, gallery-dl, and browser scanning locally; it does not train a model or transmit learning history. It targets a five-second forward buffer and warms one upcoming player, subject to network and AVFoundation behavior. Compatible muxed MP4/HLS video and supported still/animated images (JPEG/PNG/GIF/WebP/HEIC/AVIF, preview limit 12 MiB); playback, authenticated media, and arbitrary-site discovery are not guaranteed. Respect site permissions and do not bypass access restrictions.
+**[Open the Pricovery source on `discover`](https://github.com/Diddian/Pricovery/tree/discover)** · [Feature guide and tests](https://github.com/Diddian/Pricovery/blob/discover/PRICOVERY.md) · [Test builds](https://github.com/Diddian/Pricovery/actions/workflows/build_ipa.yml?query=branch%3Adiscover)
 
----
+Development takes place on `discover`. The app code on `main` is the Palladium baseline. Switch to `discover` before building Pricovery.
 
-## Upstream Palladium documentation
+## Start a feed
 
-<div align="center">
+1. Choose a profile and add a website, feed or media link. The first launch starts with an empty feed.
+2. Swipe through **Tapes** or browse the two-column **Explore** grid. Tap an item to play it. Use feedback and interest tags to adjust what you see.
+3. If a site shows previews, open its page in the browser. Use **Hide Distracting Items** to uncover the player. Open **Media list** to follow a thumbnail link or teach Pricovery where to find the full media.
+4. Save links to **Library** for online replay. Bookmarks, likes, playlists and history belong to the current profile. Use **Download** when you want a local copy.
 
-<img src="Palladium/Resources/Assets.xcassets/palladium_dark.imageset/palladium_dark.png" alt="Palladium Logo" width="200">
+## Privacy and compatibility
 
-# Palladium
+Each profile has its own website sessions. A media selection rule can be reused across profiles for the same site. Pricovery keeps recommendations on the device. Your device still contacts the websites you add, and signing in lets a site associate requests with your account.
 
-On-device iOS media downloader powered by `yt-dlp`, `gallery-dl`, `ffmpeg`, and `PythonKit`.
+A supported media URL does not guarantee a browsable feed. What Pricovery can show depends on the links and streams a site exposes, your access and the playback formats available on iOS. Sign-in and verification remain interactive.
 
-</div>
+## Building and licensing
 
-<div align="center">
-  <a href="https://getpalladium.app" style="text-decoration:none; font-size:18px;">
-    getpalladium.app
-  </a>
-  <br>
-  <br>
-  <a href="https://fmhy.net/mobile#ios-tools">
-    <img src=".github/assets/fmhy.svg" alt="Listed on FMHY" height="48">
-  </a>
-</div>
+The [iOS workflow](https://github.com/Diddian/Pricovery/blob/discover/.github/workflows/build_ipa.yml) runs local media fixtures on the iOS Simulator before packaging an unsigned IPA. A test IPA needs signing before installation.
 
-<table align="center">
-  <tr>
-    <th>AltStore PAL</th>
-    <th>AltSource</th>
-    <th>.ipa</th>
-    <th>App Store</th>
-  </tr>
-  <tr>
-    <td align="center">
-      <a href="https://getpalladium.app/downloads/altstore">
-        <img src=".github/assets/altstore_badge.avif" alt="Download on AltStore PAL" width="150" height="48">
-      </a>
-    </td>
-    <td align="center">
-      <a href="https://getpalladium.app/downloads/altstore-classic">
-        <img src=".github/assets/altsource_badge.png" alt="Add AltSource" width="150" height="48">
-      </a>
-    </td>
-    <td align="center">
-      <a href="https://getpalladium.app/downloads/stable">
-        <img src=".github/assets/ipa_badge.png" alt="Download .ipa" width="150" height="48">
-      </a>
-    </td>
-    <td align="center">
-      <a href="https://getpalladium.app/downloads/appstore">
-        <img src="https://tools.applemediaservices.com/api/badges/download-on-the-app-store/black/en-us?size=250x83" alt="Download on the App Store" width="150" height="48">
-      </a>
-    </td>
-  </tr>
-  <tr>
-    <td align="center">✅ Updated</td>
-    <td align="center">✅ Updated</td>
-    <td align="center">✅ Updated</td>
-    <td align="center">⚠️ Outdated (v1.3.0)</td>
-  </tr>
-</table>
+Pricovery retains the original Git history and [GNU GPL v3 license](LICENSE). See the [original Palladium documentation](https://github.com/Diddian/Pricovery/blob/65fc9a9761312687734603933acf861b41090f50/README.md) for the upstream project and its credits.
 
-## App Screenshots
-
-<p align="center">
-  <img src="https://getpalladium.app/assets/palladium_save_download-3klk9xNj.png" alt="Palladium save and download screen" width="30%">
-  <img src="https://getpalladium.app/assets/palladium_home-D3fXGuDM.png" alt="Palladium home screen" width="30%">
-  <img src="https://getpalladium.app/assets/palladium_package_manager-CDmMQXL5.png" alt="Palladium package manager screen" width="30%">
-</p>
-
-> [!TIP]
-> **This URL is not allowed by the configured download allowlists.** 
->
-> To allow downloads from any URL, visit [getpalladium.app/allowlist](https://getpalladium.app/allowlist) and click **Add to Palladium** <br>
-> To craft allowlists manually, see [docs/ALLOWLISTS](docs/ALLOWLISTS.md) or [#12](https://github.com/tfourj/Palladium/issues/12) for more information.<br>
->**(Allowlists not required after v1.3.2+).**
-
-## What It Does
-
-- Downloads media directly on iPhone and iPad
-- Uses `yt-dlp` for media extraction, `gallery-dl` for images, and `ffmpeg` for processing
-- Runs Python tooling inside the app
-- Keeps downloads running in the background on iOS 26 and later, or with silent audio in LiveContainer
-
-> [!NOTE]
-> **AI-assisted development:** Palladium is my third attempt at building a `yt-dlp` GUI for iOS. The first two (one built with Toga/BeeWare and another combining BeeWare with SwiftUI) were fully vibecoded prototypes. Palladium was also built heavily with AI assistance, but its code has been reviewed and refined more than previous prototypes. I originally needed it to avoid YouTube bot-protection issues in [Nickel](https://github.com/tfourj/Nickel).<br>
-> While it is actively tested and continuously improved, you may still encounter bugs.<br>
-> Feedback is greatly appreciated. If you find a bug, please open an issue and we’ll work to fix it.
-
-
-## Download
-
-- [Palladium Downloads](https://getpalladium.app/downloads) (AppStore, AltStore PAL, .ipa, AltStore Classic)
-- .ipa from GitHub
-  - Stable: [GitHub Releases](https://github.com/tfourj/Palladium/releases)
-  - Nightly: [GitHub Actions](https://github.com/tfourj/Palladium/actions)
-
-## Contributing
-
-Pull requests are welcome! For major changes, please open an issue first to discuss what you would like to change.
-
-Build instructions: [docs/BUILD.md](docs/BUILD.md).
-
-Other documentation: [docs/ALLOWLISTS.md](docs/ALLOWLISTS.md) for custom URL allowlists and [docs/STRUCTURE.md](docs/STRUCTURE.md) for a project map.
-
-## Translations
-
-Help translate Palladium on [Crowdin](https://crowdin.com/project/palladium).
-
-## Credits & Acknowledgments
-
+## Components
 
 - [`yt-dlp`](https://github.com/yt-dlp/yt-dlp)
 - [`gallery-dl`](https://github.com/mikf/gallery-dl)
@@ -127,13 +38,3 @@ Help translate Palladium on [Crowdin](https://crowdin.com/project/palladium).
 - [`SwiftFFmpeg-iOS`](https://github.com/tfourj/SwiftFFmpeg-iOS)
 - [`SwiftCurlCffi-iOS`](https://github.com/tfourj/SwiftCurlCffi-iOS)
 - [`QuickJS-NG`](https://github.com/quickjs-ng/quickjs)
-
-## License
-
-This project is licensed under the GPLv3 - see the [License](LICENSE) file for details.
-
-Pricovery's mixed feed prefers portrait content by default, using available dimensions and short/reel URL hints; landscape content remains available.
-
-Named feed profiles keep distinct persistent WebKit sessions and selected sources. Enable session extraction for a source after signing in via the browser. Refresh mixes sources incrementally; authenticated recommendations remain site-dependent. No credentials, account names, or session data are uploaded or synced by Pricovery.
-
-Each profile also has manual interest tags and a local positive/negative tag map. More/Less feedback trains only Pricovery, not third-party accounts.

@@ -71,9 +71,18 @@ def run():
             home = Path(cmd(*sim,'get_app_container',device,bundle,'data'))
             verdict = home/'Documents/verdict'
             verdict.unlink(missing_ok=True)
-            cmd(*sim,'launch','--stdout='+str(home/'Documents/log'),device,bundle)
+            error_log = home/'Documents/stderr'
+            cmd(*sim,'launch','--stdout='+str(home/'Documents/log'),'--stderr='+str(error_log),device,bundle)
             for _ in range(150):
                 if verdict.exists(): break
+                if error_log.exists():
+                    # Xcode stops the app on a failed Swift precondition. Report
+                    # the assertion's line instead of waiting for a lost verdict.
+                    crash = re.search(r'Probe\.swift:\d+: (?:Precondition failed|Fatal error|Assertion failed)',
+                                      error_log.read_text(errors='replace')[-8192:])
+                    if crash:
+                        print(crash.group(), flush=True)
+                        break
                 time.sleep(1)
             log = home/'Documents/log'
             if log.exists(): print(log.read_text()[-4000:])
