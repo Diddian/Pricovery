@@ -2,7 +2,7 @@
 
 Pricovery brings videos, photos and GIFs from websites you choose into one iOS feed. It ranks posts on your device using your interests and viewing history. The app builds on [Palladium](https://github.com/tfourj/Palladium) by TfourJ.
 
-**[Open the Pricovery source on `discover`](https://github.com/Diddian/Pricovery/tree/discover)** · [Feature guide and tests](https://github.com/Diddian/Pricovery/blob/discover/PRICOVERY.md) · [Test builds](https://github.com/Diddian/Pricovery/actions/workflows/build_ipa.yml?query=branch%3Adiscover)
+**[Open the Pricovery source on `discover`](https://github.com/Diddian/Pricovery/tree/discover)** · [Roadmap for Builds 11–14](https://github.com/Diddian/Pricovery/blob/discover/ROADMAP.md) · [Feature guide and tests](https://github.com/Diddian/Pricovery/blob/discover/PRICOVERY.md) · [Test builds](https://github.com/Diddian/Pricovery/actions/workflows/build_ipa.yml?query=branch%3Adiscover)
 
 Development takes place on `discover`. The app code on `main` is the Palladium baseline. Switch to `discover` before building Pricovery.
 
