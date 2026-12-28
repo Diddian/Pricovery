@@ -12,6 +12,44 @@ This is the product contract, implementation map and acceptance ledger for Tapes
 6. Keep local preferences independent of remote likes. Longer-term work includes site-specific opt-in reactions, richer interest-driven retrieval and optional local article summarization. These require separate capability checks and acceptance. No implicit posting or location sharing.
 7. Console exports one local JSON session with numeric events. Never include URLs, credentials, titles, raw logs or profile names. Sharing remains manual.
 
+## Build 10 follow-up · Reel discovery and Media inspector
+
+This development patch keeps the Build 10 number. Compare the source revision with [31a9de5](https://github.com/Diddian/Pricovery/commit/31a9de59d2d1b08234bf7272cbe8532dad627f45) before installing. The historical line numbers and results in the verification section below refer to that revision.
+
+### Using the repair
+
+1. Paste a listing such as `www.sample.test/video?Id=`, an individual post such as `www.sample.test/video?id=42`, or `m.youtube.com/shorts`. The two sample.test addresses illustrate the syntax. They are offline fixtures. An empty identifier can lead to more posts when the page supplies links or changes its visible content. The scanner never invents or increments an identifier.
+2. On a grid, Pricovery looks for a link on the thumbnail, a link beside it, a video attribute or a repeated tile pattern. It tries to play the full post. If the automatic choice is wrong, open **Browse and teach → shield → Media inspector**. Use **Open link** on the thumbnail row to visit its destination in the same browser. Back returns to the grid.
+3. For an eligible direct player, video link, metadata or network request, select **Use as video source → Save method and add video**. The app queues that exact resource for validation. The site layout learns the kind of signal, format and a fingerprint of the media host. It checks freshly loaded resources on later visits. The shared rule holds no signed URL, account or cookie. Different folders on one CDN may still match the same rule. A new CDN hostname may require teaching again. **Forget media location** clears the rule on the affected layout.
+4. Opening a same-host post from an inspector thumbnail preserves its grid as the feed entry when teaching the post. The detail method runs before generic extraction on subsequent matching posts. A redirect to a different address clears this parent association. The browser does not grant extraction permission to a new host.
+5. For covers, try **Outline media** or **Outline ad layer**. Cycle through Layer, adjust Child / Parent and confirm with the checkmark. The picker can recover pointer-transparent media and select ordinary full-height overlays, including containers with video. Temporary hide lasts until reload. Permanent hides stay profile-specific. If the page recycled the item, rescan. Login and verification still require the website. Protected players, cross-origin frame contents and opaque browser object URLs cannot serve as direct media locations.
+
+### What changed and how to verify it
+
+The exact-URL checks added to Build 10 could discard an initial scan or a refill after a history change. The scanner now tracks the committed document and HTTPS origin. It still requires an exact address for detail resolution and inspector actions. Earlier versions also rejected query post links ending in a directory name, and a successful single-item extraction could leave a source without a continuation cursor. The feed now scans those sources for adjacent posts. A player and its current post share an identity. A failed extractor candidate gets a bounded detail-page attempt. Only native validation admits an item for playback.
+
+Run `node scripts/test_reel_recovery.cjs` from the repository root. To compare older revisions, run this same script by absolute path with the older checkout as the working directory. It reads the actual embedded JavaScript. The test corpus includes new capabilities, so its score does not measure historical playback success. No site or account was contacted by these fixtures.
+
+| Evidence | Result |
+|---|---|
+| New synthetic cases | Build 9 at 358688a passed 6/34. Build 10 at 31a9de5 passed 8/34. This patch passed 34/34. |
+| Inherited checks | 19 scanner groups passed. All 69 Python tests passed, including 32 source wiring checks. The 32 checks alone cannot prove the user journeys. |
+| Other checks | JavaScriptCore GTK parsed seven scripts. Picker and empty-rule smoke checks passed. Swift delimiter checks and the disposable Xcode project preparation passed. |
+| Native testing | Open. The Linux environment lacks Swift, xcrun and Xcode. The iPhone simulator probe now includes query links, mobile canonical markup, an in-page history change, inspector actions and a rotated stream. Run the native checks below on the Mac. |
+
+Paired synthetic scans against 31a9de5 used three rounds of 51 measured iterations per workload, alternating order with identical output signatures. Each cell gives the median of round medians and the median of round p95s in milliseconds. Use `node scripts/bench_scan.cjs 31a9de59d2d1b08234bf7272cbe8532dad627f45` in a checkout with that reference.
+
+| Cards | Mixed before | Mixed after | Photos before | Photos after |
+|---|---|---|---|---|
+| 60 | 0.455 / 1.855 | 0.435 / 2.140 | 0.225 / 1.003 | 0.237 / 1.619 |
+| 240 | 2.172 / 4.734 | 1.434 / 4.199 | 0.430 / 1.583 | 0.445 / 1.860 |
+| 600 | 3.456 / 9.820 | 3.361 / 9.017 | 0.984 / 3.530 | 0.938 / 3.662 |
+
+Results vary by workload. Small photo batches and some tail latencies got slower. These timings exclude page loads, WebKit layout, extraction and playback. No end-to-end speed claim follows.
+
+**Release check remains open.** On an iPhone, test a real query feed past the first group, a linked grid through the second full video, and mobile Shorts past a URL change. Repeat with a slow network and a signed-in profile. Confirm no duplicate slot, stale selection or profile leak. Test a cover over a video, a full-screen ad and a protected prompt. Verify the selected stream starts, then relaunch and test the next post with a different media URL. Run the 32 native journeys below before release.
+
+
 ## Build 10 · Inspecting a covered player
 
 Open a site using **Tapes → Sources → Browse and teach**. On a standard HTTPS page, open the shield.
@@ -19,7 +57,7 @@ Open a site using **Tapes → Sources → Browse and teach**. On a standard HTTP
 1. Select **Media inspector** for a one-time report. **Inspect behind popups** starts off. Turn it on to inspect immediately and open the report when a prompt interrupts **Add media**. Switch it off to return to the page. The setting is local to this profile and exact host.
 2. Check the evidence. A poster is the still frame. A player’s current source is the resource it selected. A media request means the browser already requested that path. An ad, a preload or a short preview can generate the same kind of request as a full video. A site can fetch those bytes while an overlay covers the player.
 3. Use **Outline media** or **Outline ad layer** on a visible or covered element. Adjust the parent or layer and review the match count. The checkmark confirms a change. A request without an element cannot be highlighted. If the page recycled a card, rescan before selecting it again.
-4. Use **Rescan this page** after a manual site interaction to compare the detected sources. A change means a new media path or structural signal. Query-only changes are ignored. The inspector reads the current document and existing resource timings. It performs no fetch, click or form submission. An actual login, age check, CAPTCHA or paid access step still needs the site’s own process. Protected media, other frames and opaque player objects can limit the evidence available.
+4. Use **Rescan this page** after a manual site interaction to compare the detected sources. A change means a new media path or structural signal. Query-only changes are ignored. The inspector reads the current document and existing resource timings. A rescan performs no fetch, click or form submission. An explicit link or video action can make a network request. An actual login, age check, CAPTCHA or paid access step still needs the site’s own process. Protected media, other frames and opaque player objects can limit the evidence available.
 5. In **Tapes → More → Queue and media locations**, check the source, loading state and playback route for the same item. **Source diagnostics** lists scan counts, failures and retries. **Settings → Console** exports one local JSON with relative timings, numbered sources and counts. Evidence details, URL paths, raw logs, titles and cookie values stay out of that file.
 
 ### Feed and privacy
@@ -128,6 +166,7 @@ set -e
 base=d744993f5966f5c147ec60836b7ab15ba7df7a0c
 python3 -m unittest discover -s scripts/python_tests
 node scripts/test_portrait_scan.cjs
+node scripts/test_reel_recovery.cjs
 for round in 1 2 3
 do
   node scripts/bench_scan.cjs "$base"

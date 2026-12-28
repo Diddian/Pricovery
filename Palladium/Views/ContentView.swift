@@ -1000,7 +1000,7 @@ enum PricoveryProfilePolicy {
               var c = URLComponents(url:page,resolvingAgainstBaseURL:false) else { return nil }
         // Save navigation parameters only. Ignore trackers, session keys,
         // playback credentials and redirect targets obtained while browsing.
-        let allowed: Set<String> = ["q","s","search","query","category","sort","sort_by","order","type","tag","filter","sub","section","view","tab","topic","channel","id","lang","page","p"]
+        let allowed: Set<String> = ["q","s","search","query","category","sort","sort_by","order","type","tag","filter","sub","section","view","tab","topic","channel","id","v","vid","video_id","videoid","clip_id","reel_id","lang","page","p"]
         let args = (c.queryItems ?? []).filter {
             let value = $0.value ?? ""
             return allowed.contains($0.name.lowercased()) && value.count <= 120 && !value.contains("://") &&
@@ -2954,6 +2954,16 @@ private final class PricoveryFeedModel: ObservableObject {
             else if failed > 0 { message = "\(failed) source(s) need attention." }
         }
     }
+    private static let feedIDKeys: Set<String> = ["id","v","vid","video_id","videoid","clip_id","reel_id"]
+    static func emptyQueryFeed(_ url: URL) -> Bool {
+        guard queryFeed(url), let args = URLComponents(url:url,resolvingAgainstBaseURL:false)?.queryItems else { return false }
+        return !args.contains { feedIDKeys.contains($0.name.lowercased()) && !($0.value ?? "").isEmpty }
+    }
+    static func queryFeed(_ url: URL) -> Bool {
+        guard ["video","videos","watch","reel","reels","shorts","clip","clips","play","view","player"].contains(url.lastPathComponent.lowercased()),
+              let items = URLComponents(url:url,resolvingAgainstBaseURL:false)?.queryItems else { return false }
+        return items.contains { feedIDKeys.contains($0.name.lowercased()) }
+    }
     private func fetch(_ url: URL, profile: UUID, token: UUID, offset: Int = 0) async -> [PricoveryClip] {
         guard !Task.isCancelled, profileID == profile, generation == token else { return [] }
         guard enabledSource(url.absoluteString) else { return [] }
@@ -2964,8 +2974,12 @@ private final class PricoveryFeedModel: ObservableObject {
                                          token:token,onGate:{ stopped = true })
             guard !Task.isCancelled, generation == token, profileID == profile else { return [] }
             if stopped { report(url,.prompt); review(url); return [] }
-            if rows.isEmpty && cursors[url] == nil { review(url) }
-            return order(rows.map { row in var item = row; item.accountSource = url.absoluteString; return item })
+            if !rows.isEmpty || SitePrivacy.rules(entryURL(url),profile).previewMode == "linked" {
+                if rows.isEmpty { review(url) }
+                return order(rows.map { row in var item = row; item.accountSource = url.absoluteString; return item })
+            }
+            // A stale lesson must not disable extraction of the source the user entered.
+            Diagnostics.note("lesson.empty")
         }
         var direct = PricoveryClip(url: url.absoluteString, title: url.lastPathComponent, thumbnail: nil)
         direct.accountSource = url.absoluteString
@@ -2986,9 +3000,9 @@ private final class PricoveryFeedModel: ObservableObject {
         let shortSection = ["shorts", "reels", "reel", "spotlight", "foryou", "short-videos", "shortvideos", "vertical", "clips"].contains(url.lastPathComponent.lowercased())
         let pageLink = ["watch","reel","video","videos","shorts","clip","status"].contains(parts.first?.lowercased() ?? "") && (parts.count > 1 || url.query != nil)
         let scanFirst = url.scheme == "https" && url.port == nil &&
-            (!pageLink || listing || shortSection || SitePrivacy.rules(url, profile).media != nil ||
+            (!pageLink || listing || shortSection || Self.queryFeed(url) || SitePrivacy.rules(url, profile).media != nil ||
              prefs.integer(forKey: key(url, "play.dom")) > 0)
-        if offset == 0 && scanFirst {
+        if offset == 0 && scanFirst && !learned {
             let found = await scanListing(url, profile: profile, signedIn: authorized, token:token, onGate: { gated = true })
             guard !Task.isCancelled, profileID == profile, generation == token else { return [] }
             if gated { report(url,.prompt); review(url); return [] }
@@ -2997,6 +3011,10 @@ private final class PricoveryFeedModel: ObservableObject {
             if SitePrivacy.rules(url,profile).previewMode == "linked" {
                 if scanned.isEmpty { review(url) }
                 return order(scanned)
+            }
+            if shortSection || Self.queryFeed(url) {
+                // Posters and app artwork are not evidence of playable reels.
+                scanned.removeAll { $0.isImage && $0.taught != true && $0.postLink == nil && $0.gallery == nil && $0.evidencePath != "Full image link" }
             }
             if scanned.contains(where: { $0.taught == true }) { return order(scanned) }
             if scanned.contains(where: { $0.mediaEvidence == true }) { return order(scanned) }
@@ -3033,7 +3051,10 @@ private final class PricoveryFeedModel: ObservableObject {
                 }
             }
             guard !Task.isCancelled, profileID == profile, generation == token else { return [] }
-            let valid = items.filter { Self.webURL($0.url) != nil }.map { item in
+            let skipDirectory = shortSection || Self.emptyQueryFeed(url)
+            let valid = items.filter {
+                Self.webURL($0.url) != nil && (!skipDirectory || $0.url != url.absoluteString)
+            }.map { item in
                 var item = item
                 item.accountSource = url.absoluteString
                 item.evidencePath = route == "gallery" ? "Gallery extraction" : "yt-dlp listing"
@@ -3043,7 +3064,7 @@ private final class PricoveryFeedModel: ObservableObject {
             reward(url, route, valid.isEmpty ? -1 : 1)
             if !valid.isEmpty { return order(valid + scanned) }
         }
-        if offset == 0 && scanned.isEmpty && !scanFirst {
+        if offset == 0 && scanned.isEmpty && !scanFirst && !learned {
             let other = await scanListing(url, profile: profile, signedIn: authorized, token:token, onGate: { gated = true })
             guard !Task.isCancelled, generation == token, profileID == profile else { return [] }
             if gated { report(url,.prompt); review(url); return [] }
@@ -3457,53 +3478,74 @@ private final class PricoveryFeedModel: ObservableObject {
         }
         var provenance = playbackRoutes[id] ?? "Direct stream"
         var urls: [URL]
+        let profile = profileID
+        let post = Self.webURL(clip.url)
+        let origin = Self.webURL(clip.accountSource ?? clip.sourceURL)
+        let canReadPost = !directOnly && pinned[id] == nil && clip.kind != "directVideo" &&
+            PortraitScanner.sameSite(post?.host ?? "",origin?.host ?? "")
+        let taughtFirst = canReadPost && (post.map { SitePrivacy.rules($0,profile).media?.hasPrefix("resource:") == true } ?? false)
         if let saved = pinned[id] { urls = [saved] }
-        else if clip.kind == "directVideo" { urls = [Self.webURL(clip.url)].compactMap { $0 } }
+        else if clip.kind == "directVideo" { urls = [post].compactMap { $0 } }
+        else if taughtFirst { urls = [] }
         else {
             guard !directOnly else { return nil }
             let result = await resolve(clip)
             provenance = "yt-dlp"
             urls = (result?.streams ?? []).compactMap { Self.webURL($0) }.filter { clip.allowsPlayback($0) }
             if clip.linkedVideo == true { Diagnostics.note("preview.link.resolve",urls.count) }
-            // One bounded retry of this exact permalink. No link traversal or page playback.
-            if urls.isEmpty, !Task.isCancelled, let page = Self.webURL(clip.url),
-               let origin = Self.webURL(clip.accountSource ?? clip.sourceURL),
-               let a = page.host, let b = origin.host, PortraitScanner.sameSite(a, b) {
-                let profile = profileID
-                let direct = await PortraitScanner.collect(page, profile: profile,
-                    signedIn: a == b && isSessionEnabled(origin.absoluteString), singlePage: true)
-                guard !Task.isCancelled, profileID == profile else { return nil }
-                urls = direct.filter { $0.kind == "directVideo" }.compactMap { Self.webURL($0.url) }
-                provenance = "Video on detail page"
-                Diagnostics.note("resolution.dom", urls.count)
-            }
         }
         guard !Task.isCancelled else { return nil }
         Diagnostics.note(active ? "variants" : "preload.variants", urls.count)
         let preferFile = score(clip, "mp4") > score(clip, "hls")
-        let sorted = urls.sorted { a,b in
-            let aHLS = a.pathExtension.lowercased() == "m3u8"
-            let bHLS = b.pathExtension.lowercased() == "m3u8"
-            return aHLS != bHLS && (preferFile ? !aHLS : aHLS)
-        }
-        for url in sorted.prefix(4) where clip.allowsPlayback(url) && !excluded(url) && tried.insert(url).inserted {
-            guard !Task.isCancelled else { return nil }
-            let item = AVPlayerItem(url: url)
-            item.preferredForwardBufferDuration = PlaybackPolicy.bufferSeconds
-            let player = AVPlayer(playerItem: item)
-            player.isMuted = mute
-            let route = url.pathExtension.lowercased() == "m3u8" ? "hls" : "mp4"
-            let ok = await validate(player, clip: clip, active: active)
-            guard !Task.isCancelled else { return nil }
-            if active { record(clip, route, ok) }
-            if ok {
-                pinned[id] = url
-                playbackRoutes[id] = provenance
-                if active { record(clip, "native", true) }
-                return player
+        for pass in 0...(canReadPost ? 1 : 0) {
+            var variants = urls
+            if pass == 1 && taughtFirst {
+                guard !Task.isCancelled, profileID == profile, !active || activeID == id else { return nil }
+                let fallback = await resolve(clip)
+                guard !Task.isCancelled, profileID == profile, !active || activeID == id else { return nil }
+                variants = (fallback?.streams ?? []).compactMap { Self.webURL($0) }.filter { clip.allowsPlayback($0) }
+                urls += variants
+                provenance = "yt-dlp"
+            } else if pass == 1 || taughtFirst {
+                guard !Task.isCancelled, profileID == profile, !active || activeID == id,
+                      let page = post, let origin,
+                      let a = page.host?.lowercased(), let b = origin.host?.lowercased(),
+                      PortraitScanner.sameSite(a,b) else { break }
+                let direct = await PortraitScanner.collect(page, profile:profile,
+                    signedIn:a == b && isSessionEnabled(origin.absoluteString), singlePage:true)
+                guard !Task.isCancelled, profileID == profile, !active || activeID == id else { return nil }
+                variants = direct.filter { $0.kind == "directVideo" && (!taughtFirst || $0.taught == true) }
+                    .compactMap { Self.webURL($0.url) }.filter { clip.allowsPlayback($0) }
+                urls += variants
+                provenance = "Video on detail page"
+                Diagnostics.note("resolution.dom",variants.count)
             }
-            player.pause()
-            players.removeValue(forKey: id)
+            let sorted = variants.sorted { a,b in
+                let aHLS = a.pathExtension.lowercased() == "m3u8"
+                let bHLS = b.pathExtension.lowercased() == "m3u8"
+                return aHLS != bHLS && (preferFile ? !aHLS : aHLS)
+            }
+            for url in sorted where clip.allowsPlayback(url) && !excluded(url) && !tried.contains(url) {
+                guard tried.count < (pass == 0 ? 4 : 5) else { break }
+                tried.insert(url)
+                guard !Task.isCancelled else { return nil }
+                let item = AVPlayerItem(url: url)
+                item.preferredForwardBufferDuration = PlaybackPolicy.bufferSeconds
+                let player = AVPlayer(playerItem: item)
+                player.isMuted = mute
+                let route = url.pathExtension.lowercased() == "m3u8" ? "hls" : "mp4"
+                let ok = await validate(player, clip: clip, active: active)
+                guard !Task.isCancelled else { return nil }
+                if active { record(clip, route, ok) }
+                if ok {
+                    pinned[id] = url
+                    playbackRoutes[id] = provenance
+                    if active { record(clip, "native", true) }
+                    return player
+                }
+                player.pause()
+                players.removeValue(forKey: id)
+            }
         }
         guard !Task.isCancelled, !active || activeID == id else { return nil }
         if active { record(clip, "native", false) }
@@ -4415,74 +4457,143 @@ private enum SitePrivacy {
             }
         }
     }
-    // Read only what this document already exposes. Never fetch a resource,
-    // execute page scripts, interact with a prompt or capture page text.
+    // Read only exposed signals. A row carries no URL. Resolve the exact target
+    // inside the isolated world on an explicit action, after a fresh identity check.
     static let inventory = #"""
 if (location.origin !== origin) return '';
 const list=[], targets=[], byKey=new Map(), history=globalThis.__pricoveryEvidence || new Map();
-const ad='[data-ad],[data-ad-unit],[data-ad-slot],[data-sponsored],ins.adsbygoogle,[class*="advert" i],[aria-label="sponsored" i],[aria-label="advertisement" i]';
-function add(node,via,raw,kind) {
- if(list.length>=100)return;
- let host='',type=kind,ext='',fingerprint='';
- if(raw){
-  try{
-   const u=new URL(raw,location.href);
-   if(u.protocol==='blob:')type='Browser object';
-   else if(u.protocol==='https:'||u.protocol==='http:'){
-    host=u.hostname.slice(0,100);
-    ext=u.pathname.match(/\.(mp4|mov|m4v|webm|m3u8|mpd|gif|webp|avif|jpeg|jpg|png)$/i)?.[1]?.toLowerCase()||'';
-    fingerprint=u.origin+u.pathname;
-   } else return;
-  }catch{return}
- }
- const item=node?.getBoundingClientRect?.();
- const inView=!!item && item.height>0 && item.width>0 && item.bottom>0 && item.right>0 && item.top<innerHeight && item.left<innerWidth;
- const x=inView?Math.max(0,(Math.max(item.left,0)+Math.min(item.right,innerWidth))/2):0;
- const y=inView?Math.max(0,(Math.max(item.top,0)+Math.min(item.bottom,innerHeight))/2):0;
- const top=inView?document.elementFromPoint(x,y):null;
- const covered=!!top&&top!==node&&!node?.contains?.(top);
- let tags=[],parent=node;
- while(parent && tags.length<4){
-  const t=parent.localName||'';
-  tags.unshift(/^(article|main|body|section|figure|div|nav|aside|button|a|li|picture|img|video|source|span|iframe)$/.test(t)?t:'element');
-  parent=parent.parentElement;
- }
- const ancestry=tags.join(' › ');
- const adMark=!!node?.closest?.(ad)||/(^|\.)(doubleclick\.net|googlesyndication\.com|exoclick\.com)$/i.test(host);
- const label=adMark?'Marked ad':node?.mediaKeys?'Protected':type;
- const key=via+' '+fingerprint+' '+ancestry;
- if(node && inView && typeof WeakRef==='function')targets[list.length]={node:new WeakRef(node),source:node.currentSrc||node.src||''};
- byKey.set(key,true);
- list.push({id:list.length,via,host,kind:label,format:ext,ancestry,covered,inView,changed:history.size>0&&!history.has(key)});
-}
+const choosing=typeof actionIndex==='number', matching=typeof matchRule==='string' && matchRule.startsWith('resource:');
+const ad='[data-ad],[data-ad-unit],[data-ad-slot],[data-sponsored],ins.adsbygoogle,[class*="advert" i],[aria-label="sponsored" i],[aria-label="advertisement" i],[data-pricovery-hidden]';
 const pick=(q,n)=>Array.from(document.querySelectorAll(q)).slice(0,n);
-for(const n of pick('video',18)){
- if(n.poster)add(n,'video.poster',n.poster,'Poster');
- const raw=n.currentSrc||n.src||n.querySelector('source')?.src||n.getAttribute('data-video-src');
- add(n,n.currentSrc?'video.currentSrc':n.src?'video.src':raw?'Video source':'No resource yet',raw,raw?'Video':'Waiting for player');
+const players=pick('video',40);
+const protectedPage=players.some(v=>v.mediaKeys);
+const matches=[],blocked=new Set();
+function asURL(raw){
+  if(typeof raw!=='string'||!raw.trim())return null;
+  try {
+    const u=new URL(raw,location.href);
+    if(u.username||u.password||!['https:','http:','blob:'].includes(u.protocol))return null;
+    return u;
+  }catch{return null}
 }
-for(const n of pick(ad,12))add(n,'Ad marker','','Ad slot');
-for(const n of pick('meta[property="og:video"],meta[property="og:video:url"],meta[property="og:image"]',5))
- add(null,'Page metadata',n.content,n.getAttribute('property').includes('image')?'Poster':'Video link');
-for(const entry of (document.defaultView?.performance?.getEntriesByType?.('resource')||[]).slice(-180).reverse().slice(0,180)){
- if(/\.m3u8(?:[?#]|$)|\.(mp4|mov|m4v|webm|mpd)(?:[?#]|$)/i.test(entry.name))add(null,'Already requested',entry.name,'Media request');
- if(list.length>=55)break;
+function safe(u){
+  return u && u.protocol==='https:' && !u.port &&
+    !/(^|\.)(doubleclick\.net|googlesyndication\.com|exoclick\.com|trafficjunky\.net)$/i.test(u.hostname) &&
+    !/\/(?:logout|signin|signout|login|delete|remove|report|subscribe|unsubscribe|register|account|buy|checkout|ads?|redirect|sponsored|preroll|midroll|vast)(?:\/|$|[._-])/i.test(u.pathname) &&
+    !/[?&](?:action|logout|remove|delete|redirect|redirect_uri|return_to|unsubscribe)=/i.test(u.search);
 }
-for(const n of pick('img',44)){
- const raw=n.getAttribute('data-video-src')||n.getAttribute('data-src')||n.currentSrc||n.src;
- if(!raw)continue;
- const link=n.closest('a[href]')?.href;
- add(n,n.getAttribute('data-video-src')?'data-video-src':link?'Image inside link':'Image source',raw,
-  n.getAttribute('data-video-src')?'Video hint':link?'Possible thumbnail':'Image');
+// This groups CDN hosts. It never grants access or shares a URL with another profile.
+function bucket(host){
+  let h=2166136261;
+  for(let i=0;i<host.length;i++)h=Math.imul(h^host.charCodeAt(i),16777619);
+  return (h>>>0).toString(16);
+}
+const videoFile=u=>u?.pathname.match(/\.(mp4|mov|m4v|m3u8)$/i)?.[1]?.toLowerCase();
+function add(node,via,raw,kind,channel='',destination=null){
+  if(list.length>=140 || matches.length>=40)return;
+  const u=asURL(raw);
+  if(raw&&!u)return;
+  const host=u?.hostname?.slice(0,100)||'';
+  const ext=u?.pathname.match(/\.(mp4|mov|m4v|webm|m3u8|mpd|gif|webp|avif|jpeg|jpg|png)$/i)?.[1]?.toLowerCase()||'';
+  const adMark=!!node?.closest?.(ad)||/(^|\.)(doubleclick\.net|googlesyndication\.com|exoclick\.com)$/i.test(host);
+  const protect=!!node?.mediaKeys||(protectedPage && !node);
+  if(u && (adMark||protect))blocked.add(u.href);
+  const label=adMark?'Marked ad':protect?'Protected':u?.protocol==='blob:'?'Browser object':kind;
+  const dest=asURL(destination);
+  const openHost=!adMark && !protect && safe(dest) && dest.href!==location.href && !videoFile(dest)?dest.hostname:'';
+  const fmt=videoFile(u) || (channel==='player' && !ext ? 'stream' : '');
+  const method=channel && fmt && safe(u) && !/(?:^|[/_.-])(?:previews?|hover|thumbs?|teaser)(?:[/_.-]|$)/i.test(u.pathname) && !adMark && !protect && !blocked.has(u.href) ?
+    'resource:'+channel+':'+fmt+':'+bucket(u.hostname):'';
+  if(matching){
+    if(method===matchRule && !globalThis.__pricoveryExclude?.has(u.href) &&
+       !matches.includes(u.href))matches.push(u.href);
+    return;
+  }
+  const id=list.length;
+  const item=node?.getBoundingClientRect?.();
+  const inView=!!item && item.height>0 && item.width>0 && item.bottom>0 && item.right>0 && item.top<innerHeight && item.left<innerWidth;
+  const x=inView?Math.max(0,(Math.max(item.left,0)+Math.min(item.right,innerWidth))/2):0;
+  const y=inView?Math.max(0,(Math.max(item.top,0)+Math.min(item.bottom,innerHeight))/2):0;
+  const top=inView?document.elementFromPoint(x,y):null;
+  const covered=!!top&&top!==node&&!node?.contains?.(top);
+  let tags=[],parent=node;
+  while(parent && tags.length<4){
+    const t=parent.localName||'';
+    tags.unshift(/^(article|main|body|section|figure|div|nav|aside|button|a|li|picture|img|video|source|span|iframe)$/.test(t)?t:'element');
+    parent=parent.parentElement;
+  }
+  const ancestry=tags.join(' › ');
+  const key=via+' '+(u?u.origin+u.pathname:'')+' '+ancestry;
+  targets[id]={node:node?new WeakRef(node):null,source:node?.currentSrc||node?.src||'',value:u?.href||'',
+    link:openHost?dest.href:'',method,via};
+  byKey.set(key,true);
+  list.push({id,via,host,kind:label,format:ext,ancestry,covered,inView,openHost,canUse:!!method,changed:history.size>0&&!history.has(key)});
+}
+for(const n of players){
+  if(n.poster && !matching)add(n,'video.poster',n.poster,'Poster','',n.closest('a[href]')?.href);
+  const raw=n.currentSrc||n.src||n.querySelector('source')?.src||n.getAttribute('data-video-src')||n.getAttribute('data-src');
+  add(n,n.currentSrc?'video.currentSrc':n.src?'video.src':raw?'Video source':'No resource yet',raw,raw?'Video':'Waiting for player','player');
+  for(const src of Array.from(n.querySelectorAll?.('source')||[]).slice(0,8)){
+    const alt=src.src||src.getAttribute('data-src');
+    if(alt && alt!==raw)add(n,'Alternate source',alt,'Video','player');
+  }
+}
+if(!matching)for(const n of pick(ad,12))add(n,'Ad marker','','Ad slot');
+for(const n of pick('meta[property="og:video"],meta[property="og:video:secure_url"],meta[property="og:video:url"],meta[property="og:image"]',6)){
+  const poster=n.getAttribute('property').includes('image');
+  add(null,'Page metadata',n.content,poster?'Poster':'Video link',poster?'':'metadata');
+}
+for(const n of pick('img',matching?300:46)){
+  const hint=n.getAttribute('data-video-src')||n.getAttribute('data-mp4')||n.getAttribute('data-video-url')||n.getAttribute('data-hls');
+  const raw=hint||n.getAttribute('data-src')||n.currentSrc||n.src;
+  const field=n.closest('a[href]')||n.closest('[data-href],[data-permalink],[data-full-url]');
+  let link=field?.href||field?.getAttribute?.('data-href')||field?.getAttribute?.('data-permalink')||field?.getAttribute?.('data-full-url');
+  if(!link)for(let box=n.parentElement,i=0;box&&i<3;box=box.parentElement,i++){
+    if(/^(?:html|body|nav|main|form|section|footer)$/i.test(box.localName))break;
+    const anchors=box.querySelectorAll?.('a[href]')||[];
+    if(anchors.length>1)break;
+    if(anchors.length===1){link=anchors[0].href;break;}
+  }
+  const directLink=videoFile(asURL(link));
+  if(directLink && !hint){add(n,'Image linked to video',link,'Video link','link');continue;}
+  if(raw||link)add(n,hint?'Video attribute':link?'Image inside link':'Image source',raw,
+    hint?'Video hint':link?'Possible thumbnail':'Image',hint?'attribute':'',link);
+}
+for(const n of pick('a[href]',800)){
+  if(/\.(mp4|mov|m4v|m3u8)(?:[?#]|$)/i.test(n.href))add(n,'Direct media link',n.href,'Video link','link');
+  if(!matching && list.length>=105)break;
+}
+for(const entry of (document.defaultView?.performance?.getEntriesByType?.('resource')||[]).slice(-180).reverse()){
+  if(/\.(mp4|mov|m4v|m3u8|webm|mpd)(?:[?#]|$)/i.test(entry.name))add(null,'Already requested',entry.name,'Media request','request');
+  if(!matching && list.length>=140)break;
+}
+if(matching){
+  globalThis.__pricoveryStreams={rule:matchRule,page:location.href,urls:matches.filter(u=>!blocked.has(u))};
+  return '';
+}
+if(choosing){
+  const old=globalThis.__pricoveryEvidenceTargets?.[actionIndex], now=targets[actionIndex];
+  if(!now||!old||globalThis.__pricoveryEvidencePage!==location.href||old.value!==now.value||
+     old.source!==now.source||old.method!==now.method||old.link!==now.link||old.via!==now.via||
+     (old.node && (!old.node.deref()?.isConnected||old.node.deref()!==now.node?.deref())))return '';
+  if(action==='open')return now.link;
+  if(action==='use' && now.method && !blocked.has(now.value))return JSON.stringify({url:now.value,method:now.method});
+  return '';
 }
 globalThis.__pricoveryEvidence=byKey;
 globalThis.__pricoveryEvidenceTargets=targets;
+globalThis.__pricoveryEvidencePage=location.href;
 return JSON.stringify(list);
 """#
     struct Evidence: Decodable, Identifiable {
         let id: Int
         let via, host, kind, format, ancestry: String
-        let covered, inView, changed: Bool
+        let covered, inView, changed, canUse: Bool
+        let openHost: String
+    }
+    struct StreamChoice: Decodable {
+        let url: URL
+        let method: String
     }
     static func inspect(_ web: WKWebView, page: URL, profile: UUID) async -> [Evidence]? {
         guard web.url == page, key(page,profile) != nil, let host = page.host?.lowercased(),
@@ -4534,6 +4645,9 @@ return JSON.stringify(list);
     private static func safeMethod(_ method: Method) -> Bool {
         guard ["auto","linked","inline"].contains(method.previewMode ?? "auto") else { return false }
         guard let path = method.media else { return true }
+        if path.hasPrefix("resource:") {
+            return path.range(of:#"^resource:(player|request|attribute|metadata|link):(mp4|mov|m4v|m3u8|stream):[0-9a-f]{1,8}$"#, options:.regularExpression) != nil
+        }
         return path.utf8.count <= 800 && path.range(of:#"^body(?:>[a-z][a-z0-9-]*(?::nth-of-type\([1-9][0-9]*\))?){1,30}$"#,options:.regularExpression) != nil
     }
     static func rules(_ url: URL, _ profile: UUID) -> Rules {
@@ -4614,19 +4728,47 @@ return JSON.stringify(list);
     static let picker = #"""
 const vv=window.visualViewport;
 const x=px*(vv?.width||innerWidth)+(vv?.offsetLeft||0),y=py*(vv?.height||innerHeight)+(vv?.offsetTop||0);
-const layers=Array.from(document.elementsFromPoint?.(x,y)||[]).filter(n=>n!==document.body&&n!==document.documentElement).slice(0,32);
+const layers=Array.from(document.elementsFromPoint?.(x,y)||[]).filter(n=>n!==document.body&&n!==document.documentElement);
+// elementsFromPoint omits pointer-events:none. Recover overlapping media
+// and their wrappers only on a user tap. Include offscreen rows via Inspector.
+if(typeof evidenceIndex!=='number'||evidenceIndex<0){
+  if(document.head && document.createElement){
+    const style=document.createElement('style');
+    try{
+      style.textContent='body *{pointer-events:auto!important}';
+      document.head.appendChild(style);
+      for(const n of document.elementsFromPoint(x,y)){
+        if(n!==document.body && n!==document.documentElement && !layers.includes(n))layers.push(n);
+      }
+    }finally{style.remove();}
+  }
+  const found=new Set(layers);
+  for(const name of ['video','img','a[href]','[data-href],[data-permalink],[data-video-src],[data-mp4]']){
+    if(!media || layers.some(n=>n.matches?.('video,img')))break;
+    for(const n of Array.from(document.querySelectorAll(name)).slice(0,800)){
+      if(found.has(n))continue;
+      const r=n.getBoundingClientRect?.();
+      if(!r||r.width<=0||r.height<=0||x<r.left||x>r.right||y<r.top||y>r.bottom)continue;
+      layers.push(n);found.add(n);
+    }
+  }
+}
 globalThis.__pricoveryLayerCount=layers.length;
 const depth=typeof targetDepth==="number"?targetDepth:0;
 const direct=typeof evidenceIndex==='number' && evidenceIndex>=0;
 const record=direct?globalThis.__pricoveryEvidenceTargets?.[evidenceIndex]:null;
 const hit=direct?record?.node?.deref():(layers[depth]||(depth===0?document.elementFromPoint(x,y):null));
-if(direct && (!hit?.isConnected || record.source!==(hit.currentSrc||hit.src||'')))return '';
+if(direct && (!hit?.isConnected || globalThis.__pricoveryEvidencePage!==location.href ||
+  record.source!==(hit.currentSrc||hit.src||'') || (record.link && hit.closest?.('a[href]')?.href && record.link!==hit.closest('a[href]').href)))return '';
 if(!hit || origin!==location.origin) return '';
-const guard='form,input,textarea,select,[contenteditable="true"],[data-age-gate],dialog,[aria-modal="true"],[role="dialog"],[id*="captcha" i]';
-if(hit.closest(guard)) return '';
-const behind=media && !direct && !depth ? layers.find(n=>n.matches('video,img') && !n.closest(guard)) : null;
-const e=media ? (hit.closest('video,img,a[href]')||behind||hit.querySelector?.('a[href],video,img')||hit.closest?.('[data-href],[data-permalink]')) : hit;
-if(!e || e===document.body || e===document.documentElement ||
+const guard='input[type="password"],input[autocomplete="one-time-code"],input[autocomplete="cc-number"],[data-age-gate],[id*="captcha" i],form:has(input[type="password"]),[role="dialog"]:has(input[type="password"]),dialog:has(input[type="password"]),[aria-modal="true"]:has(input[autocomplete="one-time-code"])';
+if(hit.closest(guard) && (!media || direct || depth)) return '';
+const behind=media && !direct && !depth ? layers.find(n=>n.matches?.('video,img') && !n.closest(guard)) : null;
+if(hit.closest(guard) && !behind)return '';
+const candidate=hit.closest('video,img,a[href]');
+const e=media ? (candidate && !candidate.closest?.(guard) ? candidate :
+  behind||hit.querySelector?.('a[href],video,img')||hit.closest?.('[data-href],[data-permalink],[data-video-src],[data-mp4]')||hit) : hit;
+if(!e || e===document.body || e===document.documentElement || e.closest(guard) ||
    (!media && e.querySelector(guard))) return '';
 globalThis.__pricoveryTarget=e;
 let node=e, parts=[];
@@ -4654,7 +4796,7 @@ return 'body>'+parts.join('>');
 if(location.origin!==origin) return '';
 const start=globalThis.__pricoveryTarget;
 if(!start?.isConnected || !selector.startsWith('body>'))return '';
-const guard='form,input,textarea,select,[contenteditable="true"],[data-age-gate],dialog,[aria-modal="true"],[role="dialog"],[id*="captcha" i]';
+const guard='input[type="password"],input[autocomplete="one-time-code"],input[autocomplete="cc-number"],[data-age-gate],[id*="captcha" i],form:has(input[type="password"]),[role="dialog"]:has(input[type="password"]),dialog:has(input[type="password"]),[aria-modal="true"]:has(input[autocomplete="one-time-code"])';
 const vv=window.visualViewport;
 const w=vv?.width||innerWidth,h=vv?.height||innerHeight;
 const boxes=[],parts=selector.split('>');
@@ -4666,10 +4808,6 @@ while(n && n!==document.body && n!==document.documentElement && parts.length>1){
   const r=n.getBoundingClientRect();
   const x=r.left-(vv?.offsetLeft||0),y=r.top-(vv?.offsetTop||0);
   const x1=Math.max(0,x),y1=Math.max(0,y),x2=Math.min(w,x+r.width),y2=Math.min(h,y+r.height);
-  const overlay=['fixed','absolute','sticky'].includes(getComputedStyle(n).position);
-  const ad=!!n.closest('[data-ad],[data-ad-slot],[data-sponsored],[class*="advert" i],[aria-label="ad" i],[aria-label="sponsored" i],ins.adsbygoogle');
-  const big=r.height>=h*.8 && r.width>=w*.8;
-  if(!media && (big || n.querySelector('video') || n.localName==='video') && !ad && !overlay)break;
   if(x2>x1 && y2>y1){
     const tag=String(n.localName).slice(0,30);
     boxes.push({selector:path,tag,x:x1/w,y:y1/h,width:(x2-x1)/w,height:(y2-y1)/h});
@@ -4687,15 +4825,10 @@ globalThis.__pricoveryObserver?.disconnect();
 const applyHidden=()=>{
 for(const selector of hidden){
   const node=document.querySelector(selector);
-  const guard='form,input,textarea,select,[contenteditable="true"],dialog,[aria-modal="true"],[role="dialog"],[data-age-gate],[id*="captcha" i]';
+  const guard='input[type="password"],input[autocomplete="one-time-code"],input[autocomplete="cc-number"],[data-age-gate],[id*="captcha" i],form:has(input[type="password"]),[role="dialog"]:has(input[type="password"]),dialog:has(input[type="password"]),[aria-modal="true"]:has(input[autocomplete="one-time-code"])';
   if(!node || node.closest(guard) || node.querySelector(guard))continue;
-  const r=node.getBoundingClientRect();
-  const sensitive=(r.height>=innerHeight*.8 && r.width>=innerWidth*.8)||node.querySelector('video')||node.localName==='video';
-  const ad=!!node.closest('[data-ad],[data-ad-slot],[data-sponsored],[class*="advert" i],[aria-label="ad" i],[aria-label="sponsored" i],ins.adsbygoogle');
-  if(!sensitive || ad || ['fixed','absolute','sticky'].includes(getComputedStyle(node).position)){
-    node.setAttribute('data-pricovery-hidden','');
-    node.style.setProperty('display','none','important');
-  }
+  node.setAttribute('data-pricovery-hidden','');
+  node.style.setProperty('display','none','important');
 }
 };
 applyHidden();
@@ -4709,6 +4842,7 @@ if(hidden.length){
   });
   globalThis.__pricoveryObserver.observe(document.documentElement,{childList:true,subtree:true});
 }
+globalThis.__pricoveryStreams=null;
 globalThis.__pricoveryMedia=media;
 globalThis.__pricoveryMode=typeof previewMode==="string"?previewMode:"auto";
 globalThis.__pricoveryDetail=typeof detail!=="undefined"&&detail===true;
@@ -4795,7 +4929,10 @@ return true;
             saved.media = original.media
             saved.previewMode = original.previewMode
         }
-        if detail { saved.media = nil; saved.previewMode = nil }
+        if detail && saved.media?.hasPrefix("resource:") != true {
+            saved.media = nil
+            saved.previewMode = nil
+        }
         guard let host = url.host?.lowercased(), key(url, profile) != nil,
               let current = web.url, key(current, profile) == key(url, profile) else { return 0 }
         let policy = "return " + overlayPolicy.trimmingCharacters(in:.whitespacesAndNewlines)
@@ -4809,6 +4946,9 @@ return true;
             arguments: ["origin":"https://" + host, "hidden":saved.enabled ? saved.hidden : [], "media":saved.media ?? "",
                         "previewMode":saved.previewMode ?? "auto","detail":detail],
             as: Bool.self)
+        if let method = saved.media, method.hasPrefix("resource:"), web.url == current {
+            _ = await run(web, inventory, arguments:["origin":"https://" + host,"matchRule":method],as:String.self)
+        }
         return observe ? 0 : status
     }
 }
@@ -4886,25 +5026,52 @@ private final class PortraitScanner: NSObject, WKNavigationDelegate {
   const isMovie=u=>/\.(mp4|mov|m4v|m3u8)$/i.test(u.pathname);
   const isWatch=u=>/\/(?:watch|videos?|reels?|play|v|view|player|shorts|clips?|movies?|view_video\.php)(?:\/|$|[-_]\w)/i.test(u.pathname);
   const urlOf=x=>x?.href||x?.getAttribute?.('data-permalink')||x?.getAttribute?.('data-href')||x?.getAttribute?.('data-full-url');
-  function safeLink(raw){
+  const queryPost=u=>!!u.search && /\/(?:watch|videos?|reels?|play|view|player|shorts|clips?)\/?$/i.test(u.pathname) &&
+    /(?:^|[?&])(?:id|v|vid|video_id|videoid|clip_id|reel_id)=[^&]+/i.test(u.search);
+  // Mobile Shorts can publish desktop canonical links. Keep only the public ID
+  // on the current origin. Never forward a query, cookies or arbitrary redirects.
+  const yt=h=>/^(?:www\.|m\.)?youtube\.com$/i.test(h);
+  const shortsHost=yt(page.hostname);
+  function postURL(raw){
     const u=clean(raw);
+    if(shortsHost && u && u.protocol==='https:' && !u.port && yt(u.hostname) &&
+       /^\/shorts\/[\w-]{11}\/?$/.test(u.pathname))return clean(u.pathname.replace(/\/$/,''));
+    return u;
+  }
+  function safeLink(raw){
+    const u=postURL(raw);
     if(!u||u.href===page.href||u.origin!==page.origin||u.pathname==='/'&&!u.search||
        /\/(?:logout|signin|signout|login|delete|remove|report|subscribe|unsubscribe|register|account|buy|checkout|ads?|redirect|sponsored)(?:\/|$|[._-])/i.test(u.pathname)||
        /(?:^|[?&])(?:action|logout|remove|delete|redirect|redirect_uri|return_to|unsubscribe)=/i.test(u.search)||
-       /\.(?:jpe?g|gif|webp|png|avif|svg)$/i.test(u.pathname)||/\/(?:shorts|clips|reels?|videos?|explore|popular|trending)\/?$/i.test(u.pathname))return null;
+       /\.(?:jpe?g|gif|webp|png|avif|svg)$/i.test(u.pathname)||
+       /\/(?:explore|popular|trending)\/?$/i.test(u.pathname)||
+       (/\/(?:shorts|clips?|reels?|videos?)\/?$/i.test(u.pathname)&&!queryPost(u)))return null;
     return u;
   }
+  const hasPlayerCue=n=>!!n?.querySelector?.('[data-duration],[itemprop="duration"],[data-play],video,[aria-label*="play video" i],.play-button');
+  const opaquePost=u=>/\/(?:posts?|detail|item|entry|permalink|media|p)\/[^/]+\/?$/i.test(u.pathname) ||
+    /\/(?:posts?|detail|item|entry|media)\/?$/i.test(u.pathname) && /[?&](?:id|v)=[^&]+/i.test(u.search);
+  const cardParents=new WeakMap();
   function cardLink(node){
     const wrapped=node.closest?.('a[href]');
     const link=safeLink(urlOf(wrapped))||safeLink(urlOf(node));
     if(link)return link;
     if(wrapped || node.localName==='a')return null;
-    for(let n=node.parentElement,i=0;n && i<4;i++,n=n.parentElement){
+    const parent=node.parentElement;
+    if(!parent)return null;
+    if(cardParents.has(parent))return cardParents.get(parent);
+    const target=fromParent(parent);
+    cardParents.set(parent,target);
+    return target;
+  }
+  function fromParent(parent){
+    for(let n=parent,i=0;n && i<4;i++,n=n.parentElement){
       if(/^(?:html|body|nav|main|form|section|footer)$/i.test(n.localName)||suppressed(n))break;
       const specific=safeLink(urlOf(n));
       if(specific)return specific;
       const possible=n.querySelectorAll?.('a[href]')||[];
-      if(possible.length>12||(n.querySelectorAll?.('video')||[]).length>1)break;
+      if(possible.length>12||(n.querySelectorAll?.('video')||[]).length>1||
+         (n.querySelectorAll?.('img')||[]).length>2)break;
       const choices=new Map();
       for(const a of possible){
         if(suppressed(a)||a.hasAttribute?.('download'))continue;
@@ -4913,14 +5080,30 @@ private final class PortraitScanner: NSObject, WKNavigationDelegate {
       }
       const media=[...choices.values()].filter(u=>isWatch(u)||isMovie(u));
       if(media.length===1)return media[0];
-      if(choices.size===1&&preferLinks)return choices.values().next().value;
+      if(choices.size===1 && (preferLinks || hasPlayerCue(n) || opaquePost(choices.values().next().value)))return choices.values().next().value;
       if(choices.size>1)break;
     }
     return null;
   }
+  const opaqueTiles=new Map();
+  function repeatedTile(img,u){
+    if(!u || !img || !/[0-9]/.test(u.pathname) || !/\/[\w-]*\d[\w-]{2,}\/?$/i.test(u.pathname) ||
+       /\/(?:photos?|images?|album|gallery|users?|profiles?|channel|tags?|category|topics?|search|authors?)\//i.test(u.pathname) ||
+       img.closest?.('picture,figure,[aria-roledescription="carousel"],[data-carousel]'))return false;
+    const prefix=u.pathname.replace(/[^/]+\/?$/,'');
+    const seen=opaqueTiles.get(prefix);
+    if(!seen){opaqueTiles.set(prefix,{img,url:u.href});return false;}
+    if(seen.url===u.href)return false;
+    if(!followed.has(seen.img))card(seen.img,taughtNodes.has(seen.img),true);
+    return true;
+  }
   const lesson=globalThis.__pricoveryMedia;
   const taughtNodes=new Set();
-  if(lesson)try{for(const n of Array.from(document.querySelectorAll(lesson)).slice(0,800))taughtNodes.add(n);}catch{}
+  const learnedStreams=globalThis.__pricoveryStreams;
+  const streamRule=lesson?.startsWith('resource:');
+  const taughtURLs=streamRule && learnedStreams?.rule===lesson && learnedStreams.page===location.href ? learnedStreams.urls : [];
+  const explicitSources=taughtURLs.length ? new Set(taughtURLs) : null;
+  if(lesson && !streamRule)try{for(const n of Array.from(document.querySelectorAll(lesson)).slice(0,800))taughtNodes.add(n);}catch{}
   const followed=new Set();
   const videos=Array.from(document.querySelectorAll('video')).slice(0,800);
   const allPhotos=Array.from(document.querySelectorAll('img')).slice(0,300);
@@ -4960,9 +5143,12 @@ private final class PortraitScanner: NSObject, WKNavigationDelegate {
     for(const part of Array.from(node.querySelectorAll?.('video,img,a[rel="bookmark"]')||[]).slice(0,60))
       if(!suppressed(part))taughtNodes.add(part);
   }
-  function card(node,taught=false){
-    if(mode==='inline'||!node||node.mediaKeys||suppressed(node)||node.closest?.('form,dialog,[role="dialog"],[data-age-gate]'))return false;
+  function card(node,taught=false,repeat=false){
+    if(mode==='inline'||!node||node.mediaKeys||suppressed(node)||node.closest?.('[data-age-gate],form:has(input[type="password"]),[id*="captcha" i]'))return false;
     const isVideo=node.localName==='video'||videoSet.has(node);
+    if(detail && isVideo && (node.controls || (!node.closest?.('a[href]') &&
+       !node.closest?.('[data-preview],[data-preview-src],[data-hover-video],[class*="preview" i],[class*="thumb" i]'))))return false;
+    if(node.localName==='img' && node.closest?.('nav,aside,header,footer,[role="banner"],[class*="avatar" i],[class*="logo" i]'))return false;
     if(node.localName==='img'){
       const orig=clean(node.closest?.('a[href]')?.href);
       if(orig && /\.(gif|avif|webp|jpe?g|png|heic)$/i.test(orig.pathname))return false;
@@ -4972,14 +5158,21 @@ private final class PortraitScanner: NSObject, WKNavigationDelegate {
     const isAnchor=node.localName==='a';
     const target=cardLink(node);
     if(!target && !preferLinks)return false;
+    if(isVideo && !preferLinks && !node.closest?.('a[href]') &&
+       (node.controls || (queryPost(page) && videos.length===1 && !node.loop)))return false;
     const resources=[node.currentSrc,node.src,node.getAttribute?.('data-src'),node.getAttribute?.('data-preview'),
       node.getAttribute?.('data-video-src'),...Array.from(node.querySelectorAll?.('source')||[]).slice(0,12).map(n=>n.src||n.getAttribute?.('data-src'))].map(clean).filter(Boolean);
     const marker=!!node.closest?.('[data-preview],[data-preview-src],[data-hover-video],[class*="preview" i],[class*="thumb" i],[class*="teaser" i]') ||
       resources.some(u=>/(?:^|[\/_.-])(?:previews?|hover|thumbs?|teaser|trailer)(?:[\/_.-]|$)/i.test(u.pathname));
     const hint=isVideo && !node.controls && (node.loop || node.muted || node.autoplay);
-    if(target && !preferLinks && !(isWatch(target)||isMovie(target)||marker||hint||(isVideo&&!node.controls&&node.closest?.('a[href]'))))return false;
+    if(target && !preferLinks && !(isWatch(target)||isMovie(target)||marker||hint||(isVideo&&!node.controls&&node.closest?.('a[href]')))){
+      const sized=(node.naturalWidth||node.clientWidth||0)>=120 && (node.naturalHeight||node.clientHeight||0)>=100;
+      if(isVideo || !(taught || repeat || hasPlayerCue(node.parentElement) ||
+         (sized && (opaquePost(target)||repeatedTile(node,target)))))return false;
+    }
     if(!target && !(isVideo||marker))return false;
     if(target && resources.some(u=>u.href===target.href))return false;
+    if(explicitSources && resources.some(u=>explicitSources.has(u.href)))return false;
     const suppressedURLs=[];
     for(const u of resources){
       observed.add(u.href);
@@ -5004,15 +5197,27 @@ private final class PortraitScanner: NSObject, WKNavigationDelegate {
   for(const node of taughtNodes)if(!hidden(node)&&['a','video','img'].includes(node.localName))card(node,true);
   for(const v of videos)if(!followed.has(v))card(v,taughtNodes.has(v));
   for(const img of allPhotos) {
-    if(!followed.has(img) && (preferLinks||img.closest?.('a[href]')||img.getAttribute?.('data-preview')))card(img,taughtNodes.has(img));
+    if(!followed.has(img) && (preferLinks||img.closest?.('a[href]')||img.getAttribute?.('data-preview')||urlOf(img)||
+      (img.parentElement && !/^(?:html|body|nav|main|form|section|footer)$/i.test(img.parentElement.localName))))card(img,taughtNodes.has(img));
   }
 
+  if(shortsHost && !detail && /^\/shorts(?:\/|$)/i.test(page.pathname)){
+    const renderers='ytm-reel-item-renderer[data-video-id],ytm-shorts-lockup-view-model[data-video-id],ytd-reel-video-renderer[video-id],[is-shorts][data-video-id]';
+    for(const n of Array.from(document.querySelectorAll(renderers)).slice(0,120)){
+      if(suppressed(n))continue;
+      const id=n.getAttribute('data-video-id')||n.getAttribute('video-id');
+      if(/^[\w-]{11}$/.test(id||''))add('/shorts/'+id,n.getAttribute('aria-label'),null,null,0,0,97,true,true);
+    }
+  }
   // A short-feed route can replace its URL without creating video links.
   for(const raw of [page.href,document.querySelector('link[rel="canonical"]')?.href,
                     document.querySelector('meta[property="og:url"]')?.content]){
-    const u=clean(raw);
-    if(u && u.origin===page.origin && /^\/(?:shorts|reels?|clips|spotlight|(?:@[^/]+\/)?video)\/[a-zA-Z0-9_-]+\/?$/.test(u.pathname))
+    const u=postURL(raw);
+    if(u && u.origin===page.origin && !detail &&
+       !/[?&](?:action|logout|remove|delete|redirect|redirect_uri|return_to|unsubscribe)=/i.test(u.search) &&
+       (/^\/(?:shorts|reels?|clips|spotlight|(?:@[^/]+\/)?video)\/[a-zA-Z0-9_-]+\/?$/i.test(u.pathname) || queryPost(u)))
       add(u.href,document.title,null,null,0,0,102,true);
+
   }
   for(const m of ['meta[property="og:video:secure_url"]','meta[property="og:video"]','meta[property="og:video:url"]']){
     const u=clean(document.querySelector(m)?.content);
@@ -5054,10 +5259,10 @@ private final class PortraitScanner: NSObject, WKNavigationDelegate {
     if(u) add(u.href,node.title,null,'directVideo',0,0,85,false,true);
   }
   for(const picked of taughtNodes) {
-      if(followed.has(picked)||hidden(picked) || picked.mediaKeys || picked.closest?.('form,dialog,[role="dialog"],[data-age-gate]')) continue;
+      if(followed.has(picked)||hidden(picked) || picked.mediaKeys || picked.closest?.('[data-age-gate],form:has(input[type="password"]),[id*="captcha" i]')) continue;
       const type=picked.localName;
       if(type==='img' && mode!=='inline' && (posters.has(clean(picked.currentSrc||picked.src)?.href)||picked.closest?.('picture,figure,[data-video-id]')?.querySelector?.('video')))continue;
-      const hint=type==='img'?movieHint(picked):null;
+      const hint=type!=='video'&&type!=='a'?movieHint(picked):null;
       const u=type==='a'?clean(picked.href):hint||[picked.getAttribute?.('data-original'),picked.getAttribute?.('data-lazy-src'),picked.getAttribute?.('data-src'),picked.currentSrc,picked.src,
         picked.getAttribute?.('data-video-src'),picked.querySelector?.('source')?.src].map(clean).find(Boolean);
       if(!u && type==='video') {
@@ -5101,10 +5306,16 @@ private final class PortraitScanner: NSObject, WKNavigationDelegate {
       if(link)add(link.href,v.title,v.poster,null,w,h,vertical?105:42);
     }
   }
+  const currentPost=shortsHost?postURL(page.href)?.href:page.href;
+  if(links.has(currentPost) && !links.get(currentPost).kind && !detail){
+    const players=[...links.values()].filter(x=>x.kind==='directVideo' && !x.linkedVideo && !x.postLink &&
+      ['Video source','video.currentSrc','Taught video'].includes(x.evidencePath));
+    if(players.length===1){players[0].postLink=currentPost;links.delete(currentPost);}
+  }
   for (const a of Array.from(document.querySelectorAll('a[href]')).slice(0,800)) {
     if(suppressed(a)||followed.has(a)) continue;
-    const u=clean(a.href);
-    if (!u) continue;
+    const u=postURL(a.href);
+    if (!u || links.get(u.href)?.linkedVideo) continue;
     const title=(a.getAttribute('aria-label') || a.textContent || a.title || '').trim();
     const path=u.pathname.replace(/\/+$/,'');
     const img=a.querySelector('img');
@@ -5112,18 +5323,20 @@ private final class PortraitScanner: NSObject, WKNavigationDelegate {
     const portrait=h>w*1.12 && w>=100;
     const parts=path.split('/').filter(Boolean);
     const last=parts[parts.length-1] || '';
-    const isDirectory=short.test(last) || (category.test(title) && !img && !a.querySelector('video'));
+    const queryItem=queryPost(u);
+    const isDirectory=!queryItem && (short.test(last) || (category.test(title) && !img && !a.querySelector('video')));
     if (isDirectory && u.origin===page.origin && u.href!==page.href && !u.search && parts.length<=3 && !/logout|delete|remove|signout|unsubscribe/i.test(path)) {
       directories.set(u.href,{url:u.href,name:title.slice(0,60)||last});
       continue;
     }
     const direct=/\.(mp4|mov|m4v|m3u8)$/i.test(path);
     const marked=short.test(path) && !isDirectory;
-    const media=direct || marked || /\/(watch|videos?|play|playlist|v|view|player)(\/|$)/i.test(path)
+    const media=direct || marked || queryItem || /\/(watch|videos?|play|playlist|v|view|player)(\/|$)/i.test(path)
       || a.querySelector('video,[itemprop="duration"],[data-duration]') || /\b\d{1,2}:\d{2}\b/.test(title);
     if (!media || (!direct && !safeLink(a.href)) || isDirectory) continue;
     add(u.href,title || img?.alt,img?.currentSrc || img?.src,direct?'directVideo':null,0,0,
-      marked?95:portrait?75:30,marked||portrait);
+      marked?95:portrait?75:30,marked||portrait,queryItem);
+    if(!direct && queryItem && links.has(u.href))links.get(u.href).linkedVideo=true;
   }
   for (const img of allPhotos) {
     if(hidden(img)||followed.has(img)||img.closest?.('nav,aside,header,footer,[role="banner"],[class*="avatar" i],[class*="logo" i]'))continue;
@@ -5159,14 +5372,29 @@ private final class PortraitScanner: NSObject, WKNavigationDelegate {
     first.galleryID=first.url;
     for(const item of items.slice(1))links.delete(item.url);
   }
+  for(const raw of taughtURLs){
+    const u=clean(raw);
+    if(!u || u.protocol!=='https:')continue;
+    add(u.href,document.title,null,'directVideo',0,0,530,false,true,true);
+    const item=links.get(u.href);
+    if(item)item.evidencePath='Taught video source';
+  }
   const explicitMovie=item=>item.kind==='directVideo' &&
     (item.evidencePath==='Taught video attribute'||item.evidencePath==='Image with video attribute') &&
     !/(?:^|[\/_.-])(?:previews?|hover|thumbs?|teaser|trailer)(?:[\/_.-]|$)/i.test(clean(item.url)?.pathname||'');
-  const items=[...links.values()].filter(item=>!preferLinks||item.linkedVideo||item.kind==="image"||explicitMovie(item)||(!item.kind&&safeLink(item.url))).sort((a,b)=>b.score-a.score).slice(0,40);
+  const items=[...links.values()].filter(item=>!preferLinks||item.linkedVideo||item.kind==="image"||explicitSources?.has(item.url)||explicitMovie(item)||(!item.kind&&safeLink(item.url))).sort((a,b)=>b.score-a.score).slice(0,40);
   // Only an explicit link to an original image is definitive. A bare JPG, GIF or WebP may still turn into video.
+  const videoFeed=/\/(?:shorts|reels?|clips?|spotlight)(?:\/[^/]+)?\/?$/i.test(page.pathname) ||
+      /\/videos?\/?$/i.test(page.pathname) && /[?&](?:id|vid|v|video_?id)=/i.test(page.search);
+  if(videoFeed && !detail){
+    for(let i=items.length-1;i>=0;i--){
+      const row=items[i];
+      if(row.kind==='image' && !row.taught && !confirmedPhotos.has(row.url) && !row.gallery && !row.postLink)items.splice(i,1);
+    }
+  }
   const ambiguous=item=>item.kind==="image"&&!confirmedPhotos.has(item.url);
   const needsVisualCheck=pendingVisual||items.some(x=>ambiguous(x)||x.gallery?.some(ambiguous));
-  return JSON.stringify({needsVisualCheck,pendingVisual,matched:taughtNodes.size,adCount:adNodes.size,duplicates:repeated.size,items,directories:[...directories.values()].slice(0,4)});
+  return JSON.stringify({needsVisualCheck,pendingVisual,matched:taughtNodes.size+taughtURLs.length,adCount:adNodes.size,duplicates:repeated.size,items,directories:[...directories.values()].slice(0,4)});
 })()
 """#
     static func settleVisual(_ web: WKWebView, initial: Result?, page: URL, profile: UUID,
@@ -5220,6 +5448,16 @@ private final class PortraitScanner: NSObject, WKNavigationDelegate {
     private var allowedHost = ""
     private var finished = false
     private var failed = false
+    private var documentID = UUID()
+    func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
+        documentID = UUID()
+    }
+    static func sameListing(_ page: URL, _ current: URL?, detail: Bool) -> Bool {
+        guard let current, current.scheme == "https", page.scheme == "https",
+              current.user == nil, current.password == nil, current.port == nil,
+              page.host?.lowercased() == current.host?.lowercased() else { return false }
+        return !detail || current == page
+    }
     func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction,
                  decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
         guard let url = action.request.url, url.scheme == "https",
@@ -5244,7 +5482,7 @@ private final class PortraitScanner: NSObject, WKNavigationDelegate {
   const point=document.elementFromPoint(innerWidth/2,innerHeight/2);
   const skip='[data-ad-slot],[data-ad-unit],[data-sponsored="true"],[aria-label="Sponsored" i],[aria-label="Advertisement" i],.ad-container,.ad-slot,.sponsored,ins.adsbygoogle,[data-pricovery-hidden],dialog,[aria-modal="true"]';
   const selector=globalThis.__pricoveryMedia;
-  if(selector)try{candidates.push(...Array.from(document.querySelectorAll(selector)).slice(-8));}catch{}
+  if(selector && !selector.startsWith("resource:"))try{candidates.push(...Array.from(document.querySelectorAll(selector)).slice(-8));}catch{}
   candidates.push(...Array.from(document.querySelectorAll('video,[role="feed"],article,main')).slice(-24));
   if(point)candidates.push(point);
   for (const child of candidates){
@@ -5375,13 +5613,18 @@ private final class PortraitScanner: NSObject, WKNavigationDelegate {
         known.removeAll()
     }
     private func remember(_ items: [PricoveryClip], on web: WKWebView) async {
-        let ids = Array(Set(items.flatMap { clip in [clip.id] + (clip.gallery ?? []).map(\.url) }))
+        var ids = Set<String>()
+        for clip in items {
+            ids.insert(clip.id)
+            if clip.kind == "directVideo", let post = clip.postLink { ids.insert(post) }
+            for child in clip.gallery ?? [] { ids.insert(child.url) }
+        }
         known.formUnion(ids)
         _ = await SitePrivacy.run(web, """
         const seen=(globalThis.__pricoveryExclude??=new Set());
         for(const id of ids)seen.add(id);
         return true;
-        """, arguments: ["ids":ids], as: Bool.self)
+        """, arguments: ["ids":Array(ids)], as: Bool.self)
     }
     func begin(_ url: URL, profile: UUID, signedIn: Bool, onGate: () -> Void,
                load: @MainActor (WKWebView,URL) -> Void = { web, target in
@@ -5390,7 +5633,7 @@ private final class PortraitScanner: NSObject, WKNavigationDelegate {
         await scan(url, profile:profile, signedIn:signedIn, singlePage:false, retain:true, onGate:onGate, load:load)
     }
     // A detached WKWebView can coalesce scroll events and throttle lazy
-    // loaders. Keep it in the active scene only during a refill, below the
+    // loaders. Keep it in the active scene during scans and refills, below the
     // app and an opaque shield. It cannot present UI, receive taps or play.
     private func renderListing(_ web: WKWebView) -> UIView? {
         guard web.superview == nil else { return nil }
@@ -5452,28 +5695,39 @@ private final class PortraitScanner: NSObject, WKNavigationDelegate {
             guard !Task.isCancelled, retainedPage === web, let current = web.url,
                   current.scheme == "https", current.port == nil,
                   let host = current.host?.lowercased(), permits(host) else { break }
+            let document = documentID
+            let validRead = { @MainActor in
+                !Task.isCancelled && self.retainedPage === web && self.documentID == document &&
+                Self.sameListing(current,web.url,detail:false)
+            }
             let status = await SitePrivacy.apply(web, url:current, profile:profile, lesson:lesson)
             if status == 2 || status == 3 { onGate(); close(); return batch }
             if status == 1 { try? await Task.sleep(nanoseconds:500_000_000); continue }
-            guard !Task.isCancelled, web.url == current else { continue }
+            guard validRead() else { break }
             guard let result = await Self.read(web) else { observe?(.readFailed,1); continue }
             record(result)
             lastMatched = result.matched
-            guard web.url == current, retainedPage === web, !Task.isCancelled else { break }
+            guard validRead() else { break }
             offerDirect(result)
             var fresh = result.items.filter { !known.contains($0.id) && (!$0.isImage || $0.mediaEvidence == true) }
             if (movedList && fresh.isEmpty && pass > 0) || result.recheck {
                 // A lazy loader can swap the resource after the scroll event.
                 do { try await Task.sleep(nanoseconds:470_000_000) } catch { return [] }
-                guard web.url == current, retainedPage === web else { break }
-                let later = await SitePrivacy.apply(web, url:current, profile:profile, lesson:lesson)
+                guard validRead(), let visible = web.url else { break }
+                let later = await SitePrivacy.apply(web, url:visible, profile:profile, lesson:lesson)
                 if later == 2 || later == 3 { onGate(); close(); return batch }
-                guard web.url == current, retainedPage === web, !Task.isCancelled else { break }
+                guard validRead() else { break }
                 if later == 1 { continue }
                 if let late = await Self.read(web) {
                     record(late)
                     lastMatched = late.matched
-                    fresh = late.items.filter { !known.contains($0.id) && (!$0.isImage || $0.mediaEvidence == true) }
+                    guard validRead() else { break }
+                    // Preserve links from the previous slot when a virtualized page
+                    // swaps it while a lazy image is settling. Drop stale posters.
+                    var kept = Set<String>()
+                    fresh = (fresh.filter { !$0.isImage } + late.items).filter {
+                        !known.contains($0.id) && (!$0.isImage || $0.mediaEvidence == true) && kept.insert($0.id).inserted
+                    }
                 }
             }
             guard !Task.isCancelled, retainedPage === web else { return [] }
@@ -5530,6 +5784,8 @@ private final class PortraitScanner: NSObject, WKNavigationDelegate {
         _ = await SitePrivacy.install(web, url: url, profile: profile)
         web.navigationDelegate = self
         defer { if retainedPage !== web { web.stopLoading(); web.navigationDelegate = nil } }
+        let shield = renderListing(web)
+        defer { if let shield { web.removeFromSuperview(); shield.removeFromSuperview() } }
         var target = url
         var candidates: [PricoveryClip] = []
         for depth in 0...1 {
@@ -5546,6 +5802,11 @@ private final class PortraitScanner: NSObject, WKNavigationDelegate {
             guard let landedHost = landed.host?.lowercased(), permits(landedHost) else {
                 observe?(.navigationFailed,1); Diagnostics.note("scan.unexpected.origin"); break
             }
+            let document = documentID
+            let stillHere = { @MainActor in
+                !Task.isCancelled && self.documentID == document &&
+                Self.sameListing(landed,web.url,detail:singlePage)
+            }
             var overlay = await SitePrivacy.apply(web, url: landed, profile: profile, detail: singlePage, lesson:lesson)
             if overlay == 1 {
                 try? await Task.sleep(nanoseconds: 600_000_000)
@@ -5554,23 +5815,35 @@ private final class PortraitScanner: NSObject, WKNavigationDelegate {
             if overlay == 2 || overlay == 3 { observe?(.prompt,1); onGate(); return [] }
             var blocked = false
             let snapshot = await Self.read(web)
-            guard !Task.isCancelled, web.url == landed else { return [] }
+            guard stillHere() else { return [] }
             if retain, !singlePage, overlay == 0, let snapshot { offerDirect(snapshot) }
             var result = await Self.settleVisual(web,initial:snapshot,page:landed,profile:profile,
                                                  detail:singlePage,lesson:lesson) { blocked = true }
             if blocked { observe?(.prompt,1); onGate(); return [] }
-            guard web.url == landed, !Task.isCancelled else { return [] }
+            guard stillHere() else { return [] }
+            if web.url != landed, let visible = web.url {
+                let status = await SitePrivacy.apply(web,url:visible,profile:profile,detail:singlePage,lesson:lesson)
+                if status == 2 || status == 3 { onGate(); return [] }
+                guard stillHere() else { return [] }
+                let latest = await Self.read(web)
+                result = latest?.items.isEmpty == false ? latest : snapshot
+            }
+            let awaitMethod = SitePrivacy.rules(lesson ?? landed,profile).media?.hasPrefix("resource:") == true
             for delay in [350, 700, 1200, 1700] {
-                if result?.items.contains(where: { singlePage ? $0.kind == "directVideo" : ($0.mediaEvidence == true || $0.kind == "directVideo" || $0.portraitRank == 0) }) == true { break }
+                if let rows = result?.items, rows.contains(where:{ row in
+                    if awaitMethod { return row.taught == true }
+                    if singlePage { return row.kind == "directVideo" }
+                    return row.mediaEvidence == true || row.kind == "directVideo" || row.portraitRank == 0
+                }) { break }
                 do { try await Task.sleep(nanoseconds: UInt64(delay) * 1_000_000) } catch { return [] }
-                guard web.url == landed else { return [] }
-                let late = await SitePrivacy.apply(web, url: landed, profile: profile, detail: singlePage, lesson:lesson)
+                guard stillHere(), let visible = web.url else { return [] }
+                let late = await SitePrivacy.apply(web, url: visible, profile: profile, detail: singlePage, lesson:lesson)
                 if late == 2 || late == 3 { onGate(); return [] }
-                guard !Task.isCancelled, web.url == landed else { return [] }
+                guard stillHere() else { return [] }
                 if late == 1 { continue }
                 result = await Self.read(web) ?? result
             }
-            guard let result, !Task.isCancelled else { break }
+            guard let result, stillHere() else { break }
             record(result)
             candidates += result.items.filter { !$0.isImage || $0.mediaEvidence == true }
             if singlePage || candidates.contains(where: { $0.taught == true }) { break }
@@ -5645,6 +5918,8 @@ private struct PricoveryBrowserView: View {
     private func inspect(prompt: Bool = false) {
         guard let page = web.url, let host = SitePrivacy.key(page,profileID),
               host == SitePrivacy.key(displayedURL,profileID) else { notice = "Open an HTTPS page first."; return }
+        if displayedURL != page { showHost(page) }
+        proposedStream = nil
         let version = UUID()
         inspectVersion = version
         evidence = []
@@ -5652,13 +5927,114 @@ private struct PricoveryBrowserView: View {
         showInspector = true
         Task { @MainActor in
             let rows = await SitePrivacy.inspect(web,page:page,profile:profileID)
-            guard version == inspectVersion, web.url == page else { return }
+            guard version == inspectVersion else { return }
+            guard web.url == page else {
+                inspectMessage = "The page moved. Rescan its current media."
+                return
+            }
             evidence = rows ?? []
             inspectMessage = rows == nil ? "This page changed or was unreadable. Rescan when it settles." :
                 prompt ? "The site is displaying a prompt. These signals were already on the page. Complete any required verification in the browser." :
                 "These are signals from the loaded page. A request can be a preview or an ad. Rescan after opening a post to see what changed."
         }
     }
+    @State private var inspectorBusy = false
+    @State private var openedPost: URL?
+    @State private var parentListing: URL?
+    @State private var proposedStream: SitePrivacy.Evidence?
+    private func actOnEvidence(_ row: SitePrivacy.Evidence, open: Bool) {
+        guard !inspectorBusy, !collecting, let page = web.url, page == displayedURL,
+              let host = page.host?.lowercased(), SitePrivacy.key(page,profileID) != nil else {
+            inspectMessage = "The page changed. Rescan to see its current media."
+            return
+        }
+        let version = inspectVersion
+        inspectorBusy = true
+        Task { @MainActor in
+            defer { inspectorBusy = false }
+            if !open {
+                let status = await SitePrivacy.apply(web,url:page,profile:profileID)
+                guard version == inspectVersion, showInspector else { return }
+                if status == 2 || status == 3 {
+                    inspectMessage = "Complete the website prompt before adding this video."
+                    return
+                }
+            }
+            let args: [String:Any] = ["origin":"https://" + host, "actionIndex":row.id, "action":open ? "open" : "use"]
+            let raw = await SitePrivacy.run(web,SitePrivacy.inventory,arguments:args,as:String.self)
+            guard version == inspectVersion, showInspector, !Task.isCancelled else { return }
+            guard page == web.url, let raw, !raw.isEmpty else {
+                inspectMessage = "This item changed. Rescan and select it again."
+                return
+            }
+            if open {
+                guard let link = PricoveryFeedModel.webURL(raw), link.scheme == "https",
+                      link.port == nil, link.host?.lowercased() == row.openHost else {
+                    inspectMessage = "This link is no longer available."
+                    return
+                }
+                parentListing = link.host?.lowercased() == host ? page : nil
+                openedPost = link
+                showInspector = false
+                web.load(URLRequest(url:link))
+                return
+            }
+            guard row.canUse, let choice = try? JSONDecoder().decode(SitePrivacy.StreamChoice.self,from:Data(raw.utf8)),
+                  choice.url.scheme == "https", choice.url.host?.lowercased() == row.host, choice.url.port == nil,
+                  choice.url.user == nil, choice.url.password == nil, choice.method.hasPrefix("resource:"),
+                  PricoveryProfilePolicy.listingURL(page) != nil else {
+                inspectMessage = "Choose a direct HTTPS video or playlist."
+                return
+            }
+            var rules = SitePrivacy.rules(page,profileID)
+            rules.media = choice.method
+            rules.previewMode = "auto"
+            guard SitePrivacy.save(rules,page,profileID) else {
+                inspectMessage = "The method could not be saved."
+                return
+            }
+            let parent = openedPost == page ? parentListing : nil
+            let clip = PricoveryClip(url:choice.url.absoluteString,title:web.title ?? row.host,
+                                     thumbnail:nil,kind:"directVideo",originalPage:page.absoluteString,
+                                     mediaEvidence:true,taught:true,postLink:parent == nil ? nil : page.absoluteString,
+                                     evidencePath:"Taught video source")
+            let entry = parent ?? page
+            onLesson(entry,sessionAllowed(entry))
+            Diagnostics.note("inspect.teach")
+            showInspector = false
+            await deliver([clip],page:page,listing:parent)
+        }
+    }
+    private func evidenceRow(_ row: SitePrivacy.Evidence) -> some View {
+        VStack(alignment:.leading,spacing:6) {
+            Text(String(row.id + 1) + " · " + row.kind + (row.format.isEmpty ? "" : " · " + row.format.uppercased())).font(.headline)
+            Text(row.via + (row.host.isEmpty ? "" : " · " + row.host)).font(.subheadline)
+            if !row.ancestry.isEmpty { Text(row.ancestry).font(.caption.monospaced()) }
+            if row.changed { Text("Changed since previous scan").font(.caption).foregroundStyle(.blue) }
+            if row.covered { Label("Covered by another layer",systemImage:"square.stack").font(.caption) }
+            else if !row.inView && !row.ancestry.isEmpty { Text("Outside the viewport or hidden").font(.caption) }
+            if !row.openHost.isEmpty {
+                Button("Open link · " + row.openHost,systemImage:"arrow.right.circle") {
+                    actOnEvidence(row,open:true)
+                }
+            }
+            if row.canUse {
+                Button("Use as video source",systemImage:"play.rectangle") { proposedStream = row }
+            }
+            if row.inView && !row.ancestry.isEmpty && row.kind != "Protected" {
+                let media = row.kind != "Marked ad" && row.kind != "Ad slot"
+                Button(media ? "Outline media" : "Outline ad layer",systemImage:"scope") {
+                    guard web.url == displayedURL else { inspectMessage = "Page changed. Rescan to continue."; return }
+                    showInspector = false
+                    beginPick(media)
+                    pick(.zero,media:media,evidenceIndex:row.id)
+                }
+            }
+        }
+        .buttonStyle(.borderless)
+        .disabled(inspectorBusy)
+    }
+
     private var browserInspector: some View {
         NavigationStack {
             List {
@@ -5666,31 +6042,14 @@ private struct PricoveryBrowserView: View {
                     Toggle("Inspect behind popups",isOn:inspectBinding)
                     Text("On opens this report if a prompt interrupts Add media. Off waits for you to finish. You can always inspect this page manually.").font(.footnote)
                     Text(inspectMessage).font(.footnote).foregroundStyle(.secondary)
-                    Button("Rescan this page",systemImage:"arrow.clockwise") { inspect() }
+                    Button("Rescan this page",systemImage:"arrow.clockwise") { inspect() }.disabled(inspectorBusy)
+                    if inspectorBusy { ProgressView("Checking the selected item…") }
                 } footer: {
-                    Text("Local to this profile and site. No additional requests, clicks or form submissions. Only counts go to Console.")
+                    Text("Rescanning reads the current page locally. Open link visits the destination in this browser. Only counts go to Console.")
                 }
                 Section("Loaded signals · \(evidence.count)") {
                     if evidence.isEmpty { Text("No media signals yet. Play a video or scroll, then rescan.") }
-                    ForEach(evidence) { row in
-                        VStack(alignment:.leading,spacing:4) {
-                            Text(row.kind + (row.format.isEmpty ? "" : " · " + row.format.uppercased())).font(.headline)
-                            Text(row.via + (row.host.isEmpty ? "" : " · " + row.host)).font(.subheadline)
-                            if !row.ancestry.isEmpty { Text(row.ancestry).font(.caption.monospaced()) }
-                            if row.inView && !row.ancestry.isEmpty && row.kind != "Protected" {
-                                let media = row.kind != "Marked ad" && row.kind != "Ad slot"
-                                Button(media ? "Outline media" : "Outline ad layer",systemImage:"scope") {
-                                    guard web.url == displayedURL else { return }
-                                    showInspector = false
-                                    beginPick(media)
-                                    pick(.zero,media:media,evidenceIndex:row.id)
-                                }.buttonStyle(.borderless)
-                            }
-                            if row.changed { Text("Changed since previous scan").font(.caption).foregroundStyle(.blue) }
-                            if row.covered { Label("Covered by another layer",systemImage:"square.stack").font(.caption) }
-                            else if !row.inView && !row.ancestry.isEmpty { Text("Outside the viewport or hidden").font(.caption) }
-                        }.textSelection(.enabled)
-                    }
+                    ForEach(evidence) { row in evidenceRow(row) }
                 }
                 Section {
                     Button("Teach a media location",systemImage:"scope") { showInspector = false; beginPick(true) }
@@ -5698,6 +6057,15 @@ private struct PricoveryBrowserView: View {
                 }
             }
             .navigationTitle("Media inspector").navigationBarTitleDisplayMode(.inline)
+            .confirmationDialog("Teach this video source?",isPresented:Binding(
+                get:{ proposedStream != nil },set:{ if !$0 { proposedStream = nil } }
+            ),titleVisibility:.visible,presenting:proposedStream) { row in
+                Button("Save method and add video") { actOnEvidence(row,open:false) }
+                Button("Cancel",role:.cancel) {}
+            } message: { row in
+                Text("Use " + (row.format.isEmpty ? "streams" : row.format.uppercased()) + " from " + row.host + " found the same way. This replaces the method for this site layout across profiles. Account sessions remain separate.")
+            }
+            .onDisappear { inspectVersion = UUID(); proposedStream = nil; evidence = [] }
             .toolbar { ToolbarItem(placement:.confirmationAction) { Button("Done") { showInspector = false } } }
         }
     }
@@ -5733,6 +6101,7 @@ private struct PricoveryBrowserView: View {
         _protection = State(initialValue: SitePrivacy.rules(url, profileID).enabled)
     }
     private func showHost(_ current: URL) {
+        if current != openedPost { openedPost = nil; parentListing = nil }
         let rules = SitePrivacy.rules(current, profileID)
         if current != displayedURL {
             evidence = []
@@ -5788,9 +6157,8 @@ private struct PricoveryBrowserView: View {
                     Button("Forget media location", systemImage: "xmark.circle") { changeRules { $0.media = nil } }
                 }
                 Button("Save this page as a source", systemImage: "bookmark") {
-                    guard let page = web.url, SitePrivacy.key(page, profileID) != nil,
-                          page.query == nil, page.fragment == nil else {
-                        notice = "Choose an HTTPS page without a query or fragment to save its address."
+                    guard let page = web.url, PricoveryProfilePolicy.listingURL(page) != nil else {
+                        notice = "Choose a standard HTTPS page to save its address."
                         return
                     }
                     showHost(page)
@@ -5933,8 +6301,14 @@ private struct PricoveryBrowserView: View {
         notice = media ? "Tap a video, image or media link." : "Tap an ad, then adjust the highlighted area."
     }
     private func pick(_ point: CGPoint, media: Bool, depth: Int = 0, evidenceIndex: Int = -1) {
-        guard !savingPick, let current = web.url, let host = current.host?.lowercased(), current == displayedURL,
+        guard !savingPick, let current = web.url, let host = current.host?.lowercased(),
+              SitePrivacy.key(current,profileID) != nil,
+              SitePrivacy.key(current,profileID) == SitePrivacy.key(displayedURL,profileID),
               web.bounds.width > 0, web.bounds.height > 0 else { return }
+        if current != displayedURL {
+            guard evidenceIndex < 0 else { notice = "This item changed. Rescan in Media inspector."; return }
+            displayedURL = current
+        }
         clearPick()
         lastPoint = point
         targetLayer = depth
@@ -5984,8 +6358,13 @@ private struct PricoveryBrowserView: View {
         example = count.map { $0 > 0 ? "\($0) media matches · " + box.tag : "No usable matches yet. Try another layer or mode." } ?? "Could not read the selection."
     }
     private func confirmPick() {
-        guard !savingPick, let media = picking, let box = selectedBox, let current = web.url, current == displayedURL,
+        guard !savingPick, let media = picking, let box = selectedBox, let current = web.url,
               let host = current.host?.lowercased(), SitePrivacy.key(current,profileID) != nil else { return }
+        guard current == displayedURL else {
+            clearPick()
+            notice = "The page changed. Tap the target again."
+            return
+        }
         let token = pickToken
         savingPick = true
         Task {
@@ -6004,7 +6383,7 @@ private struct PricoveryBrowserView: View {
                 let script = """
                 if (location.origin!==origin) return false;
                 const target=document.querySelector(selector);
-                if(!target||!target.contains(globalThis.__pricoveryTarget)||target.closest('form,dialog,[role=dialog],[aria-modal=true],[data-age-gate]')||target.querySelector('input,form,iframe,[data-age-gate]'))return false;
+                if(!target||!target.contains(globalThis.__pricoveryTarget)||target.closest('[data-age-gate],[id*="captcha" i]')||target.querySelector('input[type=password],[data-age-gate]'))return false;
                 target.style.setProperty('visibility','hidden','important');
                 return true;
                 """
@@ -6079,11 +6458,10 @@ private struct PricoveryBrowserView: View {
                 if !(await SitePrivacy.install(web, url: url, profile: profileID)) { notice = "Network ad blocking unavailable." }
                 started = true
             }
-            .confirmationDialog("Save " + displayedURL.absoluteString + " to this profile?", isPresented: $confirmPage, titleVisibility: .visible) {
+            .confirmationDialog("Save " + (PricoveryProfilePolicy.listingURL(displayedURL)?.absoluteString ?? "this page") + " to this profile?", isPresented: $confirmPage, titleVisibility: .visible) {
                 Button("Save page") {
-                    guard displayedURL == web.url, displayedURL.query == nil, displayedURL.fragment == nil,
-                          SitePrivacy.key(displayedURL, profileID) != nil else { return }
-                    onRemember(displayedURL)
+                    guard displayedURL == web.url, let clean = PricoveryProfilePolicy.listingURL(displayedURL) else { return }
+                    onRemember(clean)
                     notice = "Page saved. Tapes will rescan it on refresh."
                 }
                 Button("Cancel", role: .cancel) {}
@@ -6128,16 +6506,16 @@ private struct PricoveryBrowserView: View {
             }
         }
     }
-    private func deliver(_ links: [PricoveryClip], page: URL) async {
+    private func deliver(_ links: [PricoveryClip], page: URL, listing: URL? = nil) async {
         guard web.url == page else { notice = "The page changed. Tap Add media again."; return }
-        let keep = sessionAllowed(page) && (UserDefaults.standard.object(forKey:"pricovery.continuous") as? Bool ?? true)
+        let keep = listing == nil && sessionAllowed(page) && (UserDefaults.standard.object(forKey:"pricovery.continuous") as? Bool ?? true)
         if keep { await web.setAllMediaPlaybackSuspended(true) }
         guard !Task.isCancelled, web.url == page else {
             if keep { await web.setAllMediaPlaybackSuspended(false) }
             notice = "The page changed. Tap Add media again."
             return
         }
-        onCollect(BrowserBatch(page:page,links:links,profile:profileID,live:keep ? web : nil))
+        onCollect(BrowserBatch(page:listing ?? page,links:links,profile:profileID,live:keep ? web : nil))
     }
     private func scan() {
         guard !collecting, let current = web.url else { return }

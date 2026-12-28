@@ -189,6 +189,8 @@ struct FeedProbe: App {
         precondition(!PortraitScanner.sameSite("www.site.example", "m.site.example.attacker.test"))
         precondition(!PortraitScanner.sameSite("one.site.example", "two.site.example"))
         precondition(!PortraitScanner.sameSite("m.test", "www.test"))
+        guard await checkReelRecovery(profile:first) else { return }
+
         let origin = URL(string:"https://media.example/shorts")!
         let found = await PortraitScanner.collect(origin, profile: first, signedIn: false, load: { web, url in
             web.loadHTMLString("<a href='/shorts/42'>Science</a><a href='/news'>News</a>", baseURL: url)
@@ -317,6 +319,93 @@ struct FeedProbe: App {
         }
         finish("PASS")
     }
+
+    private func checkReelRecovery(profile: UUID) async -> Bool {
+        guard let start = PricoveryFeedModel.sourceInputURL("www.sample.test/video?Id="),
+              let first = PricoveryFeedModel.sourceInputURL("www.sample.test/video?id=1"),
+              let second = PricoveryFeedModel.sourceInputURL("www.sample.test/video?id=2"),
+              let mobile = PricoveryFeedModel.sourceInputURL("m.Youtube.Com/shorts") else {
+            finish("FAIL reel source syntax")
+            return false
+        }
+        precondition(PricoveryFeedModel.emptyQueryFeed(start))
+        precondition(!PricoveryFeedModel.emptyQueryFeed(first) && PricoveryFeedModel.queryFeed(first))
+        precondition(PricoveryProfilePolicy.listingURL(start)?.query == "Id=")
+        precondition(PricoveryProfilePolicy.listingURL(first)?.query == "id=1")
+        precondition(PortraitScanner.sameListing(start,first,detail:false))
+        precondition(!PortraitScanner.sameListing(start,first,detail:true))
+        precondition(!PortraitScanner.sameListing(start,mobile,detail:false))
+        precondition(!PortraitScanner.sameListing(start,URL(string:"http://www.sample.test/video?id=1"),detail:false))
+        let rows = await PortraitScanner.collect(start,profile:profile,signedIn:false) { web,url in
+            web.loadHTMLString("""
+            <!doctype html><meta name="viewport" content="width=device-width, initial-scale=1">
+            <a href="?id=1"><img width="260" height="360" data-src="/a.jpg"></a>
+            <a href="?id=2"><img width="260" height="360" data-src="/b.jpg"></a>
+            """,baseURL:url)
+        }
+        guard rows.map(\.url) == [first.absoluteString,second.absoluteString],
+              rows.allSatisfy({ $0.linkedVideo == true && !$0.isImage }) else {
+            finish("FAIL query thumbnails")
+            return false
+        }
+        let mobileRows = await PortraitScanner.collect(mobile,profile:profile,signedIn:false) { web,url in
+            web.loadHTMLString("""
+            <!doctype html><link rel="canonical" href="https://www.youtube.com/shorts/abcdefgh123">
+            """,baseURL:url)
+        }
+        guard mobileRows.count == 1, mobileRows.first?.url.lowercased() == "https://m.youtube.com/shorts/abcdefgh123" else {
+            finish("FAIL mobile canonical")
+            return false
+        }
+        let changing = await PortraitScanner.collect(start,profile:profile,signedIn:false) { web,url in
+            web.loadHTMLString("""
+            <!doctype html><body><script>
+            setTimeout(()=>history.replaceState(null,'','?id=2'),400)
+            </script>
+            """,baseURL:url)
+        }
+        guard changing.contains(where:{ $0.url == second.absoluteString }) else {
+            finish("FAIL history changed during scan")
+            return false
+        }
+        var browser: WKWebView?
+        _ = await PortraitScanner.collect(first,profile:profile,signedIn:false) { web,url in
+            browser = web
+            web.loadHTMLString("""
+            <!doctype html><a href="?id=2"><img width="250" height="160" data-src="/poster.jpg"></a>
+            <video controls data-src="https://cdn.test/one.mp4?token=sample"></video>
+            """,baseURL:url)
+        }
+        guard let web = browser,
+              let rows = await SitePrivacy.inspect(web,page:first,profile:profile),
+              let link = rows.first(where:{ !$0.openHost.isEmpty }),
+              let stream = rows.first(where:{ $0.canUse }) else {
+            finish("FAIL actionable inspector")
+            return false
+        }
+        let args: [String:Any] = ["origin":"https://www.sample.test","actionIndex":link.id,"action":"open"]
+        let destination = await SitePrivacy.run(web,SitePrivacy.inventory,arguments:args,as:String.self)
+        guard destination == second.absoluteString else { finish("FAIL inspector destination"); return false }
+        let use: [String:Any] = ["origin":"https://www.sample.test","actionIndex":stream.id,"action":"use"]
+        guard let json = await SitePrivacy.run(web,SitePrivacy.inventory,arguments:use,as:String.self),
+              let selected = try? JSONDecoder().decode(SitePrivacy.StreamChoice.self,from:Data(json.utf8)),
+              selected.url.lastPathComponent == "one.mp4",
+              !selected.method.contains("sample"), !selected.method.contains("cdn.test"),
+              SitePrivacy.save(SitePrivacy.Rules(media:selected.method),first,profile) else {
+            finish("FAIL inspector method")
+            return false
+        }
+        let rotated = await PortraitScanner.collect(second,profile:profile,signedIn:false,singlePage:true) { web,url in
+            web.loadHTMLString("<video controls data-src='https://cdn.test/two.mp4?token=changed'></video>",baseURL:url)
+        }
+        guard rotated.contains(where:{ $0.url.hasSuffix("/two.mp4?token=changed") && $0.taught == true }) else {
+            finish("FAIL detail lesson after URL change")
+            return false
+        }
+        print("PASS query feed, thumbnail links, mobile canonical, history change and stream teaching")
+        return true
+    }
+
 
     private func checkOrderAndCorrections() {
         // Keep playback off. These six synthetic hosts must never be requested.
