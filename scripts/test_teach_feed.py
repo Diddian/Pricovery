@@ -5,13 +5,13 @@ approve=source.split('private func approve(_ report: FeedSurvey',1)[1].split('pr
 start=source.split('func startBrowserFeed(_ request:',1)[1].split('func acceptFeedResults(',1)[0]
 refresh=source.split('func refresh(busy: Bool',1)[1].split('private static let feedIDKeys',1)[0]
 checks={
- 'Teach hands off active source': 'demonstrationKeys:demonstration' in approve and 'demonstration:request.demonstrationKeys' in start and 'profiles[i].sources[j].enabled = true' in source,
- 'no demonstration import': 'request.demonstrationKeys == nil && installReviewed' in start and 'if request.demonstrationKeys == nil, installed { publish(request.reviewed.rows) }' in start,
+ 'Teach hands off active source': 'demonstrationKeys:demonstration' in approve and 'demonstration:request.demonstrationKeys' in start and 'updated[i].sources[j].enabled = true' in source,
+ 'no demonstration import': 'request.demonstrationKeys == nil || request.reviewed.testedRules != nil' in start and 'batch.testedRules == nil { keys.formUnion(PricoveryTeachingIdentity.keys(batch.focus)) }' in approve,
  'persist source-local hash union': 'var demonstrationKeys: Set<String>? = nil' in source and '(old.demonstrationKeys ?? []).union(demonstration)' in source,
  'scanner and central admission exclusion': ('scanner.demonstrationKeys = activeProfile.sources' in source or ('let learned = activeProfile.sources.first(where:{ $0.url == url.absoluteString })' in source and 'scanner.demonstrationKeys = learned?.demonstrationKeys' in source)) and 'demonstrated($0)' in source and 'PricoveryTeachingIdentity.excludes(candidate,keys)' in source,
  'same learned semantic movement and manual scroll': 'mode == .manual || total > previous' in source and 'await Self.advanceAction(web,plan:step)' in source,
  'per-source queue low water': 'static let threshold = 4' in source and 'window(url).needsRefill && !window(url).validationBacklog' in source and 'sourcePositions[owner]' in source and '!rejected.contains(clip.id) && !observed.contains(clip.id)' in source,
- 'manual refresh replaces; automatic appends': 'manual: Bool' in refresh and 'resetFeed()' in refresh and 'autoRefreshPending' in source and 'runTaughtArrival(url,profile:profile,token:token,stamp:stamp)' in source and 'generation = UUID()' in source and 'endCursors()' in source,
+ 'manual refresh replaces; automatic appends': 'manual: Bool' in refresh and 'resetFeed()' in refresh and 'autoRefresh.offer(current' in source and 'runTaughtArrival(url,profile:profile,token:token,stamp:stamp)' in source and 'generation = UUID()' in source and 'endCursors()' in source,
  'gates and bounded repeat cancellation': 'if admitted == 0 && !reopen' in source and '(self.refillMisses[url] ?? 0) >= 3' in source and 'onGate(); close(); return batch' in source and 'profileID == profile' in start,
  'diagnostic actual observations not fabricated': 'state.counts[.observedMedia' in source and 'state.counts[.queued' in source and 'state.counts[.demonstrationSkipped' in source and 'state.status' in source,
 }

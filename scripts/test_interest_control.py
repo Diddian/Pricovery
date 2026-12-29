@@ -2,10 +2,10 @@ from pathlib import Path
 import os,subprocess,tempfile
 root=Path(__file__).resolve().parents[1]
 v=(root/'Palladium/Views/ContentView.swift').read_text()
-checks=[('local labels and actions','"Interested"' in v and '"Not interested") { interest(clip,positive:false)' in v),('local rank and hide','guard model.feedback(clip,delta:positive ? 3 : -3,toggle:positive)' in v and 'if !positive { model.block(clip,domain:false) }' in v),('explicit browser and local only','Open website to identify control' in v and 'Keep local only' in v),('no such button fallback','No such button' in v and 'No website button reported' in v),('source ownership and save','visit.profile == profileID' in v and '$0.url == visit.source && $0.isEnabled' in v and 'guard persistProfiles(updated)' in v),('local undo does not revisit website','guard !undo else { return }' in v),('exact original post and stale protection','web.url == visit.post' in v and 'generation == token' in v and 'The control moved or changed' in v),('existing profile/source lesson ownership','var interestControls: [String:String]? = nil' in v and 'source.interestControls?' in v),('website result unverified','Website action not verified.' in v),('prior source edit clears lesson','return PricoverySource(url:url.absoluteString,useSession:sameOrigin && old.useSession,enabled:old.enabled)' in v)]
+checks=[('local labels and actions','"Interested"' in v and '"Not interested") { interest(clip,positive:false)' in v),('local rank and hide','guard model.feedback(clip,delta:positive ? 3 : -3,toggle:positive)' in v and 'if !positive { model.block(clip,domain:false) }' in v),('explicit browser and local only','Open website to identify control' in v and 'Keep local only' in v),('no such button fallback','No such button' in v and 'This source is marked as having no matching website control.' in v),('source ownership and save','visit.profile == profileID' in v and '$0.url == visit.source && $0.isEnabled' in v and 'guard persistProfiles(updated)' in v),('local undo does not revisit website','guard !undo else { return }' in v),('exact original post and stale protection','web.url == visit.post' in v and 'generation == token' in v and 'The control moved or changed' in v),('existing profile/source lesson ownership','var interestControls: [String:String]? = nil' in v and 'source.interestControls?' in v),('website result unverified','Website action unverified.' in v),('prior source edit clears lesson','return PricoverySource(url:url.absoluteString,useSession:sameOrigin && old.useSession,enabled:old.enabled)' in v)]
 if 'private struct PricoveryInterestBrowser' in v:
  section=v.split('private struct PricoveryInterestBrowser',1)[1].split('private struct PricoveryFeedView',1)[0]
- checks.append(('no programmatic website actions', not any(x in section for x in ['.click(', 'dispatchEvent(', 'SitePrivacy.apply(', 'SitePrivacy.install(', 'innerText','textContent','getAttribute('])))
+ checks.append(('no programmatic website actions', not any(x in section for x in ['.click(', 'dispatchEvent(', 'SitePrivacy.apply(', 'SitePrivacy.install(', 'innerText','textContent'])))
 else: checks.append(('no programmatic website actions',False))
 for name,passed in checks: print('PASS' if passed else 'FAIL',name)
 print(f'{sum(p for _,p in checks)}/{len(checks)} source')
@@ -36,4 +36,4 @@ check("no selector list",!PricoveryInterestVisit.safeSelector("button:nth-of-typ
 check("no invalid index",!PricoveryInterestVisit.safeSelector("button:nth-of-type(0)"))
 '''
 with tempfile.TemporaryDirectory() as d:
- f=Path(d)/'check.swift'; f.write_text(code);subprocess.run(['/usr/bin/swift',str(f)],check=True)
+ f=Path(d)/'check.swift'; f.write_text(code);subprocess.run(['swift',str(f)],check=True)

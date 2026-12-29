@@ -7,6 +7,7 @@
     @State private var showFeed=false
     @State private var result="Preparing two local source feeds"
     @State private var visits=[String:Int]()
+    @State private var firstRoundKeys: [URL:Set<String>]?
     let local:String
     private let a=URL(string:"https://hot18-a.fixture.test/feed")!,b=URL(string:"https://hot18-b.fixture.test/feed")!
     private var owners:[URL] {[a,b]}
@@ -15,6 +16,9 @@
     private func fail(_ reason:String) {result="FAIL \(reason) visits \(visits) counts \(owners.map{ready($0).count})";print(result)}
     private func page(_ url:URL)->String {
         let owner=url.absoluteString,visit=visits[owner,default:0]+1;visits[owner]=visit
+        if visit == 2, firstRoundKeys == nil {
+            firstRoundKeys = Dictionary(uniqueKeysWithValues:owners.map { ($0,Set(ready($0).map(\.stableKey))) })
+        }
         let code=url==a ? "a":"b"
         let rows=(1...6).map { i in "<video width=\"144\" height=\"256\" data-src=\"\(local)\(i).mp4?source=\(code)&amp;batch=\(visit)\" muted></video>" }.joined()
         return "<!doctype html><meta name='viewport' content='width=device-width'><main role='feed'><article>\(rows)</article></main>"
@@ -44,27 +48,47 @@
         }
         model.uiSourceLoader { web,url in web.loadHTMLString(page(url),baseURL:url) }
         model.setEnabled(true);model.refresh(busy:false,manual:true)
-        guard await wait(60,{owners.allSatisfy{ready($0).count>=6} && !model.loading}),let selected=model.selected,
-              let clip=model.clips.first(where:{$0.id==selected}),let raw=clip.accountSource,let current=URL(string:raw),ready(current).count>=6 else {fail("initial actual two sources");return}
-        guard model.uiWindow(current).playable>=5,owners.allSatisfy({visits[$0.absoluteString]==1}) else {fail("above fifth-last threshold early refresh");return}
-        showFeed=true;result="READY initial two sources; current has five ahead"
+        guard await wait(60,{owners.allSatisfy{ready($0).count>=5} && !model.loading}),let selected=model.selected,
+              let clip=model.clips.first(where:{$0.id==selected}),let raw=clip.accountSource,let current=URL(string:raw),ready(current).count>=5 else {fail("initial actual two sources");return}
+        if let before = firstRoundKeys, before[current,default:[]].count > 5 {
+            fail("refill started above the fifth-last threshold")
+            return
+        }
+        showFeed=true;result="READY initial two sources, each with at least five validated items"
     }
     private func advance() {
         guard let current=model.pages.first(where:{$0.id==model.selected}),let raw=current.accountSource,let source=URL(string:raw) else {fail("selected source");return}
-        let rows=ready(source);guard let i=rows.firstIndex(where:{$0.id==current.id}),rows.indices.contains(i+1) else {fail("next source item");return}
-        let next=rows[i+1].id,old=Set(model.pages.map(\.stableKey)),profile=model.profileID
-        model.jump(next)
+        let profile = model.profileID
         Task { @MainActor in
-            guard await wait(30,{owners.allSatisfy{visits[$0.absoluteString,default:0]>=2}}),model.selected==next,model.profileID==profile else {fail("same source fifth-last fresh round or selection lost");return}
-            // Actual AV validation must publish new cards; prior queue remains present.
-            guard await wait(35,{model.uiValidated(source).contains(where:{!old.contains($0.stableKey)})}),model.selected==next else {fail("queued but no actual playable appended");return}
-            let keys=model.pages.map(\.stableKey)
-            guard Set(keys).count==keys.count,old.isSubset(of:Set(keys)),model.uiWindow(source).playable>=4 else {fail("append dedup or existing queue lost");return}
-            // Repeated same-source advancement, preserving selected and old items.
-            if let last=ready(source).last {model.jump(last.id)}
-            guard await wait(35,{owners.contains{visits[$0.absoluteString,default:0]>=3}}),model.profileID==profile else {fail("repeated fresh round");return}
-            result="READY appended actual playable; repeated mixed-source refresh"
+            for round in 1...3 {
+                let prior = round == 1 ? firstRoundKeys ?? currentKeys() : currentKeys()
+                let expectedVisits = round + 1
+                if round > 1 || firstRoundKeys == nil {
+                    let rows = ready(source)
+                    guard rows.count >= 5 else { fail("missing fifth-last playable item"); return }
+                    model.jump(rows[rows.count - 5].id)
+                }
+                let anchored = model.selected
+                guard await wait(50,{
+                    owners.allSatisfy { owner in
+                        visits[owner.absoluteString,default:0] >= expectedVisits &&
+                            ready(owner).contains(where:{ !prior[owner,default:[]].contains($0.stableKey) })
+                    }
+                }), model.selected == anchored, model.profileID == profile else {
+                    fail("round \(round) did not publish new playable posts for both owners, or moved selection")
+                    return
+                }
+                let keys = model.pages.map(\.stableKey)
+                guard Set(keys).count == keys.count, prior.values.allSatisfy({ $0.isSubset(of:Set(keys)) }) else {
+                    fail("round \(round) lost prior items or duplicated a post")
+                    return
+                }
+            }
+            result="READY appended actual playable in three mixed-source refresh rounds"
         }
+    }
+    private func currentKeys() -> [URL:Set<String>] {
+        Dictionary(uniqueKeysWithValues:owners.map { ($0,Set(ready($0).map(\.stableKey))) })
     }
     private func reset() {
         let old=Set(model.pages.map(\.stableKey)),profile=model.profileID,oldGeneration=model.uiGeneration

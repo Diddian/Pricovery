@@ -116,7 +116,7 @@ class Connections(unittest.TestCase):
         self.includes(feed,"captureFirstFrame(","AVPlayerItemVideoOutput","epoch(profile) == epoch","library.collections.history")
         self.assertNotIn("resetFeed()", handoff)
         self.includes(handoff, "applyConfirmedLink", "cancelRefill(owner)")
-        self.includes(feed,"matches.count == 1", "previewURLs?.contains(clip.url)", "clip.accountSource == owner")
+        self.includes(feed,"matches.count == 1", "Self.matchesPreview(clip,with:candidate)", "clip.accountSource == owner")
         self.includes(swift,"await advancePage(", "stagnant >= 6", "offerDirect(result)", "await remember(")
 
     def test_R5_refill_and_resume(self):
@@ -152,7 +152,7 @@ class Connections(unittest.TestCase):
         self.assertEqual(browser.count("onCollect("),1)
         self.assertEqual(browser.count("approved = BrowserFeed("),1)
         self.includes(browser,"report.id == survey?.id", "onDismiss:leaveReview", "if let batch = approved",
-                      "Follow my taps and swipes", "Playing now", "web.goBack()", "report.entry", "manual ? 120")
+                      "Follow my taps and swipes", "Playing now", "web.goBack()", "report.entry", "Date.distantFuture")
         self.assertNotIn("requestFeedScan(",browser)
         self.assertNotIn("SitePrivacy.save(",section("private func keepVerified(", "private var trialBar:"))
         self.assertNotIn("SitePrivacy.save(",section("private func actOnEvidence(", "private func evidenceRow("))
@@ -160,7 +160,7 @@ class Connections(unittest.TestCase):
     def test_review_handoff(self):
         install = section("func installReviewed(", "func startBrowserFeed(")
         self.includes(install, "clip.accountSource == origin", "batch.replace && !matched", "item.galleryID = current.id",
-                      "item.previewURLs?.contains(current.url)", "player.currentItem?.status == .readyToPlay",
+                      "return first == second", "player.currentItem?.status == .readyToPlay",
                       "players[item.id] = player", "stableIDs.remove(", "pending.removeAll", "jump(item.id)", "batch.ignored")
         start = section("func startBrowserFeed(", "func setEnabled(")
         self.assertLess(start.index("installReviewed("), start.index("await self.scanSavedFeed"))

@@ -35,6 +35,24 @@ m.rejected.insert("A3");m.observed.insert("A4");check("rejected and previously s
 m.pending += [c(99,isImage:true,linked:true)];m.images["A99"]=1;check("linked thumbnail not playable",m.window("A").playable==2)
 m.pending += [c(100,isImage:true)];m.images["A100"]=1;check("genuine photo playable",m.window("A").playable==3)
 m.pending=(101...112).map{c($0)};check("bounded validation backlog",!m.decision("A"))
+private var rounds = FeedRefillRounds()
+let a = URL(string:"https://first.fixture.test/feed")!
+let b = URL(string:"https://other.fixture.test/feed")!
+let owners = [a,b]
+let above = FeedRefillWindow(playable:5)
+let low = FeedRefillWindow(playable:4,awaitingValidation:12)
+check("five ahead does not trigger a mixed refresh",!rounds.offer(a,anchor:"1",window:above,owners:owners))
+for index in 2...4 {
+ let anchor=String(index)
+ check("each low-water position schedules both owners",rounds.offer(a,anchor:anchor,window:low,owners:owners))
+ rounds.consume(a)
+ check("a busy other owner retains its pending visit",rounds.pending == [b])
+ check("a callback at the same position does not restart the round",!rounds.offer(a,anchor:anchor,window:low,owners:owners))
+ rounds.consume(b)
+}
+check("swiping back does not repeat completed rounds",!rounds.offer(a,anchor:"2",window:low,owners:owners))
+rounds.clear()
+check("manual reset starts a new round generation",rounds.offer(a,anchor:"2",window:low,owners:owners))
 print("RESULT \\(checks-failures)/\\(checks)");exit(failures==0 ? 0:1)
 '''
 with tempfile.TemporaryDirectory() as d:

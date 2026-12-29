@@ -130,7 +130,7 @@ class FeedContract(unittest.TestCase):
         self.assertIn('refills[$0.key] == nil',model)
         pump=model.split('private func pump()')[1].split('@Published var waitingID')[0]
         self.assertNotIn('await self.fetch(',pump)
-        self.assertIn('guard !self.pending.isEmpty else { break }',pump)
+        self.assertIn('guard playableAhead < limit, !self.pending.isEmpty else { break }',pump)
         retry=model.split('func retryListing')[1].split('private var cursors')[0]
         self.assertIn('cancelRefill(owner)',retry)
         self.assertNotIn('cancelRefills()',retry)

@@ -16,7 +16,7 @@ extension ContentView {
         QueuedDownloadConfiguration(
             presetRawValue: (presetOverride ?? selectedPreset).rawValue,
             presetArgumentsJSON: buildPresetArgumentsJSON(),
-            extraArguments: extraArgsText.trimmingCharacters(in: .whitespacesAndNewlines),
+            extraArguments: singleMedia ? "" : extraArgsText.trimmingCharacters(in: .whitespacesAndNewlines),
             downloadPlaylist: singleMedia ? false : downloadPlaylist,
             downloadSubtitles: downloadSubtitles,
             embedThumbnail: embedThumbnail,
@@ -54,14 +54,29 @@ extension ContentView {
             selectedTab = .download
             return
         }
-        let preset: DownloadPreset = image ? .images : selectedPreset == .images ? .autoVideo : selectedPreset
+        let preset: DownloadPreset = image ? .images : .autoVideo
         var configuration = makeQueuedDownloadConfiguration(presetOverride:preset, singleMedia:true)
+        // Tapes requests the original media type. Audio extraction and custom
+        // yt-dlp switches remain available through the Download tab.
         configuration.tapesMedia = true
         configuration.tapesDirectImage = image ? true : nil
         let duplicate = downloadQueue.items.contains { $0.url == target && $0.status.isOutstanding }
-        if !duplicate { _ = downloadQueue.append(linksText:target, configuration:configuration) }
-        persistDownloadQueue()
+        let wasPaused = downloadQueue.hasPendingItems && !downloadQueue.isActive
+        var next = downloadQueue
+        if !duplicate {
+            guard !next.append(linksText:target,configuration:configuration).isEmpty,
+                  DownloadQueuePersistence.save(next) else {
+                downloadErrorText = "Could not save this media to the download queue."
+                selectedTab = .download
+                return
+            }
+            downloadQueue = next
+        }
         selectedTab = .download
+        if wasPaused {
+            progressText = duplicate ? "This media is already in the paused queue." : "Media added to the paused queue."
+            return
+        }
         if !isRunning && !isPackageRunning && completedDownloadResult == nil && !BackgroundShortcutDownloader.shared.isRunning {
             if downloadQueue.currentItem == nil {
                 if downloadQueue.isActive { runNextQueuedDownloadIfNeeded() }

@@ -6,7 +6,7 @@ review = source.split('private struct PricoveryFeedReview:',1)[1].split('private
 trial = source.split('private final class PricoverySourceTrial:',1)[1].split('private struct PricoveryFeedReview:',1)[0]
 checks = {
  'separate explicit controls': 'openPairStage()' in review and 'save(.teach,pairs:pairs)' in review and 'save(.add)' in review,
- 'teach hands off without demonstration import': 'if purpose == .teach' in approve and 'demonstrationKeys:demonstration' in approve and 'request.demonstrationKeys == nil && installReviewed' in source,
+ 'teach hands off without demonstration import': 'if purpose == .teach' in approve and 'demonstrationKeys:demonstration' in approve and 'request.demonstrationKeys == nil || request.reviewed.testedRules != nil' in source,
  'preview must be verified': 'canSave || (purpose == .teach && !pairs.isEmpty)' in review and 'checked == row.id' in review and 'result == .video' in source and 'allowWithoutPairs:canSave' in review,
  'session/play scoped to explicit review': 'SitePrivacy.setTryPlay(play,page:target,profile:profileID)' in approve and 'session:request.useSession' in source,
  'independent no post/media aliases': 'demonstrationPosts.contains(row.canonicalPost)' in trial and 'demonstrationMedia.contains(row.mediaKey)' in trial and 'demonstrationMedia.contains(resolved)' in trial,

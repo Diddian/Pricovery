@@ -39,7 +39,7 @@ cmd(sys.executable,str(source/'scripts/pricovery_filters.py'),str(app/'Pricovery
 original=(source/'scripts/feed_test/Probe.swift').read_text().split('    func run() async {',1)[0]
 body=(script_dir/'PricoveryB18RefillProbe.swift').read_text().replace('PROBEPORT',str(server.server_port));production=(source/'Palladium/Views/ContentView.swift').read_text();combined=here/'Probe.swift';settings=(source/'Palladium/Views/Tabs/Settings/AdvancedSettingsView.swift').read_text();pref=settings[settings.index('enum PricoveryDebugToastPreference'):settings.index('struct AdvancedSettingsView')];combined.write_text(original+body+'\n'+pref+'\n'+production[production.index('struct PricoverySource:'):])
 sdk=cmd('xcrun','--sdk','iphonesimulator','--show-sdk-path');print('Compiling production source + targeted fixture',flush=True)
-subprocess.run(['xcrun','--sdk','iphonesimulator','swiftc','-parse-as-library','-sdk',sdk,'-target',platform.machine()+'-apple-ios17.0-simulator',str(combined),'-o',str(app/'Probe')],check=True)
+subprocess.run(['xcrun','--sdk','iphonesimulator','swiftc','-parse-as-library','-sdk',sdk,'-target',platform.machine()+'-apple-ios17.0-simulator',str(combined),str(source/'Palladium/Models/DiscoveryMemory.swift'),'-o',str(app/'Probe')],check=True)
 cmd('codesign','--force','--sign','-',str(app));cmd('xcrun','simctl','bootstatus',device,'-b');cmd('xcrun','simctl','install',device,str(app))
 try:
  home=Path(cmd('xcrun','simctl','get_app_container',device,bundle,'data'));verdict=home/'Documents/verdict';log=home/'Documents/log';err=home/'Documents/stderr'

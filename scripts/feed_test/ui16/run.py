@@ -1,7 +1,7 @@
 from pathlib import Path
 from http.server import BaseHTTPRequestHandler,ThreadingHTTPServer
 import argparse,subprocess,threading,os,shutil,json,re,sys
-ap=argparse.ArgumentParser();ap.add_argument('--device',required=True);ap.add_argument('--output',type=Path,required=True);ap.add_argument('--media',type=Path,required=True);ap.add_argument('--derived-data',type=Path);ap.add_argument('--only',action='append',default=[]);args=ap.parse_args()
+ap=argparse.ArgumentParser();ap.add_argument('--device',required=True);ap.add_argument('--output',type=Path,required=True);ap.add_argument('--media',type=Path,required=True);ap.add_argument('--derived-data',type=Path);ap.add_argument('--only',action='append',default=[]);ap.add_argument('--baseline-source',type=Path);args=ap.parse_args()
 here=Path(__file__).resolve().parent;source=here.parents[2];out=args.output.resolve();out.mkdir(parents=True,exist_ok=True)
 def cmd(*a):return subprocess.check_output(a,text=True)
 known=json.loads(cmd('xcrun','simctl','list','devices','available','-j'))['devices']
@@ -38,18 +38,40 @@ class Handler(BaseHTTPRequestHandler):
  def log_message(self,*a):pass
 server=ThreadingHTTPServer(('127.0.0.1',0),Handler);threading.Thread(target=server.serve_forever,daemon=True).start()
 prefix=(source/'scripts/feed_test/Probe.swift').read_text().split('@main\nstruct FeedProbe: App')[0]
-production=(source/'Palladium/Views/ContentView.swift').read_text();baseline=cmd('git','-C',str(source),'show','d77905d:Palladium/Views/ContentView.swift')
-a=baseline.index('@MainActor\nprivate struct PricoveryFeedReview: View');b=baseline.index('@MainActor\nprivate struct PricoveryBrowserView:',a)
-baselineReview=baseline[a:b].replace('struct PricoveryFeedReview:','struct BaselineFeedReview:')
-a=baseline.index('    func activate(_ id:');b=baseline.index('    private func prepareImage(',a)
-baselineActivate=baseline[a:b].replace('func activate(','func fixtureActivateBaseline(',1)
-transition=(here/'TransitionFixture.swift').read_text()+'\n@MainActor private extension PricoveryFeedModel {\n'+baselineActivate+'\n func fixtureSetTransitionEnabled() { enabled=true;replaying=true;mute=true }\n}'
+production=(source/'Palladium/Views/ContentView.swift').read_text()
+if args.baseline_source:
+ baseline=args.baseline_source.read_text()
+else:
+ available=subprocess.run(['git','-C',str(source),'show','d77905d:Palladium/Views/ContentView.swift'],capture_output=True,text=True)
+ baseline=available.stdout if available.returncode==0 else None
+if baseline:
+ a=baseline.index('@MainActor\nprivate struct PricoveryFeedReview: View');b=baseline.index('@MainActor\nprivate struct PricoveryBrowserView:',a)
+ baselineReview=baseline[a:b].replace('struct PricoveryFeedReview:','struct BaselineFeedReview:')
+ a=baseline.index('    func activate(_ id:');b=baseline.index('    private func prepareImage(',a)
+ baselineActivate=baseline[a:b].replace('func activate(','func fixtureActivateBaseline(',1)
+else:
+ print('Build 15 source unavailable. Running the current source cases without the historical comparison.',flush=True)
+ baselineReview=''
+ baselineActivate='    func fixtureActivateBaseline(_ id:String?) { fatalError("Historical source unavailable") }'
+transition=(here/'TransitionFixture.swift').read_text().replace('for baseline in [true,false]', 'for baseline in [false]' if not baseline else 'for baseline in [true,false]')+'\n@MainActor private extension PricoveryFeedModel {\n'+baselineActivate+'\n func fixtureSetTransitionEnabled() { enabled=true;replaying=true;mute=true }\n}'
+fixture=(here/'Fixture.swift').read_text()
+if not baseline:
+ start=fixture.index('                    BaselineFeedReview(')
+ end=fixture.index('\n                } else {',start)
+ fixture=fixture[:start]+'                    Text("Historical source unavailable")'+fixture[end:]
 a=production.index('    private func captureBackSnapshot()');b=production.index('    var body: some View',a)
 context=(here/'ContextFixture.swift').read_text().replace('    // ROOT_CONTEXT_METHODS',production[a:b])
 advanced='\nextension Bundle { static var app:Bundle { .main } }\n'+'\n'.join((source/p).read_text() for p in ['Palladium/Views/Tabs/Settings/AdvancedSettingsView.swift','Palladium/Models/JavaScriptRuntime.swift','Palladium/Models/YouTubePatchMode.swift'])
 extras='\n'.join((here/p).read_text() for p in ['RefillFixture.swift','MediaFixture.swift','ListFixture.swift','Hot18Fixture.swift'])
-(out/'Probe.swift').write_text(prefix+(here/'Fixture.swift').read_text().replace('PROBEPORT',str(server.server_port))+'\n'+production[production.index('struct PricoverySource:'):]+ '\n'+baselineReview+'\n'+transition+'\n'+context+'\n'+advanced+'\n'+extras)
+(out/'Probe.swift').write_text(prefix+fixture.replace('PROBEPORT',str(server.server_port))+'\n'+production[production.index('struct PricoverySource:'):]+ '\n'+(source/'Palladium/Models/DiscoveryMemory.swift').read_text()+'\n'+baselineReview+'\n'+transition+'\n'+context+'\n'+advanced+'\n'+extras)
 for p in ['PairUITests.swift','project.yml']:shutil.copy2(here/p,out/p)
+if not baseline:
+ tests=(out/'PairUITests.swift').read_text()
+ start=tests.index('    func testBaselineDirectTeach()')
+ end=tests.index('    func testTeachPairsAndUndo()',start)
+ (out/'PairUITests.swift').write_text(tests[:start]+tests[end:])
+ if 'testBaselineDirectTeach' in args.only: ap.error('Historical test requires --baseline-source')
+
 subprocess.run([sys.executable,str(source/'scripts/pricovery_filters.py'),str(out/'PricoveryFilters'),'--fixture'],check=True)
 subprocess.run(['xcodegen','generate','--spec',str(out/'project.yml')],cwd=out,check=True)
 try:

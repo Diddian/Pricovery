@@ -308,7 +308,7 @@ final class PairUITests: XCTestCase {
         }
         guard phase("READY initial",75) else{return}
         app.buttons["hot18.advance"].tap()
-        guard phase("READY appended",105) else{return}
+        guard phase("READY appended",165) else{return}
         app.buttons["hot18.refresh"].tap()
         _=phase("PASS hot18",55)
     }

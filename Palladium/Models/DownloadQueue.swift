@@ -415,13 +415,15 @@ enum DownloadQueuePersistence {
         return decoded.restoredPaused()
     }
 
-    static func save(_ queue: DownloadQueue, to defaults: UserDefaults = .standard) {
+    @discardableResult
+    static func save(_ queue: DownloadQueue, to defaults: UserDefaults = .standard) -> Bool {
         let state = queue.persistableState()
         guard !state.items.isEmpty else {
-            defaults.removeObject(forKey: defaultsKey)
-            return
+            defaults.removeObject(forKey:defaultsKey)
+            return defaults.object(forKey:defaultsKey) == nil
         }
-        guard let data = try? JSONEncoder().encode(state) else { return }
-        defaults.set(data, forKey: defaultsKey)
+        guard let data = try? JSONEncoder().encode(state) else { return false }
+        defaults.set(data,forKey:defaultsKey)
+        return defaults.data(forKey:defaultsKey) == data
     }
 }

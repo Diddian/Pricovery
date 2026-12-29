@@ -64,6 +64,7 @@
                     PricoveryFeedReview(report:survey,profile:model.profileID,useSession:false,replace:false,finish:{ _,batch,_,_,_ in
                         result = batch.confirmedPairs.isEmpty ? "Teach without pairs" :
                             batch.confirmedThumbnailGroup == nil ? "Manual pair confirmed" : "Paired relationship confirmed"
+                        return nil
                     },demonstrate:{ _,_,_,_,_,_ in result = "Navigation occurred" })
                 }
             } else { Text(result.isEmpty ? "Loading fixture" : result) }

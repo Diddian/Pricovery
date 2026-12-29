@@ -18,7 +18,7 @@ checks={
  'persist only evidenced relationship': 'if let (post,group) = verified' in corr and 'plan.explicitThumbnailPair = true' in corr and 'new-post matching not proven' in corr,
  'all confirmed examples excluded from feed': 'for pair in batch.confirmedPairs' in s,
  'deferred media teardown, generation scoped': '500_000_000' in activate and 'self.generation == stamp' in activate and 'self.pruneFiles(keeping:retain)' in activate,
- 'warm transition preserves old player pause': 'stop(preservingPump: preservingPump || alreadyPrepared)' in activate and 'currentIndex-1' in activate and 'if key == activeID || !enabled { player.pause()' in s,
+ 'warm transition preserves old player pause': 'stop(preservingPump: preservingPump || alreadyPrepared)' in activate and 'index - 1' in activate and 'if key == activeID || !enabled { player.pause()' in s,
 }
 for name,ok in checks.items():print(('PASS ' if ok else 'FAIL ')+name)
 sys.exit(not all(checks.values()))

@@ -52,6 +52,13 @@ check(SitePrivacy.rules(two,p).continuation?.direction == .down,"ordinary lesson
 check(SitePrivacy.rules(one,q).continuation?.direction == .down,"ordinary lesson isolated from another profile")
 check(SitePrivacy.setTryPlay(true,page:one,profile:p),"explicit session owner can authorize muted play")
 check(!SitePrivacy.shouldTryPlay(two,p) && !SitePrivacy.shouldTryPlay(one,q),"other listing/profile cannot inherit new autoplay consent")
+let rejected: Int? = SitePrivacy.writeLesson([one,two],profile:p) {
+    _ = SitePrivacy.save(ordinary,two,p)
+    _ = SitePrivacy.setTryPlay(false,page:one,profile:p)
+    return nil
+}
+check(rejected == nil && SitePrivacy.rules(two,p).continuation?.direction == .down &&
+      SitePrivacy.shouldTryPlay(one,p),"failed registry receipt rolls back exact method and permission")
 private var manual=original
 manual.continuation?.manualPairEvidence=[.init(posterRoute:"watch",posterIDKey:"v",videoRoute:"watch",videoIDKey:"v",sharedIdentity:false)]
 check(SitePrivacy.save(manual,one,p),"manual exact source lesson saved")
@@ -82,6 +89,10 @@ check(detached.suppressedPoster(freshPoster),"refresh exact paired thumbnail sup
 check(detached.exactMediaPairs?.first?.matchesVideo(freshVideo)==true,"fresh actual video identity matched across token rotation")
 private let otherPost=PricoveryClip(url:freshPoster.url,postLink:"https://"+host+"/posts/other",isImage:true)
 check(!detached.suppressedPoster(otherPost),"shared thumbnail on unrelated post not suppressed")
+private var hidden = detached
+check(hidden.hidePhoto(otherPost),"explicit standalone thumbnail hide")
+check(hidden.suppressedPoster(otherPost) && !hidden.suppressedPoster(freshVideo),"hiding a cover preserves its video")
+check(hidden.recordPhoto(otherPost,resource:otherPost.url) && !hidden.suppressedPoster(otherPost),"photo correction reverses an explicit hide")
 check(SitePrivacy.rules(two,p).continuation?.exactMediaPairs==nil && SitePrivacy.rules(one,q).continuation?.exactMediaPairs==nil,"exact pair isolated source/profile")
 private var photo=exact
 check(photo.continuation?.recordPhoto(poster,resource:poster.url)==true,"intentional real photo recorded")

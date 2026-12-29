@@ -21,6 +21,7 @@
         render();f.addEventListener('scroll',()=>{if(timer||turn>=3)return;timer=true;setTimeout(()=>{turn++;render();timer=false;},160);});
         </script>
         """
+        model.fixtureInstallLoader(html)
         model.setEnabled(true)
         let scanner=await model.fixtureInitialFive(owner,profile:profile,html:html)
         await expect("exact five real AVPlayer-admitted videos before retained cursor",seconds:45){
@@ -28,14 +29,9 @@
             && model.pages.filter{$0.accountSource==owner.absoluteString}.count==5
         }
         model.fixtureAttach(owner,scanner:scanner)
-        try? await Task.sleep(nanoseconds:1_500_000_000)
-        guard model.pages.count==5, !model.refilling, model.scanToast?.contains("above threshold")==true,
-              model.scanToast?.contains("Playable 4 / threshold 3")==true else {finish("FAIL four remaining must not trigger: "+String(describing:model.scanToast));return}
-        print("PASS first playable current, four ready remain, no refill")
-        let second=model.clips[1];model.jump(second.id)
-        await expect("three remaining starts exactly one source attempt",seconds:10){
-            (model.activity[owner.absoluteString]?.refillAttempts ?? 0)>=1
-            && Diagnostics.events.contains{$0.0.hasSuffix(".refill.running") && $0.1==3}
+        await expect("initial fifth-last item with four validated upcoming triggers refill",seconds:20){
+            (model.activity[owner.absoluteString]?.refillAttempts ?? 0)>=1 &&
+                Diagnostics.events.contains{$0.0.hasSuffix(".refill.running") && $0.1==4}
         }
         await expect("real new media after first scroll, no duplicate",seconds:45){
             model.pages.filter{$0.accountSource==owner.absoluteString}.count>=9
@@ -65,6 +61,9 @@
     }
 }
 @MainActor private extension PricoveryFeedModel {
+    func fixtureInstallLoader(_ html:String) {
+        sourcePageLoader = { web,url in web.loadHTMLString(html,baseURL:url) }
+    }
     func fixtureInitialFive(_ owner:URL,profile:UUID,html:String) async -> PortraitScanner {
         let scanner=newScanner(owner)
         let rows=await scanner.begin(owner,profile:profile,signedIn:false,onGate:{}){ web,url in web.loadHTMLString(html,baseURL:url) }

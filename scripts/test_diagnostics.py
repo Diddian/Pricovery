@@ -6,6 +6,9 @@ source = Path("Palladium/Views/Tabs/ConsoleTabView.swift").read_text()
 code = source[source.index("enum Diagnostics {"):]
 mock = """
 import Foundation
+#if os(Linux)
+extension ProcessInfo { var isLowPowerModeEnabled: Bool { false } }
+#endif
 struct UIDevice { static let current = UIDevice(); let systemVersion = "fixture" }
 enum Source: String { case app }
 struct ConsoleLogEntry { let source: Source; let text: String }
