@@ -84,13 +84,13 @@ class Connections(unittest.TestCase):
         self.includes(init,"startup != nil", "?? legacy")
         self.assertFalse("youtube.com" in feed)
 
-    def test_S3_only_method_shared(self):
+    def test_S3_legacy_read_and_lesson_write_are_separate(self):
         method = section("private static func methodKey(", "private static func scopedPairMethodKey(")
         self.includes(method, "host", "fingerprint(path)")
         self.assertFalse("profile.uuidString" in method or ".query" in method)
         scoped_pair = section("private static func scopedPairMethodKey(", "static func clearScopedPair(")
         self.includes(scoped_pair, "profile.uuidString", "fingerprint(entry.absoluteString)")
-        self.includes(swift, "prefs.set(bytes,forKey:pairKey)", "result.continuation?.clearPrivateMediaEvidence()")
+        self.includes(swift, "prefs.set(bytes,forKey:sourceKey)", "result.continuation?.clearPrivateMediaEvidence()")
         self.includes(swift,"let method = Method(media:value.media,previewMode:value.previewMode,continuation:value.continuation)", "site.hidden = value.hidden")
         self.includes(browser, "publishMethod:false", "findStreams(.playing,entry:entry,draft:rules,session:teachWithSession)")
         self.includes(browser, "SitePrivacy.save(rules,target,profileID)", "profileID == feedModel.profileID")

@@ -449,7 +449,7 @@ struct FeedProbe: App {
         precondition(SitePrivacy.save(rules,page,me))
         precondition(SitePrivacy.storeFields([label:"play"],page:page,profile:me))
         precondition(SitePrivacy.setTryPlay(true,page:page,profile:me))
-        precondition(SitePrivacy.shouldTryPlay(next,me) && !SitePrivacy.shouldTryPlay(next,other))
+        precondition(SitePrivacy.shouldTryPlay(page,me) && !SitePrivacy.shouldTryPlay(next,me) && !SitePrivacy.shouldTryPlay(next,other))
         precondition(SitePrivacy.save(SitePrivacy.Rules(hidden:["body>nav"]),next,other,publishMethod:false))
         precondition(catalog.rememberLesson(page,session:true) != nil)
         func record() -> SitePrivacy.SiteRecord? {
@@ -464,7 +464,7 @@ struct FeedProbe: App {
         edited.local?.enabled = true
         precondition(catalog.applyLessonEdit(original,edited,profile:me))
         precondition(!catalog.applyLessonEdit(original,edited,profile:me))
-        precondition(SitePrivacy.rules(next,other).previewMode == "linked" && SitePrivacy.fields(next,other).isEmpty)
+        precondition(SitePrivacy.rules(page,me).previewMode == "linked" && SitePrivacy.rules(next,other).previewMode == nil && SitePrivacy.fields(next,other).isEmpty)
         let saved = record()!
         var clear = saved
         clear.starts = []

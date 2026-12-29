@@ -79,6 +79,73 @@ class DiscoveryTests(unittest.TestCase):
         self.assertEqual(scope["_discover_page_url"]({"webpage_url":watch, "url":link+"?a=b"}),link)
         self.assertEqual(scope["_discover_page_url"]({"webpage_url":watch, "url":"https://other.example/shorts/0abcdefghi1"}),watch)
 
+    def test_short_identity_before_resolution_and_cache(self):
+        from unittest.mock import patch
+        canonical = "https://m.youtube.com/shorts/0abcdefghi1"
+        request = canonical + "/?si=SECRET&list=PLdemo&index=4#next"
+        metadata = {"id":"0abcdefghi1", "webpage_url":"https://www.youtube.com/watch?v=0abcdefghi1",
+                    "original_url":canonical, "formats":[
+                        {"url":"https://cdn.test/v.mp4", "ext":"mp4", "vcodec":"avc1", "acodec":"aac"},
+                        {"url":"https://a.googlevideo.com/videoplayback?range=0-1000", "ext":"mp4"},
+                        {"url":"https://cdn.test/video-only.mp4", "ext":"mp4", "acodec":"none"},
+                        {"url":"https://cdn.test/protected.mp4", "ext":"mp4", "has_drm":True}]}
+        calls = []
+
+        class FakeDL:
+            def __init__(self, options):
+                self.options = options
+            def __enter__(self):
+                return self
+            def __exit__(self, *args):
+                return False
+            def extract_info(self, url, download):
+                calls.append((url, self.options["noplaylist"], download))
+                return response
+
+        class Module:
+            YoutubeDL = FakeDL
+
+        cache_calls = []
+        with patch.dict(scope, os=os, json=json, contextlib=contextlib, TailBuffer=io.StringIO,
+                        import_yt_dlp_with_plugins=lambda:Module,
+                        runtime_default_options=lambda:{}, embedded_quickjs=contextlib.nullcontext,
+                        _discover_cache=lambda *args:cache_calls.append(args)):
+            response = metadata
+            discover = scope["pricovery_discover"]
+            data = json.loads(discover(request, resolve=True))
+            self.assertEqual(data["streams"], ["https://cdn.test/v.mp4"])
+            self.assertEqual(data["streams"], data["saverStreams"])
+            self.assertEqual(data["streams"], data["higherStreams"])
+            self.assertEqual(json.loads(discover(request))["items"][0]["url"], canonical)
+            self.assertEqual(calls, [(canonical, True, False)] * 2)
+            for wrong in ({"id":None}, {"id":"0abcdefghi2"}, {"entries":[metadata]},
+                          {"webpage_url":"https://youtube.com/watch?v=0abcdefghi2"},
+                          {"url":"https://m.youtube.com/shorts/0abcdefghi2"},
+                          {"original_url":"https://www.youtube.com/embed/0abcdefghi2"}):
+                response = dict(metadata, **wrong)
+                for kwargs in ({}, {"resolve":True}, {"resolve":True, "cache_path":"never-write"}):
+                    with self.subTest(wrong=wrong, kwargs=kwargs):
+                        result = json.loads(discover(request, **kwargs))
+                        self.assertEqual(set(result), {"error"})
+                        self.assertIn("verify", result["error"])
+                        self.assertNotIn("SECRET", result["error"])
+            self.assertFalse(cache_calls)
+
+    def test_only_observed_youtube_ids_determine_short_identity(self):
+        source = scope["_discover_source"]
+        post = "https://m.youtube.com/shorts/0abcdefghi1"
+        self.assertEqual(source(post + "?feature=share", True), post)
+        for invalid in (post + "x", post + "/other", post[:-1], post.replace(".com/", ".com:8080/")):
+            self.assertFalse(source(invalid, True))
+        for value in ("https://youtube.com.example.org/shorts/0abcdefghi1?x=y",
+                      "https://example.test/shorts/0abcdefghi1?x=y",
+                      "https://youtube.com/@channel/shorts?x=y",
+                      "https://youtube.com/playlist?list=PLdemo"):
+            self.assertEqual(source(value, True), value)
+        self.assertFalse(scope["_discover_rows"]({"entries":[{"id":"0abcdefghi2","url":post}]}))
+        self.assertFalse(scope["_discover_rows"]({"entries":[{"id":"0abcdefghi1", "url":post,
+                         "webpage_url":"https://www.youtube.com/watch?v=0abcdefghi2"}]}))
+
     def test_shared_non_drm_hls_master_only(self):
         master = "https://cdn.example/a/master.m3u8"
         rows = [{"manifest_url":master, "url":master + "?a", "protocol":"m3u8_native", "acodec":"mp4a", "vcodec":"none"},

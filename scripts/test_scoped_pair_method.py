@@ -4,7 +4,7 @@ import tempfile,subprocess,sys
 s=Path(sys.argv[1] if len(sys.argv)>1 else 'Palladium/Views/ContentView.swift').read_text()
 a=s.index('private enum FeedDirection:');b=s.index('private struct FeedPosition:',a)
 plan=s[a:b]
-a=s.index('    struct Rules: Codable, Equatable {');b=s.index('    // The automatic muted-play option',a)
+a=s.index('    struct Rules: Codable, Equatable {');b=s.index('    struct Lesson: Identifiable',a)
 storage=s[a:b]
 a=s.index('    static func listingURL(_ page: URL) -> URL?');b=s.index('    // Keep an entry point',a)
 normalize=s[a:b]
@@ -41,8 +41,17 @@ func cleanup(){
 var failures=0
 func check(_ value:Bool,_ label:String){ if !value { failures += 1 }; print(value ? "PASS" : "FAIL",label) }
 private var original=SitePrivacy.Rules();original.continuation=FeedContinuation(direction:.down,route:"watch",idKey:"v")
-check(SitePrivacy.save(original,one,p),"legacy shared method saved")
+let oldKey="pricovery.method.v2."+host+"."+PricoveryBookmarks.fingerprint("feed")
+UserDefaults.standard.set(try! JSONEncoder().encode(original),forKey:oldKey)
 check(SitePrivacy.rules(two,q).continuation?.direction == .down,"legacy shared method unchanged")
+private var ordinary=original
+ordinary.continuation?.direction = .left
+check(SitePrivacy.save(ordinary,one,p),"ordinary lesson saved")
+check(SitePrivacy.rules(one,p).continuation?.direction == .left,"ordinary exact source restores")
+check(SitePrivacy.rules(two,p).continuation?.direction == .down,"ordinary lesson isolated from same-host listing")
+check(SitePrivacy.rules(one,q).continuation?.direction == .down,"ordinary lesson isolated from another profile")
+check(SitePrivacy.setTryPlay(true,page:one,profile:p),"explicit session owner can authorize muted play")
+check(!SitePrivacy.shouldTryPlay(two,p) && !SitePrivacy.shouldTryPlay(one,q),"other listing/profile cannot inherit new autoplay consent")
 private var manual=original
 manual.continuation?.manualPairEvidence=[.init(posterRoute:"watch",posterIDKey:"v",videoRoute:"watch",videoIDKey:"v",sharedIdentity:false)]
 check(SitePrivacy.save(manual,one,p),"manual exact source lesson saved")
@@ -86,7 +95,8 @@ if failures > 0 { exit(1) }
 '''
 clear='''SitePrivacy.clearScopedPair(one,p)
 check(SitePrivacy.rules(one,p).continuation?.manualPairEvidence==nil,"source removal clears exact manual evidence")
-check(SitePrivacy.rules(one,p).continuation?.direction == .down,"source removal preserves old shared method")'''
+check(SitePrivacy.rules(one,p).continuation?.direction == .down,"source removal preserves old shared method")
+check(!SitePrivacy.shouldTryPlay(one,p),"source removal revokes its muted play consent")'''
 tests=tests.replace('CLEAR',clear if 'static func clearScopedPair' in storage else '')
 with tempfile.TemporaryDirectory() as d:
  p=Path(d)/'scoped.swift'

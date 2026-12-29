@@ -64,7 +64,7 @@ with tempfile.TemporaryDirectory() as temp:
     root = Path(temp)
     script = root / "main.swift"
     executable = root / "rank"
-    clips = source[source.index("private struct PricoveryClip:"):source.index("private struct PricoveryImagePayload")]
+    clips = source[source.index("private enum PricoveryDisplayMetadata"):source.index("private struct PricoveryImagePayload")]
     bench = Path("scripts/feed_test/RankingBenchmark.swift").read_text()
     script.write_text("import Foundation\n" + profiles + clips + bench)
     subprocess.run(["swiftc", "-O", str(script), "-o", str(executable)], check=True)

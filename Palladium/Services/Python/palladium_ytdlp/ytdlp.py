@@ -1242,15 +1242,41 @@ def pricovery_recognize(page, candidates):
         return "[]"
 
 
+def _discover_youtube_id(parts):
+    """Mirror PricoveryProfilePolicy.youtubeID for a single public post."""
+    import re
+    if not parts or parts.hostname not in ("m.youtube.com", "www.youtube.com", "youtube.com") or parts.port:
+        return None
+    if parts.path.rstrip("/") == "/watch":
+        ids = urllib.parse.parse_qs(parts.query, keep_blank_values=True).get("v", [])
+        if len(ids) == 1 and re.fullmatch(r"[A-Za-z0-9_-]{11}", ids[0]):
+            return ids[0]
+        return None
+    match = re.fullmatch(r"/(?:shorts|embed)/([A-Za-z0-9_-]{11})/?", parts.path)
+    return match[1] if match else None
+
+
+def _discover_same_video(info, expected):
+    # A playlist, redirect or recycled reel must never provide another
+    # video's streams, even for the short-lived progressive cache.
+    if info.get("entries") is not None or info.get("id") != expected:
+        return False
+    for key in ("webpage_url", "original_url", "url"):
+        _, address = _discover_parsed_url(info.get(key))
+        observed = _discover_youtube_id(address)
+        if observed and observed != expected:
+            return False
+    return True
+
+
 def _discover_page_url(info, fallback="", parents=()):
     import re
     for key in ("webpage_url", "original_url", "url"):
         _, parts = _discover_parsed_url(info.get(key))
-        if not parts or parts.hostname not in ("m.youtube.com", "www.youtube.com", "youtube.com") or parts.port:
-            continue
-        match = re.fullmatch(r"/shorts/([A-Za-z0-9_-]{11})/?", parts.path)
-        if match:
-            post = "https://" + parts.hostname + "/shorts/" + match[1]
+        if parts and parts.path.startswith("/shorts/") and (short_id := _discover_youtube_id(parts)):
+            if info.get("id") and not _discover_same_video(info, short_id):
+                return ""
+            post = "https://" + parts.hostname + "/shorts/" + short_id
             if post not in parents:
                 return post
     # Metadata from a flat playlist may name its cover as the original.
@@ -1385,6 +1411,12 @@ def _discover_variants(info):
         url, parts = _discover_parsed_url(item.get("url"))
         if not url or url in seen:
             continue
+        if parts.hostname.endswith(".googlevideo.com") and (
+            parts.scheme != "https" or parts.port or
+            "range" in urllib.parse.parse_qs(parts.query, keep_blank_values=True)
+        ):
+            # A byte-range fetch from the player is not a full video.
+            continue
         hls = str(item.get("protocol") or "").startswith("m3u8") or parts.path.endswith(".m3u8")
         codec = str(item.get("vcodec") or "").lower()
         if not hls and (item.get("ext") not in ("mp4", "mov", "m4v") or
@@ -1463,7 +1495,16 @@ def _discover_cache(downloader, info, path, selected=None):
 
 
 def _discover_source(value, resolve=False):
-    return _discover_http_url(value)
+    url, parts = _discover_parsed_url(value)
+    if (parts and parts.hostname in ("youtube.com", "www.youtube.com", "m.youtube.com")
+            and parts.path.startswith("/shorts/") and parts.path.strip("/") != "shorts"):
+        # Keep the host for cookie scoping. Discard reel position, list and
+        # tracking parameters that can turn one video into a playlist request.
+        short_id = _discover_youtube_id(parts)
+        if not short_id:
+            return ""
+        return "https://" + parts.hostname + "/shorts/" + short_id
+    return url
 
 
 def _discover_window(offset):
@@ -1474,20 +1515,20 @@ def _discover_window(offset):
 def pricovery_discover(value, resolve=False, cookie_file_path="", cache_path="", page_offset=0):
     """Enumerate public source links or resolve a single direct playback URL."""
     try:
-        value = _discover_http_url(value)
-        if not value:
-            return json.dumps({"error": "Enter a valid website URL."})
         target = _discover_source(value, resolve)
+        if not target:
+            return json.dumps({"error": "Enter a valid website URL."})
         parsed = urllib.parse.urlsplit(target)
         if parsed.hostname in ("youtube.com", "www.youtube.com", "m.youtube.com") and parsed.path.strip("/") == "shorts":
             return json.dumps({"items": [], "more": False, "error": "Open the Shorts listing to find individual posts."})
+        expected = _discover_youtube_id(parsed) if resolve or parsed.path.startswith("/shorts/") else None
         start, end = _discover_window(page_offset)
         yt_dlp = import_yt_dlp_with_plugins()
         options = {
             **runtime_default_options(),
             "quiet": True, "no_warnings": True, "skip_download": True,
             "socket_timeout": 12, "retries": 1, "extractor_retries": 1,
-            "playliststart": start, "playlistend": end, "noplaylist": bool(resolve),
+            "playliststart": start, "playlistend": end, "noplaylist": bool(resolve or expected),
             "extract_flat": False if resolve else "in_playlist",
             "format": "best[ext=mp4]/best/bestvideo+bestaudio", "ignore_no_formats_error": True,
         }
@@ -1497,6 +1538,8 @@ def pricovery_discover(value, resolve=False, cookie_file_path="", cache_path="",
         with contextlib.redirect_stdout(output), contextlib.redirect_stderr(output):
             with embedded_quickjs(), yt_dlp.YoutubeDL(options) as downloader:
                 info = downloader.extract_info(target, download=False) or {}
+                if expected and not _discover_same_video(info, expected):
+                    return json.dumps({"error": "Could not verify the selected YouTube video."})
                 if cache_path and resolve:
                     result = {}
                     result["cached"] = _discover_cache(downloader, info, cache_path, result)
@@ -1508,7 +1551,7 @@ def pricovery_discover(value, resolve=False, cookie_file_path="", cache_path="",
                                "saverStreams": _discover_streams(options,"saver"),
                                "higherStreams": _discover_streams(options,"higher"),
                                "error": None if chosen else "No compatible stream."})
-        rows = _discover_rows(info, value) if not page_offset or info.get("entries") is not None else []
+        rows = _discover_rows(info, target) if not page_offset or info.get("entries") is not None else []
         return json.dumps({"items": rows, "more": len(info.get("entries") or []) >= 30, "error": None if rows else "No media returned. Browse this source or try a playlist."})
     except Exception:
         # Do not expose source tokens/headers in public diagnostics.
