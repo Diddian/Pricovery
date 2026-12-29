@@ -28,6 +28,9 @@ private enum PythonFlowRunner {
         struct Row { let mediaType: Kind; let url, title: String; let thumbnailURL: String? }
         let items: [Row] = []
     }
+    static func pricoveryRecognize(page: String, links: [String]) async -> [Int] {
+        links.indices.filter { links[$0].hasPrefix("https://queue.test/odd/") }
+    }
     static func pricoveryDiscover(url: String, resolve: Bool, cookieFilePath: String?, pageOffset: Int = 0, cachePath: String = "") async -> String {
         precondition(cookieFilePath == nil)
         if resolve && url == "https://resolve.test/reels/42" {
@@ -267,6 +270,7 @@ struct FeedProbe: App {
             finish("FAIL reused taught element and ad scroll " + String(describing:ids) + " " + String(describing:Diagnostics.events.suffix(10))); return
         }
         print("PASS nested WebKit pagination with a recycled link, ad and delayed rows")
+        guard await checkContinuation(first) else { return }
         let hoverRules = SitePrivacy.Rules(media:"body>article:nth-of-type(1)>video:nth-of-type(1)", previewMode:"linked")
         precondition(SitePrivacy.save(hoverRules, origin, first))
         let otherProfile = UUID()
@@ -354,6 +358,56 @@ struct FeedProbe: App {
         finish("PASS")
     }
 
+    private func checkContinuation(_ profile: UUID) async -> Bool {
+        let listing = URL(string:"https://queue.test/playlist?list=ABC&token=secret")!
+        let clean = URL(string:"https://queue.test/playlist?list=ABC")!
+        let first = URL(string:"https://queue.test/video?Id=1")!
+        precondition(PricoveryProfilePolicy.listingURL(listing) == clean)
+        precondition(PricoveryProfilePolicy.feedEntry(start:listing,current:first) == clean)
+        precondition(FeedContinuation.collectionLink(clean,owner:first) == clean)
+        precondition(FeedContinuation.collectionLink(first,owner:clean) == nil)
+        let short = PricoveryClip(url:"https://m.youtube.com/shorts/0abcdefghi1",title:"",thumbnail:nil)
+        let watch = PricoveryClip(url:"https://www.youtube.com/watch?v=0abcdefghi1",title:"",thumbnail:nil)
+        precondition(short.stableKey == watch.stableKey)
+        for taught in [false,true] {
+            let origin = URL(string:taught ? "https://taught.test/feed" : "https://fresh.test/feed")!
+            let scanner = PortraitScanner()
+            let plan = FeedContinuation(direction:.next,route:"video",idKey:"id")
+            let start = taught ? 6 : 0
+            if taught {
+                precondition(SitePrivacy.save(SitePrivacy.Rules(continuation:plan),origin,profile))
+                precondition(SitePrivacy.rules(origin,UUID()).continuation == plan)
+                let examples = (1...6).map { number in
+                    PricoveryClip(url:"https://taught.test/video?Id=\(number)",title:"",thumbnail:nil)
+                }
+                scanner.seed(examples)
+            }
+            var gated = false
+            var got = await scanner.begin(origin,profile:profile,signedIn:false,onGate:{ gated = true }) { web,page in
+                web.loadHTMLString("""
+                <!doctype html><meta name="viewport" content="width=device-width, initial-scale=1">
+                <main data-player><div poster="still"></div>
+                <a id="post" href="/video?Id=1">Open video</a>
+                <button aria-label="Next video" style="width:200px;height:60px"
+                    onclick="document.getElementById('post').href='/video?Id='+(++n)">Next video</button></main>
+                <script>let n=1;</script>
+                """,baseURL:page)
+            }
+            for _ in 0..<4 {
+                if got.count + start >= 13 || !scanner.canAdvance { break }
+                let more = await scanner.more(profile:profile,onGate:{ gated = true })
+                got.append(contentsOf:more)
+            }
+            scanner.close()
+            let actual = got.compactMap { Int($0.url.components(separatedBy:"?Id=").last ?? "") }
+            guard !gated, Array(actual.prefix(13-start)) == Array((start+1)...13) else {
+                finish("FAIL continue past examples \(start) got \(actual)"); return false
+            }
+        }
+        print("PASS WebKit Next video after fresh start and saved examples, playlist ID and Short identity")
+        return true
+    }
+
     private func checkSamplePlayback(_ base: String) async -> Bool {
         let post = URL(string:"https://resolve.test/reels/42")!
         let streams = await model.browserStreams(post,profile:model.profileID)
@@ -435,7 +489,7 @@ struct FeedProbe: App {
         precondition(PricoveryFeedModel.emptyQueryFeed(start))
         precondition(PricoveryProfilePolicy.feedEntry(start:start,current:first) == start)
         let swiped = URL(string:"https://m.youtube.com/shorts/abcdefgh123?token=redacted")!
-        precondition(PricoveryProfilePolicy.feedEntry(start:mobile,current:swiped) == mobile)
+        precondition(PricoveryProfilePolicy.feedEntry(start:mobile,current:swiped)?.absoluteString == "https://m.youtube.com/shorts")
         precondition(PricoveryProfilePolicy.feedEntry(start:mobile,current:first)?.host == first.host)
         precondition(!PricoveryFeedModel.emptyQueryFeed(first) && PricoveryFeedModel.queryFeed(first))
         precondition(PricoveryProfilePolicy.listingURL(start)?.query == "Id=")
@@ -689,6 +743,34 @@ struct FeedProbe: App {
         model.append(groups.flatMap { $0 })
         precondition(model.pages.count == 60 && !model.pages.contains(where:{ $0.accountSource == first.url }))
         print("PASS six-source pending order, exact jump, disabled site")
+        do {
+            model.createProfile("Card siblings")
+            let page = URL(string:"https://cards.example/feed")!
+            model.addSource(page)
+            let tiles = (1...14).map { i in
+                PricoveryClip(url:"https://cdn.example/card\(i).jpg",title:"",thumbnail:nil,kind:"image",
+                    accountSource:page.absoluteString,postLink:"https://cards.example/posts/\(i)")
+            }
+            model.append(Array(tiles.prefix(8)))
+            model.jump(tiles[0].id)
+            model.changeInterpretation(tiles[0],photo:false)
+            model.append(Array(tiles.suffix(6)))
+            let stored = SitePrivacy.rules(page,UUID()).continuation
+            precondition(stored?.thumbnailGroup != nil)
+            precondition(model.pages.count == 14 && model.pages.allSatisfy { !$0.isImage && $0.linkedVideo == true && $0.url == $0.postLink })
+            var photo = PricoveryClip(url:"https://cdn.example/summer.jpg",title:"",thumbnail:nil,kind:"image",
+                accountSource:page.absoluteString,postLink:"https://cards.example/photos/summer")
+            model.append([photo])
+            precondition(model.pages.contains { $0.id == photo.id && $0.isImage })
+            photo.postLink = "https://unrelated.example/posts/15"
+            precondition(PricoveryFeedModel.correctedCard(photo,owner:page,group:stored!.thumbnailGroup!) == nil)
+            model.createProfile("Reopen matching page")
+            model.addSource(page)
+            model.append([tiles[12]])
+            precondition(model.pages.first?.url == tiles[12].postLink && model.pages.count == 1)
+            precondition(SitePrivacy.save(SitePrivacy.Rules(),page,model.profileID))
+            print("PASS thumbnail corrections reach existing and future siblings, preserve unrelated photos, and reload")
+        }
         model.createProfile("Correction")
         var image = PricoveryClip(url:"https://cdn.example/cover.jpg?token=one", title:"Default site keywords @evil_and_based",
                                    thumbnail:nil,kind:"image",accountSource:"https://site.example/feed",

@@ -10,8 +10,9 @@ on:
       - "Palladium.xcodeproj/**"
       - "build_ipa.sh"
       - "scripts/**"
+      - "Xcode26/**"
   push:
-    branches: [main, discover]
+    branches: [main, discover, work/pricovery-r5]
     tags: ["*"]
     paths:
       - ".github/workflows/build_ipa.yml"
@@ -20,7 +21,11 @@ on:
       - "Palladium.xcodeproj/**"
       - "build_ipa.sh"
       - "scripts/**"
+      - "Xcode26/**"
   workflow_dispatch:
+
+permissions:
+  contents: read
 
 jobs:
   playback:
@@ -30,8 +35,12 @@ jobs:
     - uses: actions/checkout@v4
     - name: Validate discovery and privacy policies
       run: |
-        python3 -m unittest scripts.python_tests.test_feed_contract scripts.python_tests.test_pricovery_discovery
+        python3 -m unittest scripts.python_tests.test_feed_contract scripts.python_tests.test_pricovery_discovery scripts.python_tests.test_staged_scripts
         node scripts/test_portrait_scan.cjs
+        node scripts/test_reel_recovery.cjs
+        node scripts/test_roles.cjs
+        node scripts/test_source_trials.cjs
+        node scripts/test_continuation.cjs
         python3 scripts/test_short_routes.py
         python3 scripts/test_diagnostics.py
     - name: Exercise playback with local media on iOS Simulator
@@ -271,9 +280,20 @@ jobs:
         PALLADIUM_DISABLE_PYTHON_DYLIB_CODESIGN: "1"
       run: ./build_ipa.sh
 
+    - name: Verify the packaged extractor and record the IPA checksum
+      run: |
+        shopt -s nullglob
+        ipas=(build/Pricovery-*.ipa)
+        test "${#ipas[@]}" -eq 1
+        python3 -B scripts/test_bundled_discovery.py "${ipas[0]}" --verify-source
+        cd build
+        shasum -a 256 Pricovery-*.ipa | tee SHA256SUMS
+
     - name: Upload IPA artifact
       uses: actions/upload-artifact@v4
       with:
-        name: Pricovery-Build-6
-        path: build/Pricovery-*.ipa
+        name: Pricovery-${{ github.sha }}
+        path: |
+          build/Pricovery-*.ipa
+          build/SHA256SUMS
         if-no-files-found: error

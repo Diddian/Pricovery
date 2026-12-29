@@ -6,6 +6,7 @@ import subprocess
 source = Path("Palladium/Views/ContentView.swift").read_text()
 start = source.index("private enum PlaybackPolicy")
 end = source.index("private struct PricoveryClip:", start)
+profiles = source[source.index("struct PricoverySource:"):source.index("@MainActor\nprivate enum PricoverySessions")]
 checks = """
 precondition(PlaybackPolicy.scrubTime(x: 103, width: 200, duration: 60) == 31)
 precondition(PlaybackPolicy.scrubTime(x: -3, width: 100, duration: 12) == 0)
@@ -45,10 +46,17 @@ for url in ["https://youtube.com/watch?v=abc", "https://youtube.com.example.org/
     precondition(ShortDestination.match(URL(string: url)!) == nil)
 }
 print("Verified 5 short feeds and 5 direct link / host exclusions.")
+let mobile = URL(string: "https://m.Youtube.Com/shorts")!
+let swiped = URL(string: "https://m.youtube.com/shorts/abcdefgh123?token=redacted")!
+precondition(PricoveryProfilePolicy.feedEntry(start: mobile, current: swiped)?.absoluteString == "https://m.youtube.com/shorts")
+let playlist = URL(string: "https://Example.test/playlist?list=ABC&token=redacted")!
+let child = URL(string: "https://example.test/video/42")!
+precondition(PricoveryProfilePolicy.feedEntry(start: playlist, current: child)?.absoluteString == "https://example.test/playlist?list=ABC")
+print("Verified canonical Shorts and saved playlist entry URLs.")
 """
 with tempfile.TemporaryDirectory() as temp:
     script = Path(temp) / "routes.swift"
-    script.write_text("import Foundation\n" + source[start:end] + checks)
+    script.write_text("import Foundation\n" + profiles + source[start:end] + checks)
     subprocess.run(["swift", str(script)], check=True)
 
 # Benchmark isolated production code with optimizations. No live network needed.
@@ -56,7 +64,6 @@ with tempfile.TemporaryDirectory() as temp:
     root = Path(temp)
     script = root / "main.swift"
     executable = root / "rank"
-    profiles = source[source.index("struct PricoverySource:"):source.index("@MainActor\nprivate enum PricoverySessions")]
     clips = source[source.index("private struct PricoveryClip:"):source.index("private struct PricoveryImagePayload")]
     bench = Path("scripts/feed_test/RankingBenchmark.swift").read_text()
     script.write_text("import Foundation\n" + profiles + clips + bench)

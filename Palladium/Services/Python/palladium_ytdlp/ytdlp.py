@@ -1198,15 +1198,86 @@ def _discover_http_url(value):
     return _discover_parsed_url(value)[0]
 
 
+def _discover_recognize(page, links, extractors):
+    """Match only observed media cards using local extractor classes. No requests."""
+    import re
+    _, source = _discover_parsed_url(page)
+    if not source or source.scheme != "https" or source.port or not isinstance(links, list):
+        return []
+    classes = [ie for ie in extractors if ie.__name__ not in
+               ("GenericIE", "UnsupportedIE", "CommonMistakesIE", "UnicodeBOMIE", "KnownDRMIE", "KnownPiracyIE")]
+    found, seen = [], set()
+    for index, value in enumerate(links[:24]):
+        url, target = _discover_parsed_url(value)
+        if (not target or target.scheme != "https" or target.port or target.hostname != source.hostname
+                or len(url) > 1024 or url in seen or target.fragment or url == page
+                or target.path in ("", "/") or re.search(
+                    r"/(?:logout|signin|signout|login|register|account|buy|delete|remove|report|subscribe|"
+                    r"unsubscribe|checkout|action|captcha|payment|download|auth|redirect|upload|profile|settings)(?:[./_-]|$)",
+                    urllib.parse.unquote(target.path), re.I)
+                or target.query and not re.fullmatch(r"(?:id|v|vid|video_?id|clip_id|reel_id|list|playlist_?id|playlist)=[\w.-]{1,140}", target.query, re.I)):
+            continue
+        seen.add(url)
+        for pos, ie in enumerate(classes):
+            try:
+                if not ie.suitable(url):
+                    continue
+            except Exception:
+                continue
+            found.append(index)
+            # Other cards usually share the same handler. Keep this hint
+            # within the call so there is no cross-profile browsing record.
+            if pos:
+                classes.insert(0, classes.pop(pos))
+            break
+    return found
+
+
+def pricovery_recognize(page, candidates):
+    try:
+        import_yt_dlp_with_plugins()
+        from yt_dlp.extractor import gen_extractor_classes
+        return json.dumps(_discover_recognize(page, json.loads(candidates), gen_extractor_classes()))
+    except Exception:
+        return "[]"
+
+
 def _discover_page_url(info, fallback="", parents=()):
+    import re
+    for key in ("webpage_url", "original_url", "url"):
+        _, parts = _discover_parsed_url(info.get(key))
+        if not parts or parts.hostname not in ("m.youtube.com", "www.youtube.com", "youtube.com") or parts.port:
+            continue
+        match = re.fullmatch(r"/shorts/([A-Za-z0-9_-]{11})/?", parts.path)
+        if match:
+            post = "https://" + parts.hostname + "/shorts/" + match[1]
+            if post not in parents:
+                return post
+    # Metadata from a flat playlist may name its cover as the original.
+    # Prefer the child page and retain genuine standalone photo entries.
+    artwork = set()
+    if parents:
+        thumbnail = _discover_http_url(info.get("thumbnail"))
+        if thumbnail:
+            artwork.add(thumbnail.partition("#")[0])
+        thumbnails = info.get("thumbnails")
+        if isinstance(thumbnails, list):
+            for candidate in thumbnails:
+                if isinstance(candidate, dict):
+                    thumbnail = _discover_http_url(candidate.get("url"))
+                    if thumbnail:
+                        artwork.add(thumbnail.partition("#")[0])
+    excluded = set(parents) | artwork
     for key in ("webpage_url", "original_url"):
         url = _discover_http_url(info.get(key))
-        if url and url.partition("#")[0] not in parents:
+        if url and url.partition("#")[0] not in excluded and (
+            not parents or not re.search(r"\.(?:png|jpg|webp|jpeg|gif|avif)(?:[?#]|$)", url, re.I)
+        ):
             return url
     if str(info.get("ie_key") or "").lower() == "youtube" and info.get("id"):
         return "https://www.youtube.com/watch?v=" + urllib.parse.quote(str(info["id"]), safe="")
     url = _discover_http_url(info.get("url"))
-    if url and url.partition("#")[0] not in parents:
+    if url and url.partition("#")[0] not in excluded:
         return url
     return _discover_http_url(fallback)
 
@@ -1294,11 +1365,19 @@ def _discover_rows(info, fallback="", limit=30):
 def _discover_variants(info):
     if info.get("has_drm") or info.get("is_live") and not info.get("formats"):
         return []
-    choices, seen = [], set()
+    choices, seen, masters = [], set(), {}
     for item in reversed(info.get("formats") or [info]):
         if not isinstance(item, dict) or item.get("has_drm") or item.get("requested_formats"):
             continue
         if item.get("vcodec") == "none" or item.get("acodec") == "none":
+            # AVPlayer can select separate tracks when the extractor reports
+            # an identical HLS master for both. Never combine unrelated URLs.
+            master, parsed = _discover_parsed_url(item.get("manifest_url"))
+            if (parsed and parsed.scheme == "https" and parsed.path.lower().endswith(".m3u8")
+                    and str(item.get("protocol") or "").startswith("m3u8")):
+                for codec in ("vcodec", "acodec"):
+                    if item.get(codec) and item[codec] != "none":
+                        masters.setdefault(master, {})[codec] = item
             continue
         url, parts = _discover_parsed_url(item.get("url"))
         if not url or url in seen:
@@ -1312,6 +1391,10 @@ def _discover_variants(info):
             continue
         seen.add(url)
         choices.append((url, hls, item))
+    for master, tracks in masters.items():
+        if master not in seen and len(tracks) == 2:
+            choices.append((master, True, tracks["vcodec"]))
+
     def priority(choice):
         height = choice[2].get("height")
         return (not choice[1], abs((height or 720) - 720) if isinstance(height, (int, float)) else 0)
@@ -1392,6 +1475,9 @@ def pricovery_discover(value, resolve=False, cookie_file_path="", cache_path="",
         if not value:
             return json.dumps({"error": "Enter a valid website URL."})
         target = _discover_source(value, resolve)
+        parsed = urllib.parse.urlsplit(target)
+        if parsed.hostname in ("youtube.com", "www.youtube.com", "m.youtube.com") and parsed.path.strip("/") == "shorts":
+            return json.dumps({"items": [], "more": False, "error": "Open the Shorts listing to find individual posts."})
         start, end = _discover_window(page_offset)
         yt_dlp = import_yt_dlp_with_plugins()
         options = {

@@ -1,6 +1,7 @@
 """Check the deliverable after archiving, including generated Info.plist keys."""
 import pathlib
 import plistlib
+import re
 import sys
 import zipfile
 
@@ -18,6 +19,9 @@ with zipfile.ZipFile(ipa) as archive:
         assert app.get(key) == expected, (key, app.get(key))
     assert {"UIInterfaceOrientationLandscapeLeft", "UIInterfaceOrientationLandscapeRight", "UIInterfaceOrientationPortrait"} <= set(app["UISupportedInterfaceOrientations"])
     assert ipa.name.startswith("Pricovery-")
+    if build := re.match(r"Pricovery-Build-(\d+)-", ipa.name):
+        for bundle in (app, extension):
+            assert bundle.get("CFBundleVersion") == build[1], (bundle.get("CFBundleIdentifier"), bundle.get("CFBundleVersion"))
     assert archive.getinfo(root + "Pricovery").file_size > 0
     assert archive.getinfo(root + "Assets.car").file_size > 0
     assert app["CFBundleIcons"]["CFBundlePrimaryIcon"]["CFBundleIconName"] == "Pricovery", app.get("CFBundleIcons")

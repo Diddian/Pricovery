@@ -48,6 +48,47 @@ class DiscoveryTests(unittest.TestCase):
         self.assertEqual(choose(mixed,"higher"),["https://cdn.test/x.m3u8","https://cdn.test/f.mp4"])
         self.assertEqual(choose(streams([float('inf'),0]),"saver"),["https://cdn.test/0.mp4","https://cdn.test/inf.mp4"])
 
+    def test_recognize_site_specific_cards_without_opening_them(self):
+        class GenericIE:
+            @classmethod
+            def suitable(cls, url):
+                return True
+        class LocalIE:
+            @classmethod
+            def suitable(cls, url):
+                return "/odd/" in url
+        class BrokenIE:
+            @classmethod
+            def suitable(cls, url):
+                raise ValueError()
+        cards = ["https://s.test/odd/7", "https://s.test/other/8", "https://x.test/odd/9",
+                 "https://s.test/odd/10?token=x", "https://s.test/odd/11", "https://s.test/odd/12#sub",
+                 "https://s.test/logout/odd/13", "https://a@s.test/odd/14", "http://s.test/odd/15"]
+        self.assertEqual(scope["_discover_recognize"]("https://s.test", cards, [GenericIE, BrokenIE, LocalIE]), [0,4])
+        self.assertEqual(scope["_discover_recognize"]("https://s.test", cards, [GenericIE]), [])
+        self.assertEqual(scope["_discover_recognize"]("https://s.test", cards*6, [LocalIE]), [0,4])
+
+    def test_shorts_index_is_a_listing_and_keeps_real_post_ids(self):
+        from unittest.mock import patch
+        with patch.dict(scope, json=json, import_yt_dlp_with_plugins=lambda:self.fail("index sent to extractor")):
+            root = json.loads(scope["pricovery_discover"]("https://m.youtube.com/shorts/"))
+            self.assertEqual(root["items"], [])
+            self.assertFalse(root["more"])
+        link = "https://m.youtube.com/shorts/0abcdefghi1"
+        watch = "https://www.youtube.com/watch?v=0abcdefghi1"
+        self.assertEqual(scope["_discover_page_url"]({"webpage_url":watch, "url":link+"?a=b"}),link)
+        self.assertEqual(scope["_discover_page_url"]({"webpage_url":watch, "url":"https://other.example/shorts/0abcdefghi1"}),watch)
+
+    def test_shared_non_drm_hls_master_only(self):
+        master = "https://cdn.example/a/master.m3u8"
+        rows = [{"manifest_url":master, "url":master + "?a", "protocol":"m3u8_native", "acodec":"mp4a", "vcodec":"none"},
+                {"manifest_url":master, "url":master + "?v", "protocol":"m3u8_native", "acodec":"none", "vcodec":"avc1"}]
+        play = scope["_discover_playable"]
+        self.assertEqual(play({"formats":rows}),master)
+        self.assertEqual(play({"formats":[rows[0],dict(rows[1],has_drm=True)]}),"")
+        self.assertEqual(play({"formats":[rows[0],dict(rows[1],manifest_url=master+"?other")]}),"")
+        self.assertEqual(play({"formats":[dict(r,protocol="http_dash_segments") for r in rows]}),"")
+
     def test_six_source_flat_extraction_600_rows_without_network(self):
         class Offline:
             def __init__(self, options):
@@ -84,6 +125,29 @@ class DiscoveryTests(unittest.TestCase):
                 self.assertTrue(all(row["creator"]=="evil_and_based" for row in posts))
                 seen.update(x["url"] for x in posts)
             self.assertEqual(len(seen),600)
+
+    def test_playlist_uses_child_not_art_or_repeated_parent(self):
+        parent = "https://cards.test/playlist?list=ABC"
+        posts = [{"webpage_url":parent, "original_url":f"https://cards.test/i{n}.jpg",
+                  "thumbnail":f"https://cards.test/i{n}.jpg", "url":f"https://cards.test/view/{n}"}
+                  for n in range(13)]
+        posts += [{"thumbnail":"https://cards.test/art", "url":"https://cards.test/art"}]
+        rows = scope["_discover_rows"]({"entries": posts},parent)
+        self.assertEqual([x["url"] for x in rows],[f"https://cards.test/view/{n}" for n in range(13)])
+        self.assertEqual([x["thumbnail"] for x in rows],[f"https://cards.test/i{n}.jpg" for n in range(13)])
+
+    def test_playlist_drops_artwork_list_urls_and_preserves_a_full_photo(self):
+        listing = "https://site.test/playlists/science"
+        cover = "https://cdn.site.test/assets/abc"
+        poster = {"url": cover, "width": 540, "height": 720}
+        post = "https://site.test/posts/22"
+        photo = "https://site.test/photos/full.jpg"
+        rows = scope["_discover_rows"]({"entries": [
+            {"webpage_url": cover, "url": post, "thumbnails": [poster]},
+            {"webpage_url": listing, "url": cover + "#poster", "thumbnails": [poster]},
+            {"webpage_url": listing, "url": photo, "thumbnails": [poster]},
+        ]}, listing)
+        self.assertEqual([row["url"] for row in rows], [post, photo])
 
     def test_bad_optional_metadata_cannot_break_the_swift_batch(self):
         rows = scope["_discover_rows"]({"entries":[

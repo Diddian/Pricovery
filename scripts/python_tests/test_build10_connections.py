@@ -88,7 +88,7 @@ class Connections(unittest.TestCase):
         method = section("private static func methodKey(", "private static func safeMethod(")
         self.includes(method, "host", "fingerprint(path)")
         self.assertFalse("profile.uuidString" in method or ".query" in method)
-        self.includes(swift,"let method = Method(media:value.media,previewMode:value.previewMode)", "site.hidden = value.hidden")
+        self.includes(swift,"let method = Method(media:value.media,previewMode:value.previewMode,continuation:value.continuation)", "site.hidden = value.hidden")
         self.includes(browser, "publishMethod:false", "findStreams(.playing,entry:entry,draft:rules,session:teachWithSession)")
         self.includes(browser, "SitePrivacy.save(rules,target,profileID)", "profileID == feedModel.profileID")
 
@@ -115,6 +115,24 @@ class Connections(unittest.TestCase):
         self.includes(handoff, "applyConfirmedLink", "cancelRefill(owner)")
         self.includes(feed,"matches.count == 1", "previewURLs?.contains(clip.url)", "clip.accountSource == owner")
         self.includes(swift,"await advancePage(", "stagnant >= 6", "offerDirect(result)", "await remember(")
+
+    def test_R5_refill_and_resume(self):
+        save = section("private func scanSavedFeed(", "func acceptFeedResults(")
+        self.includes(save, "newAdmissions() < PlaybackPolicy.ahead", "armExtractor(owner)", "scanner.seed([request.reviewed.focus]")
+        self.assertNotIn("hits.count < PlaybackPolicy.ahead", save)
+        self.assertLess(save.index("publish(request.reviewed.rows)"),save.index("let beforeRescan"))
+        self.includes(feed,"playlistOnly:true", "extractorTurn.contains(source)", "pageOffsets[owner] = 0",
+                      "if !gated { armExtractor(url) }", "self.lastPlaylist[url]", "self.extractorTurn.remove(url)")
+        self.includes(swift,"if !playlistOnly && offset == 0 && learned && !playlist", "await Self.advance(web,plan:step)",
+                      "if playlist(first) { return first }", "PythonFlowRunner.pricoveryRecognize(")
+        self.assertNotIn("if known.count >= 1200", swift)
+        self.assertNotIn("visited.count < 16", swift)
+
+    def test_R5_thumb_lesson_applies_to_siblings(self):
+        self.includes(feed, "teachThumbnail(clip,post:post)", "upgradeCards(owner,group:group",
+                      "Self.correctedCard(candidate", "retryListing(owner)", "FeedContinuation.cardGroup(post) == group")
+        self.includes(swift, "listing.continuation = plan", "var thumbnailGroup: String?", "site.hidden = value.hidden",
+                      "let playlist = PricoveryProfilePolicy.playlist(entryURL(url))", '"list","playlist","playlist_id"')
 
     def test_review_before_write(self):
         review = section("private struct PricoveryFeedReview:", "private struct PricoveryBrowserView:")

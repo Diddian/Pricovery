@@ -192,6 +192,20 @@ struct YTDLPFormatResolution: Sendable {
 enum PythonFlowRunner {
     private static var insertedScriptDirectories = Set<String>()
 
+    static func pricoveryRecognize(page: String, links: [String]) async -> [Int] {
+        guard !links.isEmpty, links.count <= 24 else { return [] }
+        return await runOnPythonThread {
+            do {
+                let module = try loadYtDlpModule()
+                let function = try pythonMember(module, named: "pricovery_recognize")
+                let encoded = String(decoding:try JSONEncoder().encode(links),as:UTF8.self)
+                let result = try function.throwing.dynamicallyCall(withArguments:[page,encoded])
+                let data = Data((String(result) ?? "[]").utf8)
+                return try JSONDecoder().decode([Int].self,from:data)
+            } catch { return [] }
+        }
+    }
+
     static func pricoveryDiscover(url: String, resolve: Bool, cookieFilePath: String? = nil, pageOffset: Int = 0, cachePath: String = "") async -> String {
         await runOnPythonThread {
             do {

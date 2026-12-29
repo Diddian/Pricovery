@@ -1,6 +1,7 @@
 from palladium_ytdlp.entrypoints import (
     list_yt_dlp_formats,
     pricovery_discover,
+    pricovery_recognize,
     preview_yt_dlp_link,
     run_debug_diagnostic,
     run_gallery_dl_flow,
@@ -12,6 +13,7 @@ from palladium_ytdlp.entrypoints import (
 __all__ = [
     "list_yt_dlp_formats",
     "pricovery_discover",
+    "pricovery_recognize",
     "preview_yt_dlp_link",
     "run_debug_diagnostic",
     "run_gallery_dl_flow",
