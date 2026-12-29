@@ -89,7 +89,8 @@ class Connections(unittest.TestCase):
         self.includes(method, "host", "fingerprint(path)")
         self.assertFalse("profile.uuidString" in method or ".query" in method)
         self.includes(swift,"let method = Method(media:value.media,previewMode:value.previewMode)", "site.hidden = value.hidden")
-        self.includes(browser, "publishMethod:media", "onLesson(current,teachWithSession)")
+        self.includes(browser, "publishMethod:false", "findStreams(.playing,entry:entry,draft:rules,session:teachWithSession)")
+        self.includes(browser, "SitePrivacy.save(rules,target,profileID)", "profileID == feedModel.profileID")
 
     def test_S4_teaching(self):
         confirm = section("private func confirmPick()", "var body: some View")
@@ -98,17 +99,59 @@ class Connections(unittest.TestCase):
         self.includes(browser,"result.items.filter(n=>n.taught===true)", "teachingMode", "pickLevel")
 
     def test_S5_continuation(self):
-        self.includes(feed,"scanner.takeOver(", "isSessionEnabled(origin)", "restarts.insert(owner", "scanner.more(")
+        self.includes(feed,"scanner.takeOver(", "isSessionEnabled(origin)", "await scanner.begin(page", "scanner.more(")
         self.includes(browser,"sessionAllowed(page)", "live:keep ? web : nil")
-        handoff=section("func appendBrowserLinks(", "func setEnabled(")
+        handoff=section("func startBrowserFeed(", "func setEnabled(")
+        self.includes(handoff, "rememberLesson(request.page", "await self.scanSavedFeed", "hits.insert($0.stableKey)", "acceptFeedResults(")
+        self.assertNotIn("PricoveryClip",section("private struct BrowserFeed {", "private final class PricoveryFeedModel"))
+        self.assertNotIn("singleSelection",swift)
+        self.assertNotIn("deliver([clip]",browser)
+        self.includes(browser,"Find streams", "Hide Distracting Items", "requestPlay(web,page:current", "report.record(")
+        self.includes(library, ".refreshable", "feed.refreshPreviews(first:entries)", "store.previewRequest", "store.refreshCollections()")
+        tab = (Path(__file__).resolve().parents[2] / "Palladium/Views/Tabs/SavedDownloadsTabView.swift").read_text()
+        self.assertIn("bookmarks.refreshCollections()",tab)
+        self.includes(feed,"captureFirstFrame(","AVPlayerItemVideoOutput","epoch(profile) == epoch","library.collections.history")
         self.assertNotIn("resetFeed()", handoff)
         self.includes(handoff, "applyConfirmedLink", "cancelRefill(owner)")
         self.includes(feed,"matches.count == 1", "previewURLs?.contains(clip.url)", "clip.accountSource == owner")
         self.includes(swift,"await advancePage(", "stagnant >= 6", "offerDirect(result)", "await remember(")
 
+    def test_review_before_write(self):
+        review = section("private struct PricoveryFeedReview:", "private struct PricoveryBrowserView:")
+        self.includes(review, "VideoPlayer(player:motion.player)", "result == .video", "clip.allowsPlayback(asset.url)",
+                      "if payload != nil", "checked == row.id", "!ignored.contains(row.id)", "guard canSave",
+                      "motion.detach()", "report.samples.filter", "failed.contains", "Exclude ad or avatar")
+        self.assertNotIn("SitePrivacy.save(",review)
+        scan = section("private func findStreams(_ mode:", "private struct PricoveryWebSurface:")
+        self.includes(scan, "report.record(", "if report.total > 0 { showReview = true }",
+                      "mode == .automatic ? 4 : 1", "if mode == .automatic && !attempted",
+                      "if finishManual", "web.isLoading", "id == searchID", "current == web.url")
+        for key in ["SitePrivacy.save(", "onCollect(", ".rememberLesson(", "setTryPlay("]:
+            self.assertNotIn(key,scan)
+        self.assertEqual(browser.count("onCollect("),1)
+        self.assertEqual(browser.count("approved = BrowserFeed("),1)
+        self.includes(browser,"report.id == survey?.id", "onDismiss:leaveReview", "if let batch = approved",
+                      "Follow my taps and swipes", "Playing now", "web.goBack()", "report.entry", "manual ? 120")
+        self.assertNotIn("requestFeedScan(",browser)
+        self.assertNotIn("SitePrivacy.save(",section("private func keepVerified(", "private var trialBar:"))
+        self.assertNotIn("SitePrivacy.save(",section("private func actOnEvidence(", "private func evidenceRow("))
+
+    def test_review_handoff(self):
+        install = section("func installReviewed(", "func startBrowserFeed(")
+        self.includes(install, "clip.accountSource == origin", "batch.replace && !matched", "item.galleryID = current.id",
+                      "item.previewURLs?.contains(current.url)", "player.currentItem?.status == .readyToPlay",
+                      "players[item.id] = player", "stableIDs.remove(", "pending.removeAll", "jump(item.id)", "batch.ignored")
+        start = section("func startBrowserFeed(", "func setEnabled(")
+        self.assertLess(start.index("installReviewed("), start.index("await self.scanSavedFeed"))
+        self.assertLess(start.index("publish(request.reviewed.rows)"),start.index("await scanner.begin"))
+        self.includes(start,"profileID == request.profile","hits.insert(request.reviewed.focus.stableKey)",
+                      "request.useSession && isSessionEnabled(origin)", "scanner.more(")
+        self.assertNotIn("resetFeed()",install)
+        self.assertNotIn("Codable",section("private struct ReviewedFeed", "private struct BrowserFeed"))
+
     def test_S6_picker(self):
         self.includes(browser,"targetLayer", "layerTotal", "samePosition(", "temporaryHide", "Confirm block", "Undo")
-        self.assertLess(browser.index("if !media && temporaryHide"),browser.index("publishMethod:media"))
+        self.assertLess(browser.index("if !media && temporaryHide"),browser.index("publishMethod:false"))
 
     def test_S7_prompt_handling(self):
         self.includes(swift,"status == 2 && inspecting(url,profile)", "guard status != 3", "onGate(); return nil")
@@ -116,7 +159,7 @@ class Connections(unittest.TestCase):
 
     def test_S8_diagnostics(self):
         self.includes(settings, "ConsoleTabView(logStore:logs)")
-        self.includes(console, 'Pricovery-Build-10-Diagnostics.json', '"consoleCounts": counts', '"events": events')
+        self.includes(console, 'Pricovery-Build-11-Diagnostics.json', '"consoleCounts": counts', '"events": events')
         self.assertFalse("entry.text" in console.split("let payload: [String: Any] =")[-1])
         self.includes(options,"n[.seenBefore", "n[.imageSize", "n[.noMovement", "n[.playable")
 
@@ -203,5 +246,5 @@ class Connections(unittest.TestCase):
     def test_L4_upgrade(self):
         self.includes(swift, "var enabled: Bool? = nil", "enabled ?? true", "pricovery.profiles.v1", "Self.fingerprint(clip.id)")
         self.includes(settings,"settingsRow(title:\"Console\"")
-        self.assertIn('"APP_BUILD": "10"',(root/"Palladium.xcodeproj/project.xcproj").read_text())
-        self.assertIn("APP_BUILD = 10;",(root/"Xcode26/project.pbxproj").read_text())
+        self.assertIn('"APP_BUILD": "11"',(root/"Palladium.xcodeproj/project.xcproj").read_text())
+        self.assertIn("APP_BUILD = 11;",(root/"Xcode26/project.pbxproj").read_text())

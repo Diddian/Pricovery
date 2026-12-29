@@ -16,6 +16,38 @@ scope = {"urllib": urllib}
 exec(compile(ast.Module(body=functions, type_ignores=[]), str(SOURCE), "exec"), scope)
 
 class DiscoveryTests(unittest.TestCase):
+    def test_build11_tile_preference(self):
+        image = scope["_discover_artwork"]
+        original = "https://cdn.test/large.jpg"
+        tile = "https://cdn.test/small.webp"
+        row = {"thumbnail":original,"thumbnails":[{"width":384,"height":480,"url":tile},
+            {"width":4096,"height":3840,"url":original},{"width":448,"height":448,"url":"javascript:test"},
+            {"width":448,"height":448,"url":"https://cdn.test/board.mhtml"}]}
+        self.assertEqual(image(row),tile)
+        self.assertEqual(image({"thumbnail":original}),original)
+        self.assertEqual(image({"thumbnails":[{},None,{"url":tile}]}),tile)
+        self.assertEqual(image({"thumbnail":original,"thumbnails":[{"width":32,"height":32,"url":tile}]}),original)
+
+    def test_build11_stream_preferences(self):
+        def streams(heights):
+            return scope["_discover_variants"]({"formats":[
+                {"height":n,"ext":"mp4","url":f"https://cdn.test/{n}.mp4"}
+                for n in heights]})
+        rows = streams([360,480,720,1080])
+        choose = scope["_discover_streams"]
+        for mode, first in [("auto",720),("saver",480),("higher",1080)]:
+            urls=choose(rows,mode)
+            self.assertEqual(len(urls),2)
+            self.assertEqual(urls[0],f"https://cdn.test/{first}.mp4")
+            self.assertEqual(choose(streams([720]),mode),["https://cdn.test/720.mp4"])
+            self.assertEqual(choose([],mode),[])
+        mixed=scope["_discover_variants"]({"formats":[
+            {"url":"https://cdn.test/x.m3u8","protocol":"m3u8_native"},
+            {"url":"https://cdn.test/f.mp4","ext":"mp4","height":1080},
+            {"url":"https://cdn.test/video-only.mp4","ext":"mp4","height":2160,"acodec":"none"}]})
+        self.assertEqual(choose(mixed,"higher"),["https://cdn.test/x.m3u8","https://cdn.test/f.mp4"])
+        self.assertEqual(choose(streams([float('inf'),0]),"saver"),["https://cdn.test/0.mp4","https://cdn.test/inf.mp4"])
+
     def test_six_source_flat_extraction_600_rows_without_network(self):
         class Offline:
             def __init__(self, options):

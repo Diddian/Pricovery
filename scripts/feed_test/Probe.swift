@@ -1,6 +1,10 @@
 import CryptoKit
 import AVFoundation
+import CoreMedia
+import CoreVideo
+import CoreImage
 import AVFAudio
+import ImageIO
 // Compiled in a disposable simulator app alongside the production model.
 // Only extraction, diagnostic collection and cookie serialization are test doubles.
 import Foundation
@@ -26,6 +30,9 @@ private enum PythonFlowRunner {
     }
     static func pricoveryDiscover(url: String, resolve: Bool, cookieFilePath: String?, pageOffset: Int = 0, cachePath: String = "") async -> String {
         precondition(cookieFilePath == nil)
+        if resolve && url == "https://resolve.test/reels/42" {
+            return #"{"streams":["https://media.test/primary.m3u8","https://media.test/high.m3u8","https://media.test/video.mp4","https://media.test/preview.mp4"]}"#
+        }
         return "{}"
     }
     static func resolveGallery(url: String, cookieFilePath: String?, packageSourceJSON: String, liveLogFD: Int?) async -> Gallery { Gallery() }
@@ -326,6 +333,7 @@ struct FeedProbe: App {
         precondition(model.activeProfile.learnedTags.isEmpty)
         model.setEnabled(false)
         checkOrderAndCorrections()
+        checkReviewedFeed()
         if !ProcessInfo.processInfo.isLowPowerModeEnabled {
             model.createProfile("Held head")
             let slow = clip("held.mp4"), photo = clip("ready.png","image")
@@ -341,7 +349,79 @@ struct FeedProbe: App {
             finish("BLOCKED ready-first check requires Low Power Mode off")
             return
         }
+        guard await checkSamplePlayback(base) else { finish("FAIL moving preview or trial teardown"); return }
+        checkLessonEditor()
         finish("PASS")
+    }
+
+    private func checkSamplePlayback(_ base: String) async -> Bool {
+        let post = URL(string:"https://resolve.test/reels/42")!
+        let streams = await model.browserStreams(post,profile:model.profileID)
+        let other = await model.browserStreams(post,profile:UUID())
+        guard streams.map({ $0.lastPathComponent }) == ["primary.m3u8","video.mp4","high.m3u8"],
+              other.isEmpty else { return false }
+        let feed = URL(string:"https://resolve.test/reels")!
+        guard PricoveryProfilePolicy.feedEntry(start:feed,current:post) == feed,
+              PricoveryProfilePolicy.feedEntry(start:feed,current:streams[1]) == nil else { return false }
+        let sample = PricoverySamplePlayer()
+        let movie = AVPlayerItem(url:URL(string:base + "trial.mp4")!)
+        let first = await sample.checkItem(movie,seconds:7,keep:true)
+        guard first == .video, sample.player.isMuted, sample.player.currentItem === movie else { return false }
+        let verified = sample.detach()
+        sample.reset()
+        guard verified.currentItem === movie, verified.rate == 0, sample.player.currentItem == nil else { return false }
+        verified.replaceCurrentItem(with:nil)
+        let invalid = AVPlayerItem(url:URL(string:base + "invalid.mp4")!)
+        let second = await sample.checkItem(invalid,seconds:3,keep:false)
+        guard second != .video, sample.player.currentItem == nil else { return false }
+        let held = AVPlayerItem(url:URL(string:base + "held.mp4")!)
+        let active = Task { @MainActor in await sample.checkItem(held,seconds:5,keep:true) }
+        try? await Task.sleep(nanoseconds:150_000_000)
+        sample.reset()
+        let outcome = await active.value
+        guard outcome == .cancelled, sample.player.currentItem == nil else { return false }
+        print("PASS muted moving preview, no HTML success, cancellation and release")
+        return true
+    }
+
+    private func checkLessonEditor() {
+        let catalog = PricoveryFeedModel()
+        catalog.createProfile("Teaching")
+        let me = catalog.profileID, other = UUID()
+        let page = URL(string:"https://lessons.test/shorts/89?id=private")!
+        let next = URL(string:"https://lessons.test/shorts/90")!
+        let label = "body>article>button:nth-of-type(1)"
+        let rules = SitePrivacy.Rules(hidden:["body>aside"],media:"resource:post:resolve:abc",enabled:false,previewMode:"inline")
+        precondition(SitePrivacy.save(rules,page,me))
+        precondition(SitePrivacy.storeFields([label:"play"],page:page,profile:me))
+        precondition(SitePrivacy.setTryPlay(true,page:page,profile:me))
+        precondition(SitePrivacy.shouldTryPlay(next,me) && !SitePrivacy.shouldTryPlay(next,other))
+        precondition(SitePrivacy.save(SitePrivacy.Rules(hidden:["body>nav"]),next,other,publishMethod:false))
+        precondition(catalog.rememberLesson(page,session:true) != nil)
+        func record() -> SitePrivacy.SiteRecord? {
+            SitePrivacy.records(me,sources:catalog.activeProfile.sources).first { $0.host == "lessons.test" }
+        }
+        let original = record()!
+        precondition(original.layouts.count == 1 && original.layouts.first?.route == "shorts/*")
+        precondition(original.starts.count == 1 && original.local?.hidden.count == 1)
+        var edited = original
+        edited.layouts[0].labels.removeAll()
+        edited.layouts[0].preview = "linked"
+        edited.local?.enabled = true
+        precondition(catalog.applyLessonEdit(original,edited,profile:me))
+        precondition(!catalog.applyLessonEdit(original,edited,profile:me))
+        precondition(SitePrivacy.rules(next,other).previewMode == "linked" && SitePrivacy.fields(next,other).isEmpty)
+        let saved = record()!
+        var clear = saved
+        clear.starts = []
+        clear.local = nil
+        clear.layouts = []
+        precondition(catalog.applyLessonEdit(saved,clear,profile:me))
+        precondition(record() == nil && !SitePrivacy.shouldTryPlay(page,me))
+        precondition(SitePrivacy.rules(next,other).hidden == ["body>nav"] && SitePrivacy.rules(page,other).media == nil)
+        precondition(catalog.activeProfile.sources.count == 1 && catalog.activeProfile.sources.first?.useSession == true)
+        precondition(catalog.activeProfile.sources.first?.taughtPage == nil)
+        print("PASS old lesson lookup, edit, stale write refusal, profile-safe reset and preservation of sources")
     }
 
     private func checkReelRecovery(profile: UUID) async -> Bool {
@@ -353,6 +433,10 @@ struct FeedProbe: App {
             return false
         }
         precondition(PricoveryFeedModel.emptyQueryFeed(start))
+        precondition(PricoveryProfilePolicy.feedEntry(start:start,current:first) == start)
+        let swiped = URL(string:"https://m.youtube.com/shorts/abcdefgh123?token=redacted")!
+        precondition(PricoveryProfilePolicy.feedEntry(start:mobile,current:swiped) == mobile)
+        precondition(PricoveryProfilePolicy.feedEntry(start:mobile,current:first)?.host == first.host)
         precondition(!PricoveryFeedModel.emptyQueryFeed(first) && PricoveryFeedModel.queryFeed(first))
         precondition(PricoveryProfilePolicy.listingURL(start)?.query == "Id=")
         precondition(PricoveryProfilePolicy.listingURL(first)?.query == "id=1")
@@ -419,6 +503,14 @@ struct FeedProbe: App {
             finish("FAIL inspector method")
             return false
         }
+        // Confirm that inspecting a single preview does not save another lesson.
+        let previewArgs: [String:Any] = ["origin":"https://www.sample.test","actionIndex":stream.id,"action":"preview"]
+        guard let sample = await SitePrivacy.run(web,SitePrivacy.inventory,arguments:previewArgs,as:String.self),
+              let visual = try? JSONDecoder().decode(SitePrivacy.Sample.self,from:Data(sample.utf8)),
+              visual.url == selected.url,
+              SitePrivacy.rules(first,profile).media == selected.method else {
+            finish("FAIL preview selection identity"); return false
+        }
         // Exercise the same hit-testing script against an actual WKWebView.
         // The top opaque mask ignores pointer events and covers a second layer.
         let layers = """
@@ -454,6 +546,7 @@ struct FeedProbe: App {
             finish("FAIL WebKit stacked layers or undo"); return false
         }
         print("PASS reversible foreground picker over two opaque layers")
+        guard await checkLayout(web,first,profile) else { finish("FAIL page labels and same-URL playback"); return false }
         let rotated = await PortraitScanner.collect(second,profile:profile,signedIn:false,singlePage:true, load: { web,url in
             web.loadHTMLString("<video controls data-src='https://cdn.test/two.mp4?token=changed'></video>",baseURL:url)
         })
@@ -465,6 +558,114 @@ struct FeedProbe: App {
         return true
     }
 
+
+    private func checkLayout(_ web: WKWebView, _ page: URL, _ profile: UUID) async -> Bool {
+        let start = """
+        document.body.innerHTML='<main>'+[1,2].map(i=>'<article><span>@test_'+i+'</span><p>Post '+i+'</p>'+
+        '<img data-src="/user'+i+'.jpg" width="500" height="500">'+
+        '<img data-src="/cover'+i+'.jpg" width="500" height="800">'+
+        '<video controls data-src="/full'+i+'.mp4"></video>'+
+        '<a href="/detail?id='+i+'">Post</a></article>').join('')+'</main>';
+        return true;
+        """
+        guard await SitePrivacy.run(web,start,arguments:[:],as:Bool.self) == true else { return false }
+        let base = "body>main:nth-of-type(1)>article"
+        let fields = [base:"post",base+">span:nth-of-type(1)":"creator",base+">p:nth-of-type(1)":"caption",
+                      base+">img:nth-of-type(1)":"avatar",base+">img:nth-of-type(2)":"thumbnail",
+                      base+">video:nth-of-type(1)":"video",base+">a:nth-of-type(1)":"permalink"]
+        guard !SitePrivacy.storeFields(["body>script[foo]":"creator"],page:page,profile:profile),
+              SitePrivacy.storeFields(fields,page:page,profile:profile),
+              SitePrivacy.fields(page,UUID()) == fields else { return false }
+        defer { _ = SitePrivacy.storeFields([:],page:page,profile:profile) }
+        await SitePrivacy.applyFields(web,page:page,profile:profile)
+        guard let scan = await PortraitScanner.read(web),
+              scan.items.contains(where:{ $0.url.hasSuffix("/full2.mp4") && $0.creator == "@test_2"
+                  && $0.caption == "Post 2" && $0.thumbnail?.hasSuffix("/cover2.jpg") == true
+                  && $0.postLink?.hasSuffix("/detail?id=2") == true }),
+              !scan.items.contains(where:{ $0.isImage }) else { return false }
+        let change = """
+        document.querySelector('video').dataset.src='/updated.mp4';
+        document.querySelector('p').textContent='Updated';
+        document.querySelector('a').href='/detail?id=77';
+        return true;
+        """
+        guard await SitePrivacy.run(web,change,arguments:[:],as:Bool.self) == true,
+              let updated = await PortraitScanner.read(web),
+              updated.items.contains(where:{ $0.url.hasSuffix("/updated.mp4") && $0.caption == "Updated"
+                  && $0.postLink?.hasSuffix("/detail?id=77") == true }) else { return false }
+        guard let sample = await PricoverySourceTrial.snapshot(web,page:page,profile:profile),
+              let first = sample.rows.first(where:{ $0.url.path == "/updated.mp4" }),
+              let second = sample.rows.first(where:{ $0.url.path == "/full2.mp4" }),
+              first.method == second.method, first.post != second.post else { return false }
+        var report = PricoverySourceTrial.Method(id:first.method,host:first.host)
+        report.record(first,result:.video)
+        let rotated = PricoverySourceTrial.Candidate(id:3,url:URL(string:first.url.absoluteString + "?token=other")!,
+            method:first.method,host:first.host,post:"id:alternative",playing:false)
+        report.record(rotated,result:.video)
+        report.record(second,result:.timeout)
+        precondition(report.posts.count == 1 && report.timedOut.count == 1)
+        report.record(second,result:.video)
+        precondition(report.posts.count == 2)
+        precondition(PricoverySourceTrial.ordered([first,second,first]).count == 2)
+        print("PASS isolated page labels, field association, recycled player and distinct playable posts")
+        return true
+    }
+
+    private func checkReviewedFeed() {
+        let listing = URL(string:"https://site.test/feed")!
+        let a = URL(string:"https://site.test/watch?Id=11")!
+        let b = URL(string:"https://site.test/watch?Id=22")!
+        let elsewhere = URL(string:"https://other.test/feed")!
+        var scan = FeedSurvey(entry:listing,page:listing,mode:.manual)
+        let rule = "resource:player:mp4:abc0"
+        func signal(_ number: Int, _ token: String) -> PricoverySourceTrial.Snapshot {
+            let resource = URL(string:"https://cdn.test/\(number).mp4?token=\(token)")!
+            let c = PricoverySourceTrial.Candidate(id:0,url:resource,method:rule,host:"cdn.test",
+                                                     post:"id:\(number)",playing:true)
+            return PricoverySourceTrial.Snapshot(rows:[c],opaque:false,playing:true)
+        }
+        scan.record([],signal(11,"a"),at:a,position:1)
+        scan.record([],signal(11,"b"),at:a,position:2)
+        precondition(scan.total == 1 && !scan.repeated(rule))
+        scan.record([],nil,at:listing,position:3)
+        scan.record([],signal(22,"c"),at:b,position:4)
+        precondition(scan.total == 2 && scan.repeated(rule) && scan.entry == listing)
+        precondition(scan.samples.map { $0.clip.stableKey } == [a.absoluteString,b.absoluteString])
+        precondition(FeedSurvey.detail(elsewhere,from:listing) == nil)
+        scan.record([],signal(33,"d"),at:elsewhere,position:5)
+        precondition(scan.total == 2)
+        var network = FeedSurvey(entry:listing,page:listing,mode:.manual)
+        let request = PricoverySourceTrial.Candidate(id:1,url:URL(string:"https://cdn.test/live.m3u8")!,
+            method:"resource:request:m3u8:ad2",host:"cdn.test",post:"",playing:false)
+        let warmed = PricoverySourceTrial.Candidate(id:2,url:URL(string:"https://cdn.test/other.mp4")!,
+            method:"resource:request:mp4:ad2",host:"cdn.test",post:"",playing:false)
+        network.record([],PricoverySourceTrial.Snapshot(rows:[warmed],opaque:true,playing:false),at:listing,position:0)
+        precondition(network.total == 0)
+        network.record([],PricoverySourceTrial.Snapshot(rows:[warmed,request],opaque:true,playing:true),at:listing,position:1)
+        precondition(network.total == 1 && network.samples.first?.clip.url == request.url.absoluteString)
+        precondition(network.samples.first?.playing == false)
+        let old = PricoveryClip(url:"https://cdn.test/cover.jpg",title:"",thumbnail:nil,kind:"image",
+                                 accountSource:listing.absoluteString,postLink:a.absoluteString)
+        precondition(PricoveryFeedModel.matchesPreview(old,with:scan.samples[0].clip))
+        precondition(!PricoveryFeedModel.matchesPreview(old,with:scan.samples[1].clip))
+        model.createProfile("Reviewed")
+        model.addSource(listing)
+        model.addSource(elsewhere)
+        let unrelated = PricoveryClip(url:"https://other.test/p.png",title:"",thumbnail:nil,kind:"image",
+                                       accountSource:elsewhere.absoluteString)
+        let fresh = PricoveryClip(url:"https://cdn.test/fresh.jpg",title:"",thumbnail:nil,kind:"image")
+        model.clips = [old,unrelated]
+        model.jump(old.id)
+        let fail = ReviewedFeed(rows:[],focus:scan.samples[0].clip,ignored:[],actual:nil,player:nil,image:nil,replace:true)
+        precondition(!model.installReviewed(fail,owner:listing) && model.pages == [old,unrelated])
+        let preview = PricoveryImagePayload(preview:UIImage(),data:Data(),mime:"image/jpeg")
+        let approved = ReviewedFeed(rows:[],focus:fresh,ignored:[],actual:nil,player:nil,image:preview,replace:true)
+        precondition(model.installReviewed(approved,owner:listing))
+        precondition(model.selected == fresh.id && model.pages.map(\.id) == [fresh.id,unrelated.id])
+        let preserve = ReviewedFeed(rows:[],focus:old,ignored:[],actual:nil,player:nil,image:preview,replace:false)
+        precondition(model.installReviewed(preserve,owner:listing) && model.pages.count == 3)
+        print("PASS manual tap, back, repeated posts, failed preview, scoped replacement and merge")
+    }
 
     private func checkOrderAndCorrections() {
         // Keep playback off. These six synthetic hosts must never be requested.
@@ -546,7 +747,7 @@ struct FeedProbe: App {
         let resolved = PricoveryClip(url:"https://site.example/posts/42",title:"Test",thumbnail:nil,
             taught:true,linkedVideo:true,previewURLs:[still.url])
         model.teach(still,as:.thumbnail)
-        model.appendBrowserLinks(BrowserBatch(page:page,links:[resolved],profile:model.profileID,live:nil))
+        model.acceptFeedResults([resolved],owner:page,fixThumbnail:still.id)
         precondition(model.pages.count == 2 && model.selected == still.id)
         precondition(model.pages.contains(where:{ $0.id == still.id && $0.url == resolved.url }))
         precondition(model.pages.contains(where:{ $0.id == waiting.id && $0.url == waiting.url }))

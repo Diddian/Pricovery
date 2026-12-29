@@ -1,0 +1,109 @@
+// Production WebKit scripts exercised against an offline changing feed. No accounts or network.
+const fs=require('node:fs'),assert=require('node:assert/strict');
+const src=fs.readFileSync('Palladium/Views/ContentView.swift','utf8');
+const read=k=>src.split('static let '+k+' = #"""')[1]?.split('"""#')[0]?.trim();
+const loc=new URL('https://feed.test/'), origin=loc.origin;
+const body={localName:'body'}, all=[], selectors={}, fields={};
+const uri=s=>new URL(s,origin).href;
+let count=0;
+function check(name,ok){assert.ok(ok,name);console.log('PASS',name);count++}
+function make(localName,parentElement,opts={}){
+  const n={localName,parentElement,isConnected:true,
+    getBoundingClientRect:()=>({left:0,top:0,width:300,height:500,bottom:500,right:300}),
+    matches(q){return (q==='a[href]'&&!!this.href)||q.split(',').includes(localName)||(selectors[q]||[]).includes(n)},
+    closest(q){return this.matches(q)?this:parentElement?.closest?.(q)||null},
+    contains(e){for(;e;e=e.parentElement)if(e===this)return true;return false},
+    getAttribute:()=>null,querySelector(q){return this.querySelectorAll(q)[0]||null},
+    querySelectorAll(q){return all.filter(e=>e!==this&&this.contains(e)&&e.matches(q))},
+    ...opts};
+  all.push(n);return n;
+}
+const post='body>main:nth-of-type(1)>article',main=make('main',body);
+function tag(n,r,selector){(selectors[selector]??=[]).push(n);fields[selector]=r;return n}
+function card(i){
+  const root=tag(make('article',main),'post',post);
+  const elem=(tagName,r,o,k=1)=>tag(make(tagName,root,o),r,post+'>'+tagName+':nth-of-type('+k+')');
+  const author=elem('span','creator',{textContent:'@astro_'+i});
+  const caption=elem('p','caption',{textContent:'Caption '+i});
+  const avatar=elem('img','avatar',{src:uri('avatar'+i+'.jpg'),naturalWidth:512,naturalHeight:512});
+  const cover=elem('img','thumbnail',{src:uri('poster'+i+'.jpg'),naturalWidth:500,naturalHeight:700},2);
+  const controls=elem('div','controls',{});
+  make('img',controls,{src:uri('button'+i+'.png'),naturalWidth:480,naturalHeight:480});
+  const ad=elem('aside','ad',{});
+  make('video',ad,{currentSrc:uri('paid'+i+'.mp4')});
+  const teaser=elem('video','preview',{currentSrc:uri('tiny'+i+'.mp4'),controls:true});
+  const v=elem('video','video',{currentSrc:uri('full'+i+'.mp4'),controls:true,videoWidth:540,videoHeight:920,paused:false,readyState:4},2);
+  const perma=elem('a','permalink',{href:uri('detail?id='+i)});
+  return {v,teaser,author,caption,avatar,cover,perma};
+}
+const a=card(1),b=card(2),rail=tag(make('section',body,{scrollLeft:0,scrollWidth:880,clientWidth:320,
+  scrollBy({left}){this.scrollLeft+=left}}),'related','body>section:nth-of-type(1)');
+for(const href of ['/item/alpha','/item/beta','/logout','https://outside.test/foreign'])make('a',rail,{href:uri(href)});
+const photo=make('img',main,{src:uri('scenery.jpg'),naturalWidth:720,naturalHeight:480});
+const requests=[{name:uri('paid1.mp4')},{name:uri('r1.mp4')},{name:uri('r2.mp4')}];
+const overlay=make('div',body),doc={body,querySelectorAll:q=>selectors[q]||all.filter(e=>e.matches(q)),
+ querySelector(q){return this.querySelectorAll(q)[0]||null},elementFromPoint:()=>overlay,
+ elementsFromPoint:()=>[overlay,a.v],defaultView:{performance:{getEntriesByType:()=>requests}}};
+const call=(name,args={})=>{
+ const values={document:doc,location:loc,origin,innerWidth:400,innerHeight:800,window:{},...args};
+ const code=read(name);assert(code,name);
+ return new Function(...Object.keys(values),(['script','advanceScript'].includes(name)?'return ':'')+code)(...Object.values(values));
+};
+const rows=()=>JSON.parse(call('script')).items;
+const has=(items,key)=>items.some(x=>x.url.endsWith(key));
+check('unlabelled page reproduces wrong candidate',has(rows(),'paid1.mp4'));
+const path=call('picker',{px:.5,py:.5,media:true,fieldRole:'controls'});
+check('a label picks the layer I touched',globalThis.__pricoveryTarget===overlay);
+const imagePath='body>main:nth-of-type(1)>article:nth-of-type(1)>img:nth-of-type(1)';
+const userPath=post+'>img:nth-of-type(1)';
+selectors[imagePath]=[a.avatar];
+globalThis.__pricoveryTarget=a.avatar;
+globalThis.__pricoveryTargetValue=a.avatar.src;
+const roleArgs={selector:imagePath,role:'avatar',fields:{[post]:'post'}};
+check('generalize the post only, keep the exact image position',call('labelSelection',roleArgs)===userPath);
+check('reject an image as a full video',call('labelSelection',{...roleArgs,role:'video'})==='');
+globalThis.__pricoveryTargetValue='earlier';
+check('refuse a stale label',call('labelSelection',roleArgs)==='');
+check('load a page map',call('loadLayout',{fields}));
+const feed=rows();
+for(const [i,n] of [[1,a],[2,b]]){
+  const x=feed.find(e=>e.url===n.v.currentSrc);
+  check('exact video with its own creator, caption, poster and link '+i,x&&x.creator==='@astro_'+i&&
+    x.caption==='Caption '+i&&x.thumbnail===n.cover.src&&x.postLink===n.perma.href);
+}
+check('single verified player takes the place of its own thumbnail link',feed.filter(x=>x.postLink===a.perma.href||x.url===a.perma.href).length===1);
+check('never treat a role as proof that everything else is content',!feed.some(x=>/avatar|poster|tiny|paid|button/.test(x.url)));
+check('genuine unrelated photo kept',has(feed,'scenery.jpg'));
+check('related links separate from gallery',has(feed,'alpha')&&has(feed,'beta')&&!has(feed,'logout')&&!has(feed,'foreign'));
+check('horizontal discovery only on a labelled strip',call('advanceScript')&&rail.scrollLeft>0);
+const list=JSON.parse(call('inventory')), v=list.find(x=>x.role==='video'), ad=list.find(x=>x.role==='ad');
+check('covered player visible in inspector',v?.covered&&v.playing&&v.canUse);
+check('ad cannot be taught',ad&&!ad.canUse);
+check('connected field summary reveals roles, not names',v.connected.length===4 && !JSON.stringify(list).includes('@astro_'));
+check('list does not include raw URLs',!JSON.stringify(list).includes('https:'));
+const request=list.find(x=>x.via==='Already requested' && x.canUse);
+check('request can be previewed by explicit selection',JSON.parse(call('inventory',{actionIndex:request.id,action:'preview'})).url===uri('r2.mp4'));
+requests.push({name:uri('another.mp4')});
+check('request order may change but the preview identity cannot',JSON.parse(call('inventory',{actionIndex:request.id,action:'preview'})).url===uri('r2.mp4'));
+requests.pop();
+check('wrong action never opens or teaches',call('inventory',{actionIndex:request.id,action:'wrong'})==='');
+a.v.currentSrc=uri('new.mp4');a.caption.textContent='Updated';a.perma.href=uri('detail?id=77');
+check('stale preview rejected',call('inventory',{actionIndex:v.id,action:'preview'})==='');
+check('same-page media and backlink changes',rows().some(x=>x.url===a.v.currentSrc&&x.caption==='Updated'&&x.postLink===a.perma.href));
+a.v.mediaKeys={};
+check('protected player never exposes a preview or lesson',!JSON.parse(call('inventory')).some(x=>x.kind==='Protected'&&(x.canPreview||x.canUse)));
+a.v.mediaKeys=null;
+a.v.currentSrc='blob:https://feed.test/123';
+const linked=rows().find(x=>x.url===a.perma.href);
+check('opaque in-page player resolves the linked post rather than a site root',linked?.creator==='@astro_1' && linked.caption==='Updated');
+a.v.currentSrc=uri('new.mp4');
+const saved=loc.href;
+loc.search='?id=99';
+check('labels cannot follow an unverified same-document navigation',globalThis.__pricoveryFields()===null);
+loc.href=saved;
+check('removing lessons restores automatic scanning',call('loadLayout',{fields:{}})&&has(rows(),'paid1.mp4'));
+loc.href='https://m.youtube.com/shorts/abcdefghijk';
+globalThis.__pricoveryMedia=userPath;
+check('legacy image lesson cannot turn a Short with a player into a photo',!rows().some(x=>x.url.includes('avatar')));
+check('explicit photo post remains possible in a mixed feed',call('loadLayout',{origin:loc.origin,fields:{[userPath]:'photo'}})&&rows().some(x=>x.url.includes('avatar')&&x.kind==='image'));
+console.log(count+' role and inspection checks passed');

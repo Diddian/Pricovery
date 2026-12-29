@@ -1232,17 +1232,27 @@ def _discover_dimension(value):
 
 
 def _discover_artwork(entry):
-    url = _discover_http_url(entry.get("thumbnail"))
-    if url:
-        return url
+    # Prefer a supplied tile-sized rendition to downloading full-resolution art.
+    # Inspect metadata only. Never fetch a list of remote thumbnails to compare them.
+    fallback = _discover_http_url(entry.get("thumbnail"))
     previews = entry.get("thumbnails")
+    best, cost = "", float("inf")
     if isinstance(previews, (tuple, list)):
-        for item in reversed(previews):
-            if isinstance(item, dict):
-                url = _discover_http_url(item.get("url"))
-                if url:
-                    return url
-    return ""
+        for item in reversed(previews[-48:]):
+            if not isinstance(item, dict):
+                continue
+            url, parts = _discover_parsed_url(item.get("url"))
+            if not url or parts.path.lower().endswith((".mhtml",".vtt",".mp4",".m3u8")):
+                continue
+            fallback = fallback or url
+            width = _discover_dimension(item.get("width"))
+            height = _discover_dimension(item.get("height"))
+            if not width or not height or min(width,height) < 144 or max(width,height) > 800:
+                continue
+            distance = abs(max(width,height)-480)
+            if distance < cost:
+                best, cost = url, distance
+    return best or fallback or ""
 
 
 def _discover_rows(info, fallback="", limit=30):
@@ -1308,6 +1318,25 @@ def _discover_variants(info):
 
     choices.sort(key=priority)
     return choices
+
+
+def _discover_streams(options, mode="auto"):
+    # Offer at most two alternatives per transport. Keep the existing automatic order.
+    def key(choice):
+        dims = [v for v in (choice[2].get("width"), choice[2].get("height"))
+                if type(v) in (float, int) and 0 < v <= 32768]
+        if not dims:
+            return (1, 0)
+        short = min(dims)
+        return (0, -short if mode == "higher" else abs(short - 480))
+
+    chosen = []
+    for hls in (True, False):
+        group = [item for item in options if item[1] == hls]
+        if mode in ("higher", "saver"):
+            group.sort(key=key)
+        chosen.extend(item[0] for item in group[:2])
+    return chosen
 
 
 def _discover_playable(info):
@@ -1385,10 +1414,10 @@ def pricovery_discover(value, resolve=False, cookie_file_path="", cache_path="",
                     return json.dumps(result)
         if resolve:
             options = _discover_variants(info)
-            chosen = []
-            for hls in (True, False):
-                chosen.extend([url for url, is_hls, _ in options if is_hls == hls][:2])
+            chosen = _discover_streams(options)
             return json.dumps({"streams": chosen, "stream": chosen[0] if chosen else None,
+                               "saverStreams": _discover_streams(options,"saver"),
+                               "higherStreams": _discover_streams(options,"higher"),
                                "error": None if chosen else "No compatible stream."})
         rows = _discover_rows(info, value) if not page_offset or info.get("entries") is not None else []
         return json.dumps({"items": rows, "more": len(info.get("entries") or []) >= 30, "error": None if rows else "No media returned. Browse this source or try a playlist."})

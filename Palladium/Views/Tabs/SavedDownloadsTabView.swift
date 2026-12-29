@@ -34,7 +34,7 @@ struct SavedDownloadsTabView: View {
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
                     Button {
-                        if bookmarks.showingBookmarks { bookmarks.select(bookmarks.owner) }
+                        if bookmarks.showingBookmarks { bookmarks.refreshCollections() }
                         else { loadItems() }
                     } label: {
                         Image(systemName: "arrow.clockwise")
