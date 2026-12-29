@@ -24,7 +24,10 @@ class FeedContract(unittest.TestCase):
         bookmark, download = actions.split('Button("Download media",')
         self.assertIn("bookmarks.add(", bookmark)
         self.assertNotIn("onDownload(", bookmark)
-        self.assertIn("onDownload(url.absoluteString)", download)
+        self.assertIn("downloadMedia(clip)", download)
+        action = source.split("private func downloadMedia(",1)[1].split("private func ",1)[0]
+        self.assertIn("model.authorizedDownloadURL(clip)", action)
+        self.assertIn("onDownload(url.absoluteString, clip.isImage)", action)
         self.assertNotIn("onDownload(clip.sourceURL)", source)
         storage = source.split("final class PricoveryBookmarks:")[1].split("struct PricoveryBookmarkList")[0]
         self.assertIn(".completeFileProtection", storage)
@@ -35,7 +38,7 @@ class FeedContract(unittest.TestCase):
     def test_library_displays_both_collections(self):
         file = Path(__file__).resolve().parents[2] / "Palladium/Views/Tabs/SavedDownloadsTabView.swift"
         tab = file.read_text()
-        self.assertIn("PricoveryBookmarkList()", tab)
+        self.assertIn("PricoveryBookmarkList(onPlayLiked:onPlayLiked)", tab)
         self.assertIn("SavedDownloadScanner.topLevelItems", tab)
         self.assertIn("PricoveryReplay(entry:item)", source)
         self.assertIn("guard !replaying else { return }", model)
@@ -60,7 +63,7 @@ class FeedContract(unittest.TestCase):
         self.assertIn("var pages: [PricoveryClip] { clips + pending }",source)
         self.assertIn("ForEach(model.pages) { clip in",source)
         self.assertIn("model.jump(item.id)",source)
-        self.assertIn("model.jump(clip.id)",source)
+        self.assertIn("play(results, clip.id)",source)
         self.assertIn(".id(feed.profileID)",source)
         self.assertIn("items.first(where:", source)
         self.assertIn("entry.owner", source)
@@ -69,10 +72,10 @@ class FeedContract(unittest.TestCase):
         self.assertNotIn("Toggle(\"Prefer vertical",source)
 
     def test_explore_shows_only_media_in_the_grid(self):
-        explore = source.split('private struct PricoveryExplore: View {')[1].split('private struct PricoveryFeedView: View {')[0]
+        explore = source.split('private struct PricoveryExplore: View {')[1].split('private struct PricoveryInterestVisit:')[0]
         tile = explore.split('private func tile(')[1].split('    var body: some View')[0]
         self.assertIn("PricoveryArtwork(", tile)
-        self.assertIn("model.jump(clip.id)", tile)
+        self.assertIn("play(results, clip.id)", tile)
         self.assertIn(".accessibilityLabel(", tile)
         for label in ("Text(", "Label(", "VStack(", "Capsule("):
             self.assertNotIn(label, tile.split(".accessibilityLabel(")[0])
@@ -80,14 +83,18 @@ class FeedContract(unittest.TestCase):
         self.assertNotIn("model.activeProfile.name", explore)
         self.assertIn("LazyVGrid(", explore)
         self.assertIn("model.exploreQuery", explore)
-        self.assertIn("feed.exploreSearchOpen = true", source)
+        self.assertIn("feed.requestExploreSearch()", source)
+        self.assertIn("exploreSearchOpen = true", source)
         self.assertIn("model.exploreSearchOpen", explore)
         self.assertIn("exploreSearchOpen = false",model)
 
     def test_teaching_has_a_card_and_queue_entry_point(self):
         for phrase in ('Menu("Correct this media"', 'Button("This is an ad"', 'Button("This is a thumbnail"',
-                       'Button("Teach full links"', 'Button("Teach an ad layer"', 'model.routeSummary(clip)'):
+                       'Button("Teach full links"', 'Button("Teach an ad layer"', 'model.teach(clip,as:.thumbnail)', 'model.teach(clip,as:.ad)'):
             self.assertIn(phrase,source.split('private func more(_ clip:')[1].split('private func overlay(')[0])
+        menu=source.split('private func more(_ clip:')[1].split('private func overlay(')[0]
+        self.assertNotIn('model.routeSummary(clip)',menu)
+        self.assertNotIn('Section("Teach this website")',menu)
         self.assertIn('if let lesson = correction',source)
         self.assertIn('Button("This is a thumbnail"',source.split('private func entry(_ item:')[1])
 

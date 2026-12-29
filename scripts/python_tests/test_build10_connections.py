@@ -18,7 +18,7 @@ def section(start, end):
 
 feed = section("private final class PricoveryFeedModel", "private struct PricoveryArtwork")
 tapes = section("private struct PricoveryFeedView", "private struct PricoveryProgress")
-explore = section("private struct PricoveryExplore", "private struct PricoveryFeedView")
+explore = section("private struct PricoveryExplore", "private struct PricoveryInterestVisit")
 browser = section("private struct PricoveryBrowserView", "private struct PricoveryWebSurface")
 options = section("private struct DiscoverOptions", "final class PricoveryBookmarks")
 library = section("struct PricoveryBookmarkList", "private struct PricoveryReplay")
@@ -31,7 +31,7 @@ class Connections(unittest.TestCase):
     def test_Q1_identity(self):
         key = section("var stableKey:", "func allowsPlayback")
         self.includes(key, "postLink", "galleryID", '"token"', '"signature"', '"x-amz-"')
-        self.includes(feed, "stableIDs.contains(key)", "stableIDs.insert(key)", "child.galleryID = clip.id")
+        self.includes(feed, "stableIDs.contains(key)", "stableIDs.insert(key)", "child.galleryID = clip.galleryID ?? clip.id")
 
     def test_Q2_single_catalog(self):
         self.includes(tapes, "ForEach(model.pages)", ".scrollPosition(id: $model.selected)")
@@ -85,9 +85,12 @@ class Connections(unittest.TestCase):
         self.assertFalse("youtube.com" in feed)
 
     def test_S3_only_method_shared(self):
-        method = section("private static func methodKey(", "private static func safeMethod(")
+        method = section("private static func methodKey(", "private static func scopedPairMethodKey(")
         self.includes(method, "host", "fingerprint(path)")
         self.assertFalse("profile.uuidString" in method or ".query" in method)
+        scoped_pair = section("private static func scopedPairMethodKey(", "static func clearScopedPair(")
+        self.includes(scoped_pair, "profile.uuidString", "fingerprint(entry.absoluteString)")
+        self.includes(swift, "prefs.set(bytes,forKey:pairKey)", "result.continuation?.clearPrivateMediaEvidence()")
         self.includes(swift,"let method = Method(media:value.media,previewMode:value.previewMode,continuation:value.continuation)", "site.hidden = value.hidden")
         self.includes(browser, "publishMethod:false", "findStreams(.playing,entry:entry,draft:rules,session:teachWithSession)")
         self.includes(browser, "SitePrivacy.save(rules,target,profileID)", "profileID == feedModel.profileID")
@@ -102,7 +105,7 @@ class Connections(unittest.TestCase):
         self.includes(feed,"scanner.takeOver(", "isSessionEnabled(origin)", "await scanner.begin(page", "scanner.more(")
         self.includes(browser,"sessionAllowed(page)", "live:keep ? web : nil")
         handoff=section("func startBrowserFeed(", "func setEnabled(")
-        self.includes(handoff, "rememberLesson(request.page", "await self.scanSavedFeed", "hits.insert($0.stableKey)", "acceptFeedResults(")
+        self.includes(handoff, "rememberLesson(request.page", "await self.scanSavedFeed", 'hits.insert($0.id+"|"+$0.stableKey)', "acceptFeedResults(")
         self.assertNotIn("PricoveryClip",section("private struct BrowserFeed {", "private final class PricoveryFeedModel"))
         self.assertNotIn("singleSelection",swift)
         self.assertNotIn("deliver([clip]",browser)
@@ -122,8 +125,8 @@ class Connections(unittest.TestCase):
         self.assertNotIn("hits.count < PlaybackPolicy.ahead", save)
         self.assertLess(save.index("publish(request.reviewed.rows)"),save.index("let beforeRescan"))
         self.includes(feed,"playlistOnly:true", "extractorTurn.contains(source)", "pageOffsets[owner] = 0",
-                      "if !gated { armExtractor(url) }", "self.lastPlaylist[url]", "self.extractorTurn.remove(url)")
-        self.includes(swift,"if !playlistOnly && offset == 0 && learned && !playlist", "await Self.advance(web,plan:step)",
+                      "if !gated {", "taughtFeed != true || PricoveryProfilePolicy.playlist(entry) { armExtractor(url) }", "self.lastPlaylist[url]", "self.extractorTurn.remove(url)")
+        self.includes(swift,"if !playlistOnly && offset == 0 && learned && !playlist", "await Self.advanceAction(web,plan:step)",
                       "if playlist(first) { return first }", "PythonFlowRunner.pricoveryRecognize(")
         self.assertNotIn("if known.count >= 1200", swift)
         self.assertNotIn("visited.count < 16", swift)
@@ -137,7 +140,7 @@ class Connections(unittest.TestCase):
     def test_review_before_write(self):
         review = section("private struct PricoveryFeedReview:", "private struct PricoveryBrowserView:")
         self.includes(review, "VideoPlayer(player:motion.player)", "result == .video", "clip.allowsPlayback(asset.url)",
-                      "if payload != nil", "checked == row.id", "!ignored.contains(row.id)", "guard canSave",
+                      "if payload != nil", "checked == row.id", "!ignored.contains(row.id)", "canSave || (purpose == .teach && !pairs.isEmpty)", "openPairStage()", "save(.teach,pairs:pairs)",
                       "motion.detach()", "report.samples.filter", "failed.contains", "Exclude ad or avatar")
         self.assertNotIn("SitePrivacy.save(",review)
         scan = section("private func findStreams(_ mode:", "private struct PricoveryWebSurface:")
@@ -162,7 +165,7 @@ class Connections(unittest.TestCase):
         start = section("func startBrowserFeed(", "func setEnabled(")
         self.assertLess(start.index("installReviewed("), start.index("await self.scanSavedFeed"))
         self.assertLess(start.index("publish(request.reviewed.rows)"),start.index("await scanner.begin"))
-        self.includes(start,"profileID == request.profile","hits.insert(request.reviewed.focus.stableKey)",
+        self.includes(start,"profileID == request.profile",'hits.insert(request.reviewed.focus.id+"|"+request.reviewed.focus.stableKey)',
                       "request.useSession && isSessionEnabled(origin)", "scanner.more(")
         self.assertNotIn("resetFeed()",install)
         self.assertNotIn("Codable",section("private struct ReviewedFeed", "private struct BrowserFeed"))
@@ -192,7 +195,7 @@ class Connections(unittest.TestCase):
         self.includes(feed,"config.httpShouldSetCookies = false", "config.httpCookieStorage = nil")
 
     def test_M3_carousel(self):
-        self.includes(feed, "child.galleryID = clip.id", "child.child = n", "isExcluded(gallery[n])")
+        self.includes(feed, "child.galleryID = clip.galleryID ?? clip.id", "child.child = n", "isExcluded(gallery[n])")
         self.includes(tapes,"model.selectChild(", "clip.formatName", "clip.gallery")
         self.includes(swift, "post:clip.postLink,child:clip.child")
 
@@ -207,8 +210,11 @@ class Connections(unittest.TestCase):
         self.includes(feed, "player.seek.ms", "resumeScrub = player.rate > 0", "self.players[id] === player")
 
     def test_M6_details(self):
-        self.includes(tapes,".onTapGesture { panel = .details }","Full description","Open original website")
-        self.includes(options,"clip.caption","clip.creator","model.routeSummary(clip)", "clip.displayTopics")
+        # Details are now inline, using the same normalized source metadata.
+        self.includes(tapes, "expandedDescriptionID", "Expand description", "Collapse description", "Original site",
+                      "clip.displayCaption", "clip.displayTitle", "clip.creator", "model.routeSummary(clip)", "clip.displayTopics")
+        self.includes(swift, "var displayCaption: String?", "PricoveryDisplayMetadata.caption")
+        self.assertNotIn("panel = .details", tapes)
 
     def test_N1_navigation(self):
         self.assertEqual(re.findall(r'\.tag\(AppTab\.(\w+)\)',swift), ['discover','explore','download','downloads','settings'])
@@ -218,13 +224,13 @@ class Connections(unittest.TestCase):
     def test_N2_controls(self):
         self.includes(tapes, 'help:"Sources and priority"', 'help:"Search tags"', 'help:"Add website"', 'panel = .add',
                       'bookmarkAction(clip)', 'more(clip)', 'model.block(clip,domain:false)', 'model.feedback(clip', 'showFullScreen(true)')
-        self.includes(tapes,'Menu("Correct this media"', 'Queue and media locations', 'Download media', 'ellipsis')
+        self.includes(tapes,'Menu("Correct this media"', 'Button("Queue"', 'Download media', 'ellipsis')
 
     def test_N3_preview_only(self):
         self.assertEqual(explore.count("GridItem("),2)
-        visible = section("private func tile(_ clip:", ".accessibilityLabel(")
+        visible = explore.split("private func tile(_ clip:",1)[1].split(".accessibilityLabel(",1)[0]
         self.assertIsNone(re.search(r'\b(Text|Label|Capsule)\(',visible))
-        self.includes(explore,"model.jump(clip.id)","item.displayTopics", "item.creator","PricoveryArtwork")
+        self.includes(explore,"play(results, clip.id)","PricoveryLoadedSearch.Query", "PricoveryArtwork")
         self.assertFalse("navigationTitle(" in explore or "URLSession" in explore)
 
     def test_N4_feedback_scope(self):
@@ -247,13 +253,15 @@ class Connections(unittest.TestCase):
 
     def test_L2_history_and_lists(self):
         history = library.split('if section == "History" {')[1].split('} else {')[0]
-        self.assertFalse(any(action in history for action in ('Button(', '.swipeActions', 'replay =')))
+        self.assertNotIn("replay =", history)
+        self.includes(history, ".swipeActions", "store.removeHistory")
+        self.includes(swift, "guard owner == entry.owner")
         self.includes(library, 'store.place(', 'store.move(', 'store.remove(', 'store.collections.likes')
-        self.includes(downloads,'PricoveryBookmarkList()', 'SavedDownloadScanner.topLevelItems')
+        self.includes(downloads,'PricoveryBookmarkList(onPlayLiked:onPlayLiked)', 'SavedDownloadScanner.topLevelItems')
 
     def test_L3_separate_replay(self):
         self.includes(section("private struct PricoveryReplay:", "private struct ReplaySoundControl"),"PricoveryFeedModel()", "player.replay(entry)", "player.replay(entry,usePost:true)")
-        self.includes(tapes, "model.downloadURL(clip)", "onDownload(url.absoluteString)")
+        self.includes(tapes, "model.authorizedDownloadURL(clip)", "onDownload(url.absoluteString, clip.isImage)")
         self.assertFalse("onDownload(clip.sourceURL)" in swift)
         self.assertGreaterEqual(swift.count('options:.mappedIfSafe) == bytes'),2)
         recovered=section("static func refreshedResource(", "func retrySavedResource(")
@@ -264,5 +272,5 @@ class Connections(unittest.TestCase):
     def test_L4_upgrade(self):
         self.includes(swift, "var enabled: Bool? = nil", "enabled ?? true", "pricovery.profiles.v1", "Self.fingerprint(clip.id)")
         self.includes(settings,"settingsRow(title:\"Console\"")
-        self.assertIn('"APP_BUILD": "11"',(root/"Palladium.xcodeproj/project.xcproj").read_text())
+        self.assertIn('"APP_BUILD": "18"',(root/"Palladium.xcodeproj/project.xcproj").read_text())
         self.assertIn("APP_BUILD = 11;",(root/"Xcode26/project.pbxproj").read_text())

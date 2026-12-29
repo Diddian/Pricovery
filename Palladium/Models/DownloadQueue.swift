@@ -82,6 +82,8 @@ struct QueuedDownloadConfiguration: Codable, Equatable {
     var customFilenameTemplate: String?
     var removeSponsorSegments: Bool?
     var embedSubtitles: Bool?
+    var tapesDirectImage: Bool? = nil
+    var tapesMedia: Bool? = nil
 
     init(
         presetRawValue: String,
@@ -228,7 +230,7 @@ struct DownloadQueue: Codable, Equatable {
     @discardableResult
     mutating func applyBatchQualityToPending(_ selection: BatchQualitySelection) -> Int {
         var updatedCount = 0
-        for index in items.indices where items[index].status == .pending {
+        for index in items.indices where items[index].status == .pending && items[index].configuration.tapesMedia != true {
             items[index].configuration.batchQuality = selection
             updatedCount += 1
         }

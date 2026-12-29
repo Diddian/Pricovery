@@ -1,6 +1,16 @@
 import SwiftUI
 
+enum PricoveryDebugToastPreference {
+    static let defaultsKey = "pricovery.debug.toast.enabled"
+    static let defaultValue = false
+
+    static func enabled(in defaults: UserDefaults = .standard) -> Bool {
+        defaults.object(forKey: defaultsKey) == nil ? defaultValue : defaults.bool(forKey: defaultsKey)
+    }
+}
+
 struct AdvancedSettingsView: View {
+    @AppStorage(PricoveryDebugToastPreference.defaultsKey) private var debugToastEnabled = PricoveryDebugToastPreference.defaultValue
     @AppStorage(JavaScriptRuntime.defaultsKey) private var javascriptRuntime = JavaScriptRuntime.defaultValue
     @Binding var youtubePatchMode: YouTubePatchMode
     let isRunning: Bool
@@ -19,6 +29,13 @@ struct AdvancedSettingsView: View {
                 .disabled(isRunning)
             } footer: {
                 Text("settings.advanced.javascript_runtime.help")
+            }
+
+            Section {
+                Toggle("Debug Toast", isOn: $debugToastEnabled)
+                    .accessibilityHint("Show source scanning and refill progress in Tapes")
+            } footer: {
+                Text("Show diagnostic progress for scanning, learned steps and refills. Normal playback and error messages are not affected.")
             }
 
             Section {

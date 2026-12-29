@@ -12,12 +12,12 @@ extension ContentView {
         return embedThumbnail
     }
 
-    func makeQueuedDownloadConfiguration() -> QueuedDownloadConfiguration {
+    func makeQueuedDownloadConfiguration(presetOverride: DownloadPreset? = nil, singleMedia: Bool = false) -> QueuedDownloadConfiguration {
         QueuedDownloadConfiguration(
-            presetRawValue: selectedPreset.rawValue,
+            presetRawValue: (presetOverride ?? selectedPreset).rawValue,
             presetArgumentsJSON: buildPresetArgumentsJSON(),
             extraArguments: extraArgsText.trimmingCharacters(in: .whitespacesAndNewlines),
-            downloadPlaylist: downloadPlaylist,
+            downloadPlaylist: singleMedia ? false : downloadPlaylist,
             downloadSubtitles: downloadSubtitles,
             embedThumbnail: embedThumbnail,
             autoRetryFailedDownloads: autoRetryFailedDownloads,
@@ -44,10 +44,46 @@ extension ContentView {
         return added.count
     }
 
+    // Tapes delegates into the same persisted queue and runner as Download.
+    // Keep an existing active item and FIFO order; do not overwrite its URL.
+    func enqueueTapesMedia(_ address: String, image: Bool) {
+        guard let url = URLComponents(string: address), let scheme = url.scheme?.lowercased(),
+              ["http", "https"].contains(scheme), url.host != nil,
+              url.user == nil, url.password == nil, let target = url.url?.absoluteString else {
+            downloadErrorText = "Media URL is unavailable. Retry from Tapes."
+            selectedTab = .download
+            return
+        }
+        let preset: DownloadPreset = image ? .images : selectedPreset == .images ? .autoVideo : selectedPreset
+        var configuration = makeQueuedDownloadConfiguration(presetOverride:preset, singleMedia:true)
+        configuration.tapesMedia = true
+        configuration.tapesDirectImage = image ? true : nil
+        let duplicate = downloadQueue.items.contains { $0.url == target && $0.status.isOutstanding }
+        if !duplicate { _ = downloadQueue.append(linksText:target, configuration:configuration) }
+        persistDownloadQueue()
+        selectedTab = .download
+        if !isRunning && !isPackageRunning && completedDownloadResult == nil && !BackgroundShortcutDownloader.shared.isRunning {
+            if downloadQueue.currentItem == nil {
+                if downloadQueue.isActive { runNextQueuedDownloadIfNeeded() }
+                else { startDownloadQueue() }
+            }
+        } else {
+            // The existing active item owns progress; enqueue without replacing it.
+            // Start when the engine becomes idle unless the user pauses the queue.
+            if downloadQueue.hasPendingItems { downloadQueue.start(); persistDownloadQueue() }
+            if downloadQueue.currentItem == nil && !isRunning {
+                progressText = "Queued media. Waiting for the current operation."
+            }
+        }
+        if !isRunning && downloadQueue.currentItem == nil { urlText = target }
+    }
+
     func startDownloadQueue() {
         guard !isRunning,
               !isPackageRunning,
               completedDownloadResult == nil,
+              !BackgroundShortcutDownloader.shared.isRunning,
+              downloadQueue.currentItem == nil,
               downloadQueue.hasPendingItems else {
             return
         }
@@ -84,8 +120,7 @@ extension ContentView {
         downloadQueue.clearBatchQualityFromPending()
         downloadQueue.start()
         persistDownloadQueue()
-        guard let nextItem = downloadQueue.nextPendingItem else { return }
-        offerPerLinkQuality(for: nextItem)
+        runNextQueuedDownloadIfNeeded()
     }
 
     func pauseDownloadQueue() {
@@ -336,11 +371,13 @@ extension ContentView {
               !isPackageRunning,
               awaitingQueueItemID == nil,
               completedDownloadResult == nil,
+              !BackgroundShortcutDownloader.shared.isRunning,
+              downloadQueue.currentItem == nil,
               let nextItem = downloadQueue.nextPendingItem else {
             return
         }
 
-        if perLinkQualityActive {
+        if perLinkQualityActive && nextItem.configuration.tapesMedia != true {
             offerPerLinkQuality(for: nextItem)
             return
         }
@@ -359,6 +396,7 @@ extension ContentView {
         runDownloadFlow(
             urlOverride: item.url,
             presetOverride: item.configuration.preset,
+            gallerySelectionOverride: item.configuration.tapesDirectImage == true ? [1] : nil,
             queuedItemID: item.id,
             queuedConfiguration: item.configuration,
             shouldClearConsole: false

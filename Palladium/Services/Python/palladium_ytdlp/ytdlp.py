@@ -1350,11 +1350,14 @@ def _discover_rows(info, fallback="", limit=30):
         creator = next((name.strip()[:160] for name in (entry.get("uploader_id"), entry.get("creator"),
                         entry.get("uploader"), entry.get("channel")) if isinstance(name, str) and name.strip()), None)
         caption = entry.get("description")
+        site_label = next((name.strip()[:160] for name in (entry.get("site_name"), entry.get("publisher"),
+                          info.get("site_name"), info.get("publisher"))
+                          if isinstance(name, str) and name.strip()), None)
         rows.append({"url": page, "title": str(entry.get("title") or page),
                      "thumbnail": _discover_artwork(entry),
                      "width": _discover_dimension(entry.get("width")),
                      "height": _discover_dimension(entry.get("height")),
-                     "tags": _discover_tags(entry), "creator": creator,
+                     "tags": _discover_tags(entry), "creator": creator, "siteLabel": site_label,
                      "live": entry.get("is_live") is True or entry.get("live_status") == "is_live",
                      "caption": caption.strip()[:3000] if isinstance(caption, str) else None})
         if len(rows) >= limit:

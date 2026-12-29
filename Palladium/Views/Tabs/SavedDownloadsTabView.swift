@@ -8,6 +8,11 @@ struct SavedDownloadsTabView: View {
     let temporaryDirectory: URL
     let showsTemporaryDownloads: Bool
     let onOpenOptions: (SavedDownloadItem) -> Void
+    let profileName: String
+    var profileChoices: [PricoveryProfile] = []
+    var selectedProfile: UUID? = nil
+    var onSelectProfile: (UUID) -> Void = { _ in }
+    let onPlayLiked: ([PricoveryBookmarks.Entry], String) -> Void
 
     @EnvironmentObject private var bookmarks: PricoveryBookmarks
     @State private var items: [SavedDownloadItem] = []
@@ -18,7 +23,7 @@ struct SavedDownloadsTabView: View {
         NavigationStack {
             Group {
                 if bookmarks.showingBookmarks {
-                    PricoveryBookmarkList()
+                    PricoveryBookmarkList(onPlayLiked:onPlayLiked)
                 } else {
                     downloadContent
                 }
@@ -32,6 +37,23 @@ struct SavedDownloadsTabView: View {
             .navigationTitle("Library")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
+                ToolbarItem(placement: .topBarLeading) {
+                    Menu {
+                        ForEach(profileChoices) { profile in
+                            Button { onSelectProfile(profile.id) } label: {
+                                if selectedProfile == profile.id { Label(profile.name,systemImage:"checkmark") }
+                                else { Text(profile.name) }
+                            }
+                        }
+                    } label: {
+                        HStack(spacing:4) {
+                            Image(systemName:"person.crop.circle")
+                            Text(profileName).lineLimit(1).truncationMode(.tail)
+                            Image(systemName:"chevron.down").font(.caption2.weight(.semibold))
+                        }.font(.subheadline).frame(minWidth:44,minHeight:44)
+                    }.accessibilityLabel("Library profile").accessibilityValue(profileName)
+                        .accessibilityHint("Choose another profile")
+                }
                 ToolbarItem(placement: .topBarTrailing) {
                     Button {
                         if bookmarks.showingBookmarks { bookmarks.refreshCollections() }

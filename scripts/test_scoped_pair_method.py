@@ -1,0 +1,98 @@
+"""Actual Foundation SitePrivacy storage methods; only unrelated platform helpers stubbed."""
+from pathlib import Path
+import tempfile,subprocess,sys
+s=Path(sys.argv[1] if len(sys.argv)>1 else 'Palladium/Views/ContentView.swift').read_text()
+a=s.index('private enum FeedDirection:');b=s.index('private struct FeedPosition:',a)
+plan=s[a:b]
+a=s.index('    struct Rules: Codable, Equatable {');b=s.index('    // The automatic muted-play option',a)
+storage=s[a:b]
+a=s.index('    static func listingURL(_ page: URL) -> URL?');b=s.index('    // Keep an entry point',a)
+normalize=s[a:b]
+h=r'''
+import Foundation
+import CryptoKit
+enum PricoveryBookmarks {
+    static func fingerprint(_ s:String)->String { Data(SHA256.hash(data:Data(s.utf8))).base64EncodedString() }
+}
+private struct PricoveryClip { let url:String; var postLink:String?=nil; var thumbnail:String?=nil; var isImage=false; var gallery:[PricoveryClip]?=nil }
+private struct SnapshotPair { let poster:PricoveryClip; let video:PricoveryClip }
+enum PricoveryProfilePolicy {
+    static func playlist(_ u:URL)->Bool { false }
+    static func youtubeID(_ s:String)->String? { nil }
+    static func isYouTube(_ u:URL)->Bool { false }
+NORMALIZE
+}
+private enum SitePrivacy {
+STORAGE
+}
+'''
+tests=r'''
+let p=UUID(), q=UUID()
+let host="pair-fixture-"+UUID().uuidString.lowercased()+".test"
+let one=URL(string:"https://"+host+"/feed?category=one")!
+let two=URL(string:"https://"+host+"/feed?category=two")!
+let tagged=URL(string:one.absoluteString+"&utm_source=ignored")!
+func cleanup(){
+    for k in UserDefaults.standard.dictionaryRepresentation().keys where k.contains(host) ||
+        k.hasPrefix("pricovery.pair.method.v1."+p.uuidString+".") || k.hasPrefix("pricovery.pair.method.v1."+q.uuidString+".") {
+        UserDefaults.standard.removeObject(forKey:k)
+    }
+}
+var failures=0
+func check(_ value:Bool,_ label:String){ if !value { failures += 1 }; print(value ? "PASS" : "FAIL",label) }
+private var original=SitePrivacy.Rules();original.continuation=FeedContinuation(direction:.down,route:"watch",idKey:"v")
+check(SitePrivacy.save(original,one,p),"legacy shared method saved")
+check(SitePrivacy.rules(two,q).continuation?.direction == .down,"legacy shared method unchanged")
+private var manual=original
+manual.continuation?.manualPairEvidence=[.init(posterRoute:"watch",posterIDKey:"v",videoRoute:"watch",videoIDKey:"v",sharedIdentity:false)]
+check(SitePrivacy.save(manual,one,p),"manual exact source lesson saved")
+check(SitePrivacy.rules(one,p).continuation?.manualPairEvidence?.count==1,"same source/profile restores explicit evidence")
+check(SitePrivacy.rules(tagged,p).continuation?.manualPairEvidence?.count==1,"tracking parameters normalized")
+check(SitePrivacy.rules(two,p).continuation?.manualPairEvidence==nil,"other listing same layout cannot read manual evidence")
+check(SitePrivacy.rules(one,q).continuation?.manualPairEvidence==nil,"other profile cannot read manual evidence")
+check(SitePrivacy.rules(two,q).continuation?.direction == .down,"unrelated old shared layout preserved")
+private var matched=manual
+matched.continuation?.thumbnailGroup=PricoveryBookmarks.fingerprint("watch|v")
+matched.continuation?.explicitThumbnailPair=true
+matched.continuation?.manualPairEvidence=[.init(posterRoute:"watch",posterIDKey:"v",videoRoute:"watch",videoIDKey:"v",sharedIdentity:true)]
+check(SitePrivacy.save(matched,one,p),"matched auto structural method exact source saved")
+check(SitePrivacy.rules(one,p).continuation?.explicitThumbnailPair==true,"same exact source auto relationship")
+check(SitePrivacy.rules(two,p).continuation?.explicitThumbnailPair != true,"other same-profile listing does not inherit auto")
+check(SitePrivacy.rules(one,q).continuation?.explicitThumbnailPair != true,"other profile does not inherit auto")
+// Exact photo/video association survives a detached storage reload, with only digests.
+private let poster=PricoveryClip(url:"https://cdn.fixture.test/thumb.jpg?token=old",postLink:"https://"+host+"/posts/one",isImage:true)
+private let video=PricoveryClip(url:"https://cdn.fixture.test/full.mp4?token=old",postLink:"https://"+host+"/videos/two")
+private var exact=manual
+private let binding=ExactMediaPair.make(.init(poster:poster,video:video))!
+exact.continuation?.exactMediaPairs=[binding]
+check(SitePrivacy.save(exact,one,p),"exact unlike-post pair saved")
+private let detached=SitePrivacy.rules(one,p).continuation!
+private let freshPoster=PricoveryClip(url:"https://cdn.fixture.test/thumb.jpg?token=new",postLink:poster.postLink,isImage:true)
+private let freshVideo=PricoveryClip(url:"https://cdn.fixture.test/full.mp4?token=new",postLink:video.postLink)
+check(detached.suppressedPoster(freshPoster),"refresh exact paired thumbnail suppressed despite rotated token")
+check(detached.exactMediaPairs?.first?.matchesVideo(freshVideo)==true,"fresh actual video identity matched across token rotation")
+private let otherPost=PricoveryClip(url:freshPoster.url,postLink:"https://"+host+"/posts/other",isImage:true)
+check(!detached.suppressedPoster(otherPost),"shared thumbnail on unrelated post not suppressed")
+check(SitePrivacy.rules(two,p).continuation?.exactMediaPairs==nil && SitePrivacy.rules(one,q).continuation?.exactMediaPairs==nil,"exact pair isolated source/profile")
+private var photo=exact
+check(photo.continuation?.recordPhoto(poster,resource:poster.url)==true,"intentional real photo recorded")
+check(SitePrivacy.save(photo,one,p),"intentional photo durable")
+check(SitePrivacy.rules(one,p).continuation?.explicitPhoto(freshPoster)==true && SitePrivacy.rules(one,p).continuation?.suppressedPoster(freshPoster)==false,"photo overrides prior exact pair after reload")
+private let serialized=String(data:try! JSONEncoder().encode(photo.continuation!),encoding:.utf8)!
+check(!serialized.contains("https://") && !serialized.contains("token=") && !serialized.contains("cdn.fixture.test"),"no raw signed URL persisted in exact media evidence")
+CLEAR
+cleanup()
+if failures > 0 { exit(1) }
+'''
+clear='''SitePrivacy.clearScopedPair(one,p)
+check(SitePrivacy.rules(one,p).continuation?.manualPairEvidence==nil,"source removal clears exact manual evidence")
+check(SitePrivacy.rules(one,p).continuation?.direction == .down,"source removal preserves old shared method")'''
+tests=tests.replace('CLEAR',clear if 'static func clearScopedPair' in storage else '')
+with tempfile.TemporaryDirectory() as d:
+ p=Path(d)/'scoped.swift'
+ # production types declared before SitePrivacy methods
+ text=h.replace('NORMALIZE',normalize).replace('STORAGE',storage)
+ marker='private enum SitePrivacy {'
+ text=text.replace(marker,plan+'\n'+marker)
+ p.write_text(text+'\n'+tests)
+ subprocess.run(['swift',str(p)],check=True)

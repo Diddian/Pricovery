@@ -294,12 +294,12 @@ doc.querySelectorAll=beforeQuery;
 }
 const handoff=source.split('private struct BrowserFeed {')[1]?.split('\n}')[0]||'';
 check('Teaching registers a feed with an ephemeral preview and no single-item save action',handoff.includes('let page: URL')&&handoff.includes('let reviewed: ReviewedFeed')&&!/Clip|links|singleSelection/.test(handoff)&&!source.includes('deliver([clip]')&&!source.includes('Add this video only'));
-check('New feeds rescan immediately and follow additional pages',source.includes('func startBrowserFeed(')&&source.includes('func scanSavedFeed(')&&source.includes('await scanner.more(profile:profile,goal:4')&&source.includes('Save feed')&&source.includes('publish(request.reviewed.rows)'));
+check('New feeds rescan immediately and follow additional pages',source.includes('func startBrowserFeed(')&&source.includes('func scanSavedFeed(')&&source.includes('await scanner.more(profile:profile,goal:4')&&source.includes('Button("Add to Tapes"')&&source.includes('publish(request.reviewed.rows)'));
 check('Explore gets a first decoded video frame even after a placeholder was shown',source.includes('captureFirstFrame(')&&source.includes('model.firstFrames[clip.id]')&&source.includes('model.players[clip.id]'));
 const library=source.split('struct PricoveryBookmarkList:')[1];
 check('Likes and bookmarks use the two-column gallery',library.includes('savedGrid')&&library.includes('if section == "Bookmarks"')&&library.includes('store.collections.likes'));
 check('Lessons are reachable from Settings and from the site',source.includes('PricoveryLessons(profile:owner')&&source.includes('PricoveryLessons(profile:profileID'));
-check('Test playback uses actual video frames and explicit saving',source.includes('AVPlayerItemVideoOutput')&&source.includes('Preview this method')&&source.includes('Button("Save feed")')&&source.includes('Discard other tests'));
+check('Test playback uses actual video frames and explicit saving',source.includes('AVPlayerItemVideoOutput')&&source.includes('Preview this method')&&source.includes('Button("Teach Site")')&&source.includes('save(.teach,pairs:pairs)')&&source.includes('result == .video')&&source.includes('Button("Add to Tapes"')&&source.includes('Discard other tests'));
 const tile=library.split('private func savedTile(')[1].split('private func savedGrid(')[0];
 check('Only bookmarks show titles on tiles',tile.includes('if section == "Bookmarks"')&&tile.split('Text(entry.title)').length===2&&!tile.includes('entry.saved'));
 check('Preview uses a real player, cancellation and still-only fallback',source.includes('VideoPlayer(player:motion.player)')&&source.includes('Still image only')&&source.includes('motion.reset()')&&source.includes('testAfterPreview'));
