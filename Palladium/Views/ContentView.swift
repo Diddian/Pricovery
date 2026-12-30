@@ -7706,6 +7706,10 @@ private final class PricoveryFeedModel: ObservableObject {
     // Both teaching surfaces share this single commit boundary. Keep the old
     // model/source untouched until the journal has written/read back the
     // candidate receipt AND a fresh exact, installable focus has been prepared.
+    // Xcode 26.6 (Swift 6.3.3) crashes in OwnershipModelEliminator for this
+    // journal publication function at -O. This cold, synchronous commit path
+    // must keep its exact transaction semantics; leave the rest of the app optimized.
+    @_optimize(none)
     fileprivate func commitVerifiedTeaching(entry:URL,profile:UUID,configuredOwner:URL?,rules:SitePrivacy.Rules,fields:[String:String],
         revision:SitePrivacy.LessonRevision,receipt:SitePrivacy.LessonVerificationReceipt,session:Bool,play:Bool,
         demonstration:Set<String>,batch:ReviewedFeed) -> VerifiedTeachingPublication? {

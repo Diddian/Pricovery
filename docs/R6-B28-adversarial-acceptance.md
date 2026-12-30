@@ -40,3 +40,5 @@ B27 exact parent 0e3026feb1e9c57414290459ebccfa40ff7e8145. B28 fixes the cross-t
 
 ### Native compile gate, first attempt
 Xcode 26.6 arm64 compile of b0bbd08 failed: four library helpers referenced a fileprivate type from an internal declaration; the rotating-listing identity attempted mutation of the actual immutable clip URL. Corrected access scope; construct a dedicated clip with the verified immutable resource and preserve exact child/gallery/source identity. The projection fixture now models the immutable URL. Re-ran Python 229/230 (1 skip), Library identity and all six projection cases on Mac; native packaging retry required.
+
+Second native attempt at 5714f37 passed Swift semantic diagnostics but compiler itself crashed during optimized SIL ownership elimination in commitVerifiedTeaching. Apply a narrowly scoped @_optimize(none) to this cold synchronous journal/commit method; the rest of the app stays optimized. The publication guard, rollback, persistence and post-commit projections are unchanged. Recheck native build before marking fixed.
