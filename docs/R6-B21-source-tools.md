@@ -11,3 +11,20 @@ This source candidate starts from Build 21, commit `dd31cfc1fdb7b8eaa8afed540ecc
 | Play and share a mobile Short | Give yt-dlp the exact post and try the same ID through the public desktop watch route when appropriate. Keep playback native. Sharing prefers a stable post, can use a public direct link, and labels a source-only fallback. | Shorts DOM transitions passed. The Swift route fixture and actual yt-dlp and AVFoundation playback, platform sharing and playback controls still need native verification. |
 
 This checkpoint is source-only. Linux checks passed 211 Python tests and 10 Node suites. The Swift syntax scan reported the same four grammar limitations on the baseline and candidate. Xcode compilation and native UX acceptance remain open.
+
+## End-of-feed fallback
+
+The baseline is `f11cf6a`. The fallback uses the current profile's enabled sources and the existing per-source refill scheduler.
+
+| Case | Expected behavior | Gate |
+| --- | --- | --- |
+| Tail-1 | Exposing any of the last four Explore tiles or selecting either of the last two Tapes posts queues idle sources. Backscroll and switching between Explore and Tapes on the same tail do not schedule it again. | Source and native scroll |
+| Tail-2 | A busy or queued source is covered by its existing work. Other enabled sources can still be queued. A no-growth tail cannot cause an endless series of fallback scans. | Scheduler |
+| Tail-3 | Results go through normal admission and append after existing posts. A current post, Explore scroll anchor and earlier items stay in place. Sources still use their retained cursor or playlist offset where available. | Source and native scroll |
+| Tail-4 | Loaded-post search, Library playback, paused continuous refill and disabled sources do not trigger this fallback. | Source and native scroll |
+| Like-1 | The heart and photo or video double-tap route through the same feedback action. The first successful like can teach an exact post. Later likes update the local rank and attempt the verified website control once. Repeated double-tap leaves a liked item liked. | Source, synthetic DOM and native gestures |
+| Shadow-1 | Open Original, site feedback and the existing label and teaching tools can borrow a retained same-source page after exact media matching. A borrowed page keeps its DOM. A dormant page suspends media while the scanner is idle. | Source and iPhone lifecycle |
+| Shadow-2 | An exact post can use one serialized temporary page when live state is unavailable. The click requires the saved button identity, one matching control, explicit toggle state and the original post or live media in the same card. An already selected button is never clicked. Older selector-only lessons need to be confirmed again. | Source, synthetic DOM, live session and WebKit |
+| Shadow-3 | If the site has discarded the exact live element or the learned control cannot be verified, keep the local Like and show the result. Account changes cancel outstanding work. | Source and native lifecycle |
+
+The source and synthetic DOM checks are portable. Real website toggle persistence, virtualized feeds, takeover and return on iOS, the physical last-four and last-two scroll thresholds, and memory and frame timing still need device verification.

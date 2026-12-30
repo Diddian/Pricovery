@@ -3,7 +3,7 @@ import os,subprocess,tempfile
 root=Path(__file__).resolve().parents[1]
 v=(root/'Palladium/Views/ContentView.swift').read_text()
 feedback=v.split('private func interest(',1)[1].split('private func contextHeader(',1)[0]
-checks=[('local labels and actions','"Interested"' in v and '"Not interested") { interest(clip,positive:false)' in v),('local rank and hide','model.feedback(clip,delta:positive ? 3 : -3,toggle:positive)' in feedback and 'if !positive { model.block(clip,domain:false) }' in v),('explicit browser and local only','Teach website feedback' in v and 'Identify Interested control' in v and 'Identify Not interested control' in v and 'lesson.taughtSelector == nil' in feedback),('no such button fallback','No such button' in v and 'This source is marked as having no matching website control.' in v),('source ownership and save','visit.profile == profileID' in v and '$0.url == visit.source && $0.isEnabled' in v and 'guard persistProfiles(updated)' in v),('local undo does not revisit website','let adding = !positive || !isLiked(clip)' in feedback and 'adding ? feedbackLesson' in feedback),('exact original post and stale protection','web.url == visit.post' in v and 'generation == token' in v and 'The control moved or changed' in v),('existing profile/source lesson ownership','var interestControls: [String:String]? = nil' in v and 'source.interestControls?' in v),('website result unverified','Website action unverified.' in v),('prior source edit clears lesson','return PricoverySource(url:url.absoluteString,useSession:sameOrigin && old.useSession,enabled:old.enabled)' in v)]
+checks=[('local labels and actions','"Interested"' in v and '"Not interested") { interest(clip,positive:false)' in v),('local rank and hide','model.feedback(clip,delta:positive ? 3 : -3,toggle:positive && toggle)' in feedback and 'if !positive { model.block(clip,domain:false) }' in v),('website lesson on first feedback and explicit access later','Website feedback' in v and 'Identify Interested control' in v and 'Identify Not interested control' in v and 'lesson.taughtSelector == nil' in feedback),('no such button fallback','No such button' in v and 'This source is marked as having no matching website control.' in v),('source ownership and save','visit.profile == profileID' in v and '$0.url == visit.source && $0.isEnabled' in v and 'guard persistProfiles(updated)' in v),('local undo does not revisit website','let adding = !positive || !isLiked(clip)' in feedback and 'adding ? feedbackLesson' in feedback),('exact original post and stale protection','web.url == visit.post' in v and 'generation == token' in v and 'The control moved or changed' in v),('existing profile/source lesson ownership','var interestControls: [String:String]? = nil' in v and 'source.interestControls?' in v),('website result unverified','Website action unverified.' in v),('prior source edit clears lesson','return PricoverySource(url:url.absoluteString,useSession:sameOrigin && old.useSession,enabled:old.enabled)' in v)]
 if 'private struct PricoveryInterestBrowser' in v:
  section=v.split('private struct PricoveryInterestBrowser',1)[1].split('private struct PricoveryFeedView',1)[0]
  checks.append(('no programmatic website actions', not any(x in section for x in ['.click(', 'dispatchEvent(', 'SitePrivacy.apply(', 'SitePrivacy.install(', 'innerText','textContent'])))
@@ -11,7 +11,7 @@ else: checks.append(('no programmatic website actions',False))
 for name,passed in checks: print('PASS' if passed else 'FAIL',name)
 print(f'{sum(p for _,p in checks)}/{len(checks)} source')
 if not all(p for _,p in checks): raise SystemExit(1)
-start=v.index('private struct PricoveryInterestVisit:');end=v.index('@MainActor\nprivate struct PricoveryInterestBrowser',start)
+start=v.index('private struct PricoveryInterestVisit:');end=v.index('private enum PricoveryWebsiteControl',start)-len('@MainActor\n')
 sourceStart=v.index('struct PricoverySource:');sourceEnd=v.index('struct PricoveryProfile:',sourceStart)
 code='import Foundation\n'+v[sourceStart:sourceEnd]+v[start:end]+'''
 func check(_ name:String,_ value:Bool){precondition(value,name);print("PASS",name)}
@@ -28,6 +28,7 @@ check("different port",PricoveryInterestVisit.post("https://example.test:444/pos
 check("http",PricoveryInterestVisit.post("http://example.test/post/42",source:source) == nil)
 check("root page",PricoveryInterestVisit.post("https://example.test/",source:source) == nil)
 check("same source not post",PricoveryInterestVisit.post(source,source:source) == nil)
+check("direct media does not open a website lesson",PricoveryInterestVisit.post("https://example.test/clip.mp4",source:source) == nil)
 check("fragment cannot masquerade as post",PricoveryInterestVisit.post(source+"#other",source:source) == nil)
 check("credentials blocked",PricoveryInterestVisit.post("https://user:pass@example.test/post/42",source:source) == nil)
 check("valid structural selector",PricoveryInterestVisit.safeSelector("body:nth-of-type(1) > div:nth-of-type(3) > button:nth-of-type(2)"))

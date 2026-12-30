@@ -56,6 +56,16 @@ for index in 2...4 {
 check("swiping back does not repeat completed rounds",!rounds.offer(a,anchor:"2",window:low,owners:owners))
 rounds.clear()
 check("manual reset starts a new round generation",rounds.offer(a,anchor:"2",window:low,owners:owners))
+check("a tail queues only the owner without earlier work",rounds.offerTail("last",owners:owners) && rounds.tailPending == [b] && rounds.pending == [a,b])
+rounds.consume(b)
+check("starting the catch-up clears its queue flag",rounds.tailPending.isEmpty && rounds.pending == [a])
+check("the other surface cannot repeat the same tail",!rounds.offerTail("last",owners:owners))
+check("a new tail waits when its only source is already queued",!rounds.offerTail("new",owners:[a]))
+rounds.consume(a)
+check("a previously blocked tail can queue once the source is idle",rounds.offerTail("new",owners:[a]) && rounds.tailPending == [a])
+rounds.clear()
+check("reset forgets fallback tail and pending mode",rounds.tailPending.isEmpty && rounds.offerTail("new",owners:[a]))
+
 print("RESULT \\(checks-failures)/\\(checks)");exit(failures==0 ? 0:1)
 '''
 with tempfile.TemporaryDirectory() as d:

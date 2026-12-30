@@ -29,6 +29,51 @@ class FeedContract(unittest.TestCase):
         self.assertIn(".onChange(of:model.refilling)", view)
         self.assertIn("guard PricoveryLoadedSearch.Query(model.exploreQuery).terms.isEmpty", view)
 
+    def test_tail_fallback_covers_both_surfaces_and_all_idle_sources(self):
+        view = source.split("private struct PricoveryExplore:", 1)[1].split("private struct PricoveryElementCandidate:", 1)[0]
+        self.assertIn("exploreTailCount = 4", source)
+        self.assertIn("tapesTailCount = 2", source)
+        self.assertIn("items.suffix(FeedRefillWindow.exploreTailCount)", view)
+        self.assertIn("mountedTiles.contains($0.id)", view)
+        self.assertIn("inventory.suffix(FeedRefillWindow.tapesTailCount)", model)
+        self.assertIn("queueTailRefill(tail.id,owners:owners)", model)
+        self.assertIn("queueTailRefill(tailID,owners:owners)", model)
+        self.assertIn("refills[$0] == nil && !restarts.contains($0)", model)
+        self.assertIn("Set(owners).subtracting(pending)", source)
+        self.assertIn("guard !tails.contains(tailID)", source)
+        self.assertIn("guard enabled, automatic, !loading", model)
+
+    def test_tail_fallback_appends_through_the_retained_source(self):
+        self.assertIn("let appendOnly = freshRound && autoRefresh.tailPending.contains(url)", model)
+        self.assertIn("(exploreBrowsing || appendOnly) && cursors[url]?.canAdvance != true", model)
+        self.assertIn("if refills[owner]?.appendOnly != true", model)
+        self.assertIn("if !appendOnly { rankPending() }", model)
+        tail = model.split("private func queueTailRefill(", 1)[1].split("private func scheduleRefill(", 1)[0]
+        self.assertNotIn("refresh(", tail)
+        self.assertNotIn("selected =", tail)
+        self.assertNotIn("removeAll(", tail)
+
+    def test_double_tap_and_like_button_use_shared_website_teaching(self):
+        view = source.split("private struct PricoveryFeedView:", 1)[1]
+        gesture = view.split("private func media(", 1)[1].split("private func ", 1)[0]
+        self.assertIn("case .first: like(clip,toggle:false)", gesture)
+        self.assertIn("like:{ like(clip,toggle:false) }", gesture)
+        self.assertIn('action(liked ? "heart.fill" : "heart"', view)
+        self.assertIn("guard contextual else { interest(clip,positive:true,toggle:toggle); return }", view)
+        self.assertIn("model.feedback(clip,delta:positive ? 3 : -3,toggle:positive && toggle)", view)
+        self.assertIn("lesson.taughtSelector == nil", view)
+        self.assertIn('"Open Interested control"', view)
+
+    def test_website_like_reuses_the_live_page_or_exact_post(self):
+        self.assertIn("else if let lesson, validInterestOwner(lesson) { model.sendWebsiteLike(clip,visit:lesson) }", source)
+        self.assertIn("verifiedOriginal(clip,owner:owner)", model)
+        self.assertIn("PricoveryWebsiteControl.loadAndLike(visit,signedIn:signedIn", model)
+        self.assertIn("private var websiteLikeWork: Task<Void,Never>?", model)
+        self.assertIn("guard websiteLikeWork == nil", model)
+        self.assertIn("setDormant(web,true)", source)
+        self.assertIn("usesRetainedWeb = retainedWeb != nil", source)
+        self.assertIn("guard originalWebsiteWeb == nil, interestWebsiteWeb == nil", model)
+
     def test_bookmarks_and_downloads_are_separate(self):
         actions = source.split("private func bookmarkAction(")[1].split("private func overlay(")[0]
         self.assertNotIn('.confirmationDialog("Save media"', actions)
