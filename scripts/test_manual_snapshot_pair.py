@@ -8,7 +8,7 @@ tile=section('private struct SnapshotMediaTile:','private struct SnapshotPairPic
 corr=section('func pairFromFeed(','func openBrowser(')
 more=section('private func more(_ clip:','private func overlay(')
 checks={
- 'Pair action always accessible from current More': 'Button("Pair with video"' in more and 'if clip.isImage && clip.gallery == nil' not in more,
+ 'Pair action always accessible from current More': 'Button("This is a thumbnail"' in more and 'if clip.isImage && clip.gallery == nil' not in more,
  'current misclassified image or attached thumbnail can seed picker': 'images[clip.id] != nil || imageAddress' in corr and 'else if let cover = clip.thumbnail' in corr and 'correctionID:clip.id' in corr,
  'manual A/B confirmation can differ in URL/post': 'snapshot.contains(poster,candidate)' in choose and 'These items do not identify the same post.' not in choose and 'group:match?.1' in choose and 'result == .video' in choose,
  'bounded direct first-frame and fallback': 'snapshotURL:actual' in tile and 'Preview ready' in tile and 'Retry preview' in tile and 'frameRequests >= limit' in s and 'AVAssetImageGenerator(asset:asset)' in s,

@@ -5,8 +5,8 @@ import subprocess, tempfile,sys
 p=Path(sys.argv[1]) if len(sys.argv)>1 else Path(__file__).resolve().parents[1]/'Palladium/Views/ContentView.swift'
 s=p.read_text()
 checks={
-'real prior screen captured before tab switch': 'window.drawHierarchy(in:window.bounds,afterScreenUpdates:false)' in s and 'returnSnapshot:captureBackSnapshot()' in s and 'libraryBackSnapshot = captureBackSnapshot()' in s,
-'context and default preserve prior snapshot and exact origin':'backSnapshot:context.returnSnapshot' in s and 'backSnapshot:libraryBackSnapshot' in s and 'let origin = tapeContext?.origin ?? .library' in s,
+'real prior screen captured before tab switch': 'window.drawHierarchy(in:window.bounds,afterScreenUpdates:false)' in s and 'returnSnapshot:libraryBackSnapshot' in s and 'libraryBackSnapshot = captureBackSnapshot()' in s,
+'Library and default preserve their prior snapshot and return to Library':'backSnapshot:context.returnSnapshot' in s and 'backSnapshot:libraryBackSnapshot' in s and 'closeTapeContext()\n        selectedTab = .downloads' in s,
 'only commit after animation completion':'completionCriteria:.logicallyComplete' in s and 'guard edgeFinishing else { return }\n            onBack()' in s,
 'cancellation restores offset and does not change model':'guard commit else { cancelEdge(); return true }' in s and 'edgeOffset = 0' in s and '.scrollDisabled(model.scrubbingID != nil || edgeIntent == .back || edgeFinishing)' in s,
 'interruption and profile/privacy guard':'if edgeIntent == .back && !edgeFinishing { cancelEdge() }' in s and 'if phase != .active { libraryBackSnapshot = nil; tapeContext?.returnSnapshot = nil }' in s,

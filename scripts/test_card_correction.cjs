@@ -51,3 +51,32 @@ if (process.env.PRICOVERY_CARD_BENCH === '1') {
   console.log(JSON.stringify({scans:100,p50Ms:timings[49],p95Ms:timings[94],
     resultBytes:Buffer.byteLength(output),cpu:process.cpuUsage(before),rssBytes:process.memoryUsage().rss}));
 }
+
+// A video and its cover can live in different wrappers and have no post URL.
+// Distinctive matching text is evidence only when both sides are unique.
+function textCard({n, title, caption, video = false, wrapped = false}){
+  const root = {localName:'article',parentElement:null,getAttribute:()=>null,
+    querySelector:query=>query.includes('headline')?{textContent:title}:query.includes('description')?{textContent:caption}:null,
+    querySelectorAll:query=>query==='video'&&video?[node]:query==='img'&&!video?[node]:[]};
+  const parent = wrapped ? {localName:'div',parentElement:root} : root;
+  const src = video ? 'https://media.test/variant/'+n+'/full.mp4' : host+'/assets/text-'+n+'.jpg';
+  const node = {src,currentSrc:src,localName:video?'video':'img',parentElement:parent,
+    naturalWidth:360,naturalHeight:640,videoWidth:360,videoHeight:640,controls:true,
+    getAttribute:()=>null,closest:q=>q.includes('article')?root:null,querySelector:()=>null,querySelectorAll:()=>[]};
+  return node;
+}
+const uniqueTitle = 'A winter morning at the station';
+const uniqueCaption = 'The train crosses the snow-covered valley early in the morning.';
+const duplicate = 'An identical headline on many posts';
+const textVideo = textCard({n:101,title:uniqueTitle,caption:uniqueCaption,video:true});
+const ambiguousVideo = textCard({n:102,title:duplicate,video:true});
+const cover3 = textCard({n:103,title:uniqueTitle,caption:uniqueCaption,wrapped:true});
+const ambiguousCovers = [104,105].map(n=>textCard({n,title:duplicate}));
+const textDoc = {querySelector:()=>null,querySelectorAll:q=>q==='video'?[textVideo,ambiguousVideo]:q==='img'?[...ambiguousCovers,cover3]:[]};
+const textResult = JSON.parse(new Function('document','location','return '+scanner)(textDoc,{href:host+'/feed'}));
+const matchedCover = textResult.items.find(item=>item.url===cover3.src);
+assert.equal(matchedCover?.cardEvidence?.stream,textVideo.src);
+assert.equal(matchedCover?.caption,uniqueCaption);
+assert.equal(matchedCover?.title,uniqueTitle);
+assert.ok(ambiguousCovers.every(cover=>!textResult.items.find(item=>item.url===cover.src)?.cardEvidence?.stream));
+console.log('PASS photo 3 binds to video 1 by unique title and description; repeated titles stay unpaired');

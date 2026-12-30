@@ -75,7 +75,7 @@ with tempfile.TemporaryDirectory() as d:
  p=Path(d)/'fixture.swift';p.write_text('import Foundation\n'+display+helper+clip+results+fixture)
  # actual source integration is checked independently of host logic
  if has_new:
-  assert 'play(results, clip.id)' in s and 'GridItem(.flexible(),spacing:2),GridItem(.flexible(),spacing:2)' in s
+  assert 'play(clip.id)' in s and 'GridItem(.flexible(),spacing:2),GridItem(.flexible(),spacing:2)' in s
   assert 'Search loaded posts' in s and 'No matching loaded posts' in s and '.scrollPosition(id:$model.exploreAnchor,anchor:.top)' in s
   assert 'model.pages.filter { $0.matchesLoadedSearch(query) }' in s
  sys.exit(subprocess.run(['swift',str(p)]).returncode)

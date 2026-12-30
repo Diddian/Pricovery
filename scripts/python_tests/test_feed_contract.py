@@ -63,7 +63,7 @@ class FeedContract(unittest.TestCase):
         self.assertIn("var pages: [PricoveryClip] { clips + pending }",source)
         self.assertIn("ForEach(model.pages) { clip in",source)
         self.assertIn("model.jump(item.id)",source)
-        self.assertIn("play(results, clip.id)",source)
+        self.assertIn("play(clip.id)",source)
         self.assertIn(".id(feed.profileID)",source)
         self.assertIn("items.first(where:", source)
         self.assertIn("entry.owner", source)
@@ -71,11 +71,22 @@ class FeedContract(unittest.TestCase):
         self.assertNotIn(".tag(AppTab.console)",source)
         self.assertNotIn("Toggle(\"Prefer vertical",source)
 
+    def test_media_double_tap_is_exclusive_in_all_player_modes(self):
+        surface = source.split("private struct PricoveryPlayerSurface:", 1)[1].split("private enum SitePrivacy", 1)[0]
+        self.assertIn("tap.require(toFail:doubleTap)", surface)
+        self.assertIn("doubleTap.numberOfTapsRequired = 2", surface)
+        double_tap = surface.split("private func doubleTapped(", 1)[1].split("override func", 1)[0]
+        self.assertIn("likeAction?()", double_tap)
+        self.assertNotIn("tapAction?()", double_tap)
+        media = source.split("private func media(_ clip:", 1)[1].split("private var feedHeader", 1)[0]
+        self.assertIn("TapGesture(count:2).exclusively(before:TapGesture())", media)
+        self.assertNotIn("if landscape && !clean", media)
+
     def test_explore_shows_only_media_in_the_grid(self):
         explore = source.split('private struct PricoveryExplore: View {')[1].split('private struct PricoveryInterestVisit:')[0]
         tile = explore.split('private func tile(')[1].split('    var body: some View')[0]
         self.assertIn("PricoveryArtwork(", tile)
-        self.assertIn("play(results, clip.id)", tile)
+        self.assertIn("play(clip.id)", tile)
         self.assertIn(".accessibilityLabel(", tile)
         for label in ("Text(", "Label(", "VStack(", "Capsule("):
             self.assertNotIn(label, tile.split(".accessibilityLabel(")[0])
@@ -148,7 +159,7 @@ class FeedContract(unittest.TestCase):
         self.assertIn('refills[$0.key] == nil',model)
         pump=model.split('private func pump()')[1].split('@Published var waitingID')[0]
         self.assertNotIn('await self.fetch(',pump)
-        self.assertIn('guard playableAhead < limit, !self.pending.isEmpty else { break }',pump)
+        self.assertIn('guard !self.pending.isEmpty, self.exploreBrowsing || playableAhead < limit else { break }',pump)
         retry=model.split('func retryListing')[1].split('private var cursors')[0]
         self.assertIn('cancelRefill(owner)',retry)
         self.assertNotIn('cancelRefills()',retry)

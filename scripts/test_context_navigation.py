@@ -14,11 +14,11 @@ def extract(start):
         i+=1
     return s[n:i]
 checks={
-    'actual Explore contextual ordered results instead of default jump':'play(results, clip.id)' in s and 'model.jump(clip.id)' not in extract('private struct PricoveryExplore'),
+    'Explore opens the canonical Tapes model':'play(clip.id)' in extract('private struct PricoveryExplore') and 'feed.jump(selected)' in extract('private func openExploreTapes') and 'PricoveryFeedModel(' not in extract('private func openExploreTapes'),
     'actual liked grid routes full collection through Tapes':'if section == "Liked" { onPlayLiked(entries,entry.id) }' in s and 'onPlayLiked:openLikedTapes' in s,
-    'context ownership and explicit prior origin':'tapeContext = .init(origin:.explore, owner:feed.profileID' in s and '.init(origin:.library, owner:feed.profileID' in s and 'let origin = tapeContext?.origin ?? .library' in s,
-    'Explore query/anchor retained':'scrollPosition(id:$model.exploreAnchor,anchor:.top)' in s and 'feed.exploreAnchor = context.exploreAnchor' in s,
-    'profile change and explicit tab departure close context':'if tab != .discover { closeTapeContext() }' in s and '.onChange(of:feed.profileID) { _,_ in libraryBackSnapshot = nil; closeTapeContext() }' in s,
+    'only Library creates the separate playback context':'.init(origin:.library, owner:feed.profileID' in s and 'PricoveryFeedModel(replayProfile:feed.activeProfile)' in extract('private func openLikedTapes') and 'case library, explore' not in s,
+    'Explore query/anchor retained and tail loads earlier':'scrollPosition(id:$model.exploreAnchor,anchor:.top)' in s and 'remaining <= 12' in extract('func requestExploreRefill') and 'autoRefresh.offer(' in extract('func requestExploreRefill'),
+    'profile change and explicit tab departure close context':'if tab != .discover { closeTapeContext() }' in s and '.onChange(of:feed.profileID) { _,_ in' in s and 'libraryBackSnapshot = nil\n                closeTapeContext()' in s,
     'new independent player avoids persisted profile bootstrap':'init(replayProfile: PricoveryProfile? = nil)' in s and 'replaying = true\n            loadExclusions()' in s and 'guard !replaying else { return }' in extract('private func saveProfiles()'),
     'no default warm cache/route learned state mutations':'guard !replaying else { return }' in extract('private func saveWarmCache(') and 'guard !replaying else { return }' in extract('private func reward('),
     'no automatic refills or accidental context sync/persist':'!replaying && (prefs.object(forKey:"pricovery.continuous")' in s and 'guard !contextual else { return }' in extract('private func syncLibrary()'),

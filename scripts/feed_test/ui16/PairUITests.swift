@@ -44,7 +44,7 @@ final class PairUITests: XCTestCase {
         let more=app.buttons["More tools"].firstMatch
         XCTAssertTrue(more.waitForExistence(timeout:30));more.tap()
         let correct=app.buttons["Correct this media"];XCTAssertTrue(correct.waitForExistence(timeout:5));correct.tap()
-        let pair=app.buttons["Pair with video"];XCTAssertTrue(pair.waitForExistence(timeout:5));pair.tap()
+        let pair=app.buttons["This is a thumbnail"];XCTAssertTrue(pair.waitForExistence(timeout:5));pair.tap()
         XCTAssertTrue(app.navigationBars["Correct thumbnail"].waitForExistence(timeout:10))
         capture(app,"B16 loaded feed picker")
         app.buttons["pair.video.1"].tap()
@@ -63,7 +63,7 @@ final class PairUITests: XCTestCase {
         let more=app.buttons["More tools"].firstMatch
         XCTAssertTrue(more.waitForExistence(timeout:30));more.tap()
         let correct=app.buttons["Correct this media"];XCTAssertTrue(correct.waitForExistence(timeout:5));correct.tap()
-        let pair=app.buttons["Pair with video"];XCTAssertTrue(pair.waitForExistence(timeout:5));pair.tap()
+        let pair=app.buttons["This is a thumbnail"];XCTAssertTrue(pair.waitForExistence(timeout:5));pair.tap()
         XCTAssertTrue(app.navigationBars["Correct thumbnail"].waitForExistence(timeout:10))
         capture(app,"B17 current video-classified Pair action")
         app.buttons["pair.video.1"].tap()
@@ -119,9 +119,13 @@ final class PairUITests: XCTestCase {
         for _ in 0..<4 where !explore.isHittable { app.swipeUp() }
         XCTAssertTrue(explore.isHittable);capture(app,"B16 Explore query and anchor")
         explore.tap()
-        let exploreBack=app.buttons["Back to Explore"]
-        XCTAssertTrue(exploreBack.waitForExistence(timeout:10));capture(app,"B16 Explore Tapes")
-        exploreBack.tap();XCTAssertTrue(explore.waitForExistence(timeout:10))
+        let tapesTab = app.tabBars.buttons["Tapes"]
+        expectation(for:NSPredicate(format:"isSelected == true"),evaluatedWith:tapesTab)
+        waitForExpectations(timeout:10)
+        XCTAssertFalse(app.buttons["Back to Explore"].exists)
+        capture(app,"Explore opens the main Tapes feed")
+        app.tabBars.buttons["Explore"].tap()
+        XCTAssertTrue(explore.waitForExistence(timeout:10))
         XCTAssertEqual(field.value as? String,"fixture")
         XCTAssertTrue(explore.isHittable);capture(app,"B16 Explore restored query and position")
         app.tabBars.buttons["Tapes"].tap()
@@ -148,6 +152,8 @@ final class PairUITests: XCTestCase {
         // Ensure mute toggle itself never starts the player.
         Thread.sleep(forTimeInterval:0.6); XCTAssertEqual(state.label,"Paused audible")
         play.tap();waitState("Playing audible",30)
+        app.coordinate(withNormalizedOffset:CGVector(dx:0.5,dy:0.35)).doubleTap()
+        waitState("Playing audible")
         XCTAssertFalse(app.buttons["Mute video"].exists,"Speaker must be absent while playing")
         XCTAssertFalse(app.buttons["Unmute video"].exists)
         app.descendants(matching:.any)["Pause video"].firstMatch.tap()

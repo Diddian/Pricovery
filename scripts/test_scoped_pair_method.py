@@ -48,6 +48,8 @@ precondition(Set(current).count == 12)
 precondition(zip(sample,current).allSatisfy { $0.cardEvidence?.stream == $1.absoluteString })
 precondition(decodedRules.observedPair(cover(44))?.absoluteString == cover(44).cardEvidence?.stream)
 precondition(decodedRules.observedPair(cover(45,shape:"post|img|attribute")) == nil)
+let relocated = cover(46,shape:"article|img>div>a>section|attribute")
+precondition(decodedRules.observedPair(relocated)?.absoluteString == relocated.cardEvidence?.stream)
 let photo = PricoveryClip(url:"https://images.test/photo.jpg",isImage:true,
                           cardEvidence:.init(shape:"article|img|photo",role:.photo,stream:nil))
 let ad = PricoveryClip(url:"https://images.test/promo.jpg",isImage:true,

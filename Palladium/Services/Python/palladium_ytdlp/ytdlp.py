@@ -1391,23 +1391,27 @@ def _discover_rows(info, fallback="", limit=30):
     return rows
 
 
-def _discover_variants(info):
+def _discover_variants(info, allow_video_only=False):
     if info.get("has_drm") or info.get("is_live") and not info.get("formats"):
         return []
     choices, seen, masters = [], set(), {}
     for item in reversed(info.get("formats") or [info]):
         if not isinstance(item, dict) or item.get("has_drm") or item.get("requested_formats"):
             continue
+        video_only = item.get("acodec") == "none" and item.get("vcodec") not in (None, "", "none")
         if item.get("vcodec") == "none" or item.get("acodec") == "none":
             # AVPlayer can select separate tracks when the extractor reports
             # an identical HLS master for both. Never combine unrelated URLs.
             master, parsed = _discover_parsed_url(item.get("manifest_url"))
-            if (parsed and parsed.scheme == "https" and parsed.path.lower().endswith(".m3u8")
+            if (parsed and parsed.scheme == "https" and not parsed.port
+                    and (parsed.path.lower().endswith(".m3u8")
+                         or parsed.hostname.endswith(".googlevideo.com") and "/api/manifest/hls_playlist/" in parsed.path)
                     and str(item.get("protocol") or "").startswith("m3u8")):
                 for codec in ("vcodec", "acodec"):
                     if item.get(codec) and item[codec] != "none":
                         masters.setdefault(master, {})[codec] = item
-            continue
+            if not (allow_video_only and video_only):
+                continue
         url, parts = _discover_parsed_url(item.get("url"))
         if not url or url in seen:
             continue
@@ -1423,6 +1427,8 @@ def _discover_variants(info):
                         (codec and not codec.startswith(("avc1", "avc3", "h264", "hvc1", "hev1", "hevc")))):
             continue
         if not hls and item.get("protocol") not in (None, "https", "http"):
+            continue
+        if video_only and (hls or parts.scheme != "https" or parts.port):
             continue
         seen.add(url)
         choices.append((url, hls, item))
@@ -1553,7 +1559,12 @@ def pricovery_discover(value, resolve=False, cookie_file_path="", cache_path="",
                 any(isinstance(item, dict) and item.get("has_drm") for item in info.get("formats") or [])
             ):
                 return json.dumps({"error": "Playback is restricted."})
+            silent = []
+            if not chosen and expected:
+                # Keep these separate so the other exact route can try audio-capable formats first.
+                silent = _discover_streams(_discover_variants(info, allow_video_only=True))
             return json.dumps({"streams": chosen, "stream": chosen[0] if chosen else None,
+                               "videoOnlyStreams": silent, "formatCount": len(info.get("formats") or []),
                                "saverStreams": _discover_streams(options,"saver"),
                                "higherStreams": _discover_streams(options,"higher"),
                                "error": None if chosen else "No compatible stream."})

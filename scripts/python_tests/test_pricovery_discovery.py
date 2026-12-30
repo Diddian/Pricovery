@@ -330,6 +330,26 @@ class DiscoveryTests(unittest.TestCase):
             self.assertEqual([x[0] for x in scope["_discover_variants"]({"formats":formats})], [url+"x.m3u8",url+"v.mp4"])
             self.assertEqual(scope["_discover_variants"]({"formats":formats,"has_drm":True}), [])
 
+    def test_youtube_master_without_file_extension_requires_matched_tracks(self):
+        manifest = "https://manifest.googlevideo.com/api/manifest/hls_playlist/test"
+        audio = {"protocol": "m3u8_native", "manifest_url": manifest, "vcodec": "none", "acodec": "mp4a"}
+        video = {"protocol": "m3u8_native", "manifest_url": manifest, "vcodec": "avc1", "acodec": "none"}
+        variants = scope["_discover_variants"]
+        self.assertEqual([url for url, _, _ in variants({"formats": [audio, video]})], [manifest])
+        self.assertEqual(variants({"formats": [video]}), [])
+        self.assertEqual(variants({"formats": [audio, dict(video, has_drm=True)]}), [])
+        self.assertEqual(variants({"formats": [audio, dict(video, manifest_url=manifest + "/unrelated")]}), [])
+
+    def test_exact_youtube_post_can_fall_back_to_native_video_without_audio(self):
+        manifest = "https://cdn.example.org/fixture/"
+        video = {"url": manifest + "video.mp4", "vcodec": "avc1", "acodec": "none", "ext": "mp4"}
+        audio = {"url": manifest + "audio.m4a", "vcodec": "none", "acodec": "mp4a", "ext": "m4a"}
+        formats = [video, audio, dict(video, url=manifest + "wrong.mp4", vcodec="vp9")]
+        discover = scope["_discover_variants"]
+        self.assertEqual(discover({"formats": formats}), [])
+        self.assertEqual([url for url, _, _ in discover({"formats": formats}, allow_video_only=True)], [video["url"]])
+        self.assertEqual(discover({"formats": formats, "has_drm": True}, allow_video_only=True), [])
+
     def test_temporary_file_limits_and_header_scope(self):
         import types
         from unittest.mock import patch

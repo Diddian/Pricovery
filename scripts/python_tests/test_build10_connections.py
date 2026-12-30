@@ -236,7 +236,7 @@ class Connections(unittest.TestCase):
         self.assertEqual(explore.count("GridItem("),2)
         visible = explore.split("private func tile(_ clip:",1)[1].split(".accessibilityLabel(",1)[0]
         self.assertIsNone(re.search(r'\b(Text|Label|Capsule)\(',visible))
-        self.includes(explore,"play(results, clip.id)","PricoveryLoadedSearch.Query", "PricoveryArtwork")
+        self.includes(explore,"play(clip.id)","PricoveryLoadedSearch.Query", "PricoveryArtwork")
         self.assertFalse("navigationTitle(" in explore or "URLSession" in explore)
 
     def test_N4_feedback_scope(self):

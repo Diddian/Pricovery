@@ -22,3 +22,13 @@ Tapes and Preview resolve exact YouTube posts with yt-dlp. A Short can try the s
 - The portable source-refill fixture covers the nine-ahead trigger, ten-ahead boundary, five in-flight candidates, cold validated inventory, mixed-source rounds and repeated-anchor deduplication.
 - The Linux scanner benchmark over 100 synthetic scans measured about 0.50 ms p50 and 3.19 ms p95, 8,003 response bytes, 203 ms process CPU, and about 45 MB Node RSS. This workload has no video transfer, WebKit or AVFoundation. It cannot establish the five-second target, app memory or first-frame latency. Native counters record first, tenth and fifteenth validated arrivals, decode time, available transferred bytes, and resident player count.
 - Still open on the Mac and iPhone are an IPA build and package check, device measurements on a fast authorized site, the mixed native refill probe, the seven correction actions across refresh and cold launch, and actual authorized Shorts playback. The held visual review and cloud IPA workflow remain separate from this checkpoint.
+
+## Combined follow-up
+
+**This is a thumbnail** opens pairing with the videos already loaded for that source. A learned match follows the card’s own video evidence when the thumbnail changes position. The scanner can also match a uniquely shared title, description, or explicitly labeled **Post match text** on the current page. It keeps standalone photos and ambiguous text matches.
+
+Website teaching offers **Video title**, **Description**, **Tags**, and **Post match text**. These options open a list of the visible text on the page, with visual selection available alongside it. The saved source lesson contains the element position. The app checks that the chosen text is still present before saving.
+
+Explore asks the existing Tapes scheduler for another batch when the grid has at most 12 items ahead of the visible anchor. Topic searches use the same growing catalog, and tapping a tile selects it in the main Tapes feed. Library retains its independent saved-media playback. Media templates use an exclusive double tap for liking in portrait, landscape, and full-screen modes.
+
+The Shorts route still resolves the exact observed post with yt-dlp. It also recognizes a same-video HLS master at YouTube’s extensionless playlist endpoint when the extractor reports both tracks on that master. If a verified post has no audio-capable native format, yt-dlp can return a compatible video-only file. The native player identifies such files as having no audio. Live YouTube playback and the interaction changes still need an iPhone check.

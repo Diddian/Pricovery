@@ -102,6 +102,23 @@ loc.search='?id=99';
 check('labels cannot follow an unverified same-document navigation',globalThis.__pricoveryFields()===null);
 loc.href=saved;
 check('removing lessons restores automatic scanning',call('loadLayout',{fields:{}})&&has(rows(),'paid1.mp4'));
+const headingPath=post+'>h2:nth-of-type(1)';
+const heading=tag(make('h2',a.v.parentElement,{textContent:'Unique video title on this page'}),'title',headingPath);
+const tagPath=post+'>li:nth-of-type(1)';
+tag(make('li',a.v.parentElement,{textContent:'#railways, #night'}),'tag',tagPath);
+check('labels supply an actual video title and tags',call('loadLayout',{fields})&&rows().some(x=>
+  x.url===a.v.currentSrc&&x.title===heading.textContent&&x.tags.includes('#railways')&&x.tags.includes('#night')));
+const visibleTextDoc={...doc,querySelectorAll:()=>[heading]};
+const suggestions=JSON.parse(call('textLabelCandidates',{document:visibleTextDoc,getComputedStyle:()=>({display:'block',visibility:'visible',opacity:'1'})}));
+check('page text chooser can read text without a visual hit',suggestions.length===1&&suggestions[0].text===heading.textContent);
+selectors[suggestions[0].selector]=[heading];
+check('text picker can save video title structurally',call('labelSelection',{
+  selector:suggestions[0].selector,expectedText:suggestions[0].text,role:'title',fields
+})===headingPath);
+heading.textContent='The page recycled this heading';
+check('text picker rejects recycled text',call('labelSelection',{
+  selector:suggestions[0].selector,expectedText:suggestions[0].text,role:'title',fields
+})==='');
 loc.href='https://m.youtube.com/shorts/abcdefghijk';
 globalThis.__pricoveryMedia=userPath;
 check('legacy image lesson cannot turn a Short with a player into a photo',!rows().some(x=>x.url.includes('avatar')));

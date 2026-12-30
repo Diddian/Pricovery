@@ -81,14 +81,18 @@ struct PricoveryClip {
     let accountSource: String
     let linkedVideo: Bool
     let postLink: String
+    func allowsPlayback(_ url: URL) -> Bool { true }
 }
 struct Response {
     var error: String? = nil
     var candidates: [URL] = []
+    var formatCount: Int? = nil
+    var videoOnlyStreams: [String]? = nil
 }
 enum Diagnostics { static func note(_ name: String, _ value: Int) {} }
 @MainActor final class Model {
     let profileID = UUID()
+    static func webURL(_ address: String) -> URL? { URL(string:address) }
     var responses: [Response] = []
     var requested: [PricoveryClip] = []
     func excluded(_ url: URL) -> Bool { false }
@@ -132,6 +136,18 @@ enum Diagnostics { static func note(_ name: String, _ value: Int) {} }
     model.responses = [.init(error:"No compatible stream."),.init(candidates:[b])]
     let alternate = await model.playYouTube(short,owner:owner,profile:model.profileID,isCurrent:{ true }) { $0 == b }
     precondition(alternate && model.requested.count == 2)
+    model.requested = []
+    model.responses = [.init(error:"No compatible stream.",videoOnlyStreams:[a.absoluteString]),.init(candidates:[b])]
+    attempted = []
+    let audioPreferred = await model.playYouTube(short,owner:owner,profile:model.profileID,isCurrent:{ true }) { url in
+        attempted.append(url)
+        return true
+    }
+    precondition(audioPreferred && attempted == [b])
+    model.requested = []
+    model.responses = [.init(error:"No compatible stream.",videoOnlyStreams:[a.absoluteString]),.init(error:"No compatible stream.")]
+    let silentFallback = await model.playYouTube(short,owner:owner,profile:model.profileID,isCurrent:{ true }) { $0 == a }
+    precondition(silentFallback && model.requested.count == 2)
     model.requested = []
     model.responses = [.init(candidates:[a]),.init(candidates:[b])]
     var current = true
