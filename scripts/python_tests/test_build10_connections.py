@@ -93,7 +93,7 @@ class Connections(unittest.TestCase):
         self.includes(swift, "prefs.set(bytes,forKey:sourceKey)", "result.continuation?.clearPrivateMediaEvidence()")
         self.includes(swift,"let method = Method(media:value.media,previewMode:value.previewMode,continuation:value.continuation)", "site.hidden = value.hidden")
         self.includes(browser, "publishMethod:false", "findStreams(.playing,entry:entry,draft:rules,session:teachWithSession)")
-        self.includes(browser, "SitePrivacy.save(rules,storageTarget,profileID)", "profileID == feedModel.profileID")
+        self.includes(browser, "SitePrivacy.writeLesson([clean],profile:profileID", "SitePrivacy.save(rules,clean,profileID)", "profileID == feedModel.profileID")
 
     def test_S4_teaching(self):
         confirm = section("private func confirmPick()", "var body: some View")
@@ -167,7 +167,7 @@ class Connections(unittest.TestCase):
         self.includes(preflight, "player.currentItem?.status == .readyToPlay", "item.allowsPlayback(actual)", "batch.image != nil")
         self.includes(install, "canInstallReviewed(batch,owner:owner)", "clip.accountSource == origin", "batch.replace && !matched", "item.galleryID = current.id",
                       "return first == second",
-                      "players[item.id] = player", "stableIDs.remove(", "pending.removeAll", "jump(item.id)", "batch.ignored")
+                      "players[item.id] = player", "releaseTeachingReservations(", "pending.removeAll", "jump(item.id)", "batch.ignored")
         start = section("func startBrowserFeed(", "func setEnabled(")
         self.assertLess(start.index("installReviewed("), start.index("await self.scanSavedFeed"))
         self.assertLess(start.index("publish(request.reviewed.rows)"),start.index("await scanner.begin"))
@@ -228,9 +228,9 @@ class Connections(unittest.TestCase):
         self.assertFalse('Toggle("Prefer vertical' in swift)
 
     def test_N2_controls(self):
-        self.includes(tapes, 'Button("Sources",systemImage:"slider.horizontal.3")', 'Button("Search tags",systemImage:"magnifyingglass"', 'Button("Add source",systemImage:"plus.circle")', 'panel = .add',
+        self.includes(tapes, 'Button("Profiles", systemImage: "person.2")', 'Button("Source controls",systemImage:"slider.horizontal.3")', 'panel = .profiles',
                       'bookmarkAction(clip)', 'more(clip)', 'model.block(clip,domain:false)', 'model.feedback(clip', 'showFullScreen(true)')
-        self.includes(tapes,'Menu("Correct this media"', 'Button("Queue"', 'Download media', 'ellipsis')
+        self.includes(tapes,'Menu("Correct media"', 'Button("Queue"', 'Download media', 'ellipsis')
 
     def test_N3_preview_only(self):
         self.assertEqual(explore.count("GridItem("),2)
@@ -278,5 +278,5 @@ class Connections(unittest.TestCase):
     def test_L4_upgrade(self):
         self.includes(swift, "var enabled: Bool? = nil", "enabled ?? true", "pricovery.profiles.v1", "Self.fingerprint(clip.id)")
         self.includes(settings,"settingsRow(title:\"Console\"")
-        self.assertIn('"APP_BUILD": "26"',(root/"Palladium.xcodeproj/project.xcproj").read_text())
-        self.assertIn("APP_BUILD = 26;",(root/"Xcode26/project.pbxproj").read_text())
+        self.assertIn('"APP_BUILD": "27"',(root/"Palladium.xcodeproj/project.xcproj").read_text())
+        self.assertIn("APP_BUILD = 27;",(root/"Xcode26/project.pbxproj").read_text())

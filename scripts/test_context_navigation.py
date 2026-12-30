@@ -15,10 +15,10 @@ def extract(start):
     return s[n:i]
 checks={
     'Explore opens the canonical Tapes model':'play(clip.id)' in extract('private struct PricoveryExplore') and 'feed.jump(selected)' in extract('private func openExploreTapes') and 'PricoveryFeedModel(' not in extract('private func openExploreTapes'),
-    'actual liked grid routes full collection through Tapes':'if section == "Liked" { onPlayLiked(entries,entry.id) }' in s and 'onPlayLiked:openLikedTapes' in s,
+    'actual liked grid routes full collection through Tapes':'onPlayLiked(entries,entry.id)' in s and 'onPlayLiked:openLikedTapes' in s,
     'only Library creates the separate playback context':'.init(origin:.library, owner:feed.profileID' in s and 'PricoveryFeedModel(replayProfile:feed.activeProfile)' in extract('private func openLikedTapes') and 'case library, explore' not in s,
     'Explore query/anchor retained and tail loads earlier':'scrollPosition(id:$model.exploreAnchor,anchor:.top)' in s and 'remaining <= FeedRefillWindow.exploreThreshold' in extract('func requestExploreRefill') and 'autoRefresh.offer(' in extract('func requestExploreRefill'),
-    'profile change and explicit tab departure close context':'if tab != .discover { closeTapeContext() }' in s and '.onChange(of:feed.profileID) { _,_ in' in s and 'libraryBackSnapshot = nil\n                closeTapeContext()' in s,
+    'profile change and explicit tab departure close context':'if tab != .discover { closeTapeContext() }' in s and '.onChange(of:feed.profileID) { _,_ in' in s and 'normalTapesReturnTab = .downloads\n                closeTapeContext()' in s,
     'new independent player avoids persisted profile bootstrap':'init(replayProfile: PricoveryProfile? = nil)' in s and 'replaying = true\n            loadExclusions()' in s and 'guard !replaying else { return }' in extract('private func saveProfiles()'),
     'no default warm cache/route learned state mutations':'guard !replaying else { return }' in extract('private func saveWarmCache(') and 'guard !replaying else { return }' in extract('private func reward('),
     'no automatic refills or accidental context sync/persist':'!replaying && (prefs.object(forKey:"pricovery.continuous")' in s and 'guard !contextual else { return }' in extract('private func syncLibrary()'),
@@ -26,11 +26,11 @@ checks={
     'full collection retained across failed media':'if !replaying, !dragLock, selectedByUser != id' in s,
     'full collection retained beyond 48':'if !replaying && index > 48' in s,
     'back before horizontal gallery change, scrub protected':'if endEdge(value,frame:frame) { return }' in s and 'model.selectChild(value.translation.width' in s and 'scrubbing:model.scrubbingID != nil' in s,
-    'context header and no training mutation controls':'contextHeader(contextOrigin)' in s and 'if contextual { contextMore(clip) } else { more(clip) }' in s and 'if !contextual { action("hand.thumbsdown","Not interested")' in s and 'guard contextual else { interest(clip,positive:true,toggle:toggle); return }' in extract('private func like(') and 'guard model.selected == clip.id, !contextual' in extract('private func interest(') and 'showFeedbackLesson(lesson,clip:clip,excludeClip:!positive)' in extract('private func interest(') and 'Link(destination:' not in extract('private func contextMore('),
+    'context header and no training mutation controls':'contextHeader(contextOrigin)' in s and 'if contextual { contextMore(clip) } else { more(clip) }' in s and 'if !contextual { feedbackAction(clip,positive:false,liked:false)' in s and 'guard contextual else { interest(clip,positive:true,toggle:toggle); return }' in extract('private func like(') and 'guard model.selected == clip.id, !contextual' in extract('private func interest(') and 'lesson.hasVerifiedControl' in extract('private func interest(') and 'Link(destination:' not in extract('private func contextMore('),
     'existing Library controls and titles preserved with bottom picker':'Picker("Collection",selection:$section)' in s and '.safeAreaInset(edge:.bottom,spacing:0)' in s and '["Bookmarks","Liked","History","Playlists"]' in s and '.navigationTitle("Library")' in t and '.topBarLeading' in t,
     'two-column saved grid remains row recycled':'let j = i * 2' in s and 'savedTile(items[j+1])' in s,
     'explicit store changes only current owner':'guard owner == entry.owner else { return false }' in extract('fileprivate func setSavedLike(') if 'fileprivate func setSavedLike(' in s else False,
-    'old explicit bookmark replay, download folder and playlist retained':'else { replay = entry }' in s and 'PricoveryReplay(entry:item)' in s and 'SavedDownloadsFolderView' in t and '.onMove { from,to in store.move' in s,
+    'saved collections use scoped replay, download folder and playlist retained':'onPlayLiked(entries,entry.id)' in s and 'startLikedContext(' in s and 'SavedDownloadsFolderView' in t and '.onMove { from,to in store.move' in s,
 }
 for name,passed in checks.items():print(('PASS' if passed else 'FAIL'), name)
 print('source',sum(checks.values()),'/',len(checks))

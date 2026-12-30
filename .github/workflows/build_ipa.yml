@@ -14,7 +14,7 @@ on:
       - "scripts/**"
       - "Xcode26/**"
   push:
-    branches: [main, discover, work/pricovery-r5]
+    branches: [main, discover, work/pricovery-r5, work/pricovery-r6]
     tags: ["*"]
     paths:
       - ".github/workflows/build_ipa.yml"
@@ -47,6 +47,14 @@ jobs:
         python3 scripts/test_context_navigation.py
         python3 scripts/test_interest_control.py
         python3 scripts/test_shadow_slot.py
+        python3 scripts/test_b27_metadata.py Palladium/Views/ContentView.swift
+        python3 scripts/test_b27_publication.py Palladium/Views/ContentView.swift
+        python3 scripts/test_b27_fresh_proof.py
+        python3 scripts/test_source_mutation.py
+        python3 scripts/test_refill_receipts.py Palladium/Views/ContentView.swift
+        python3 scripts/test_related_movements.py Palladium/Views/ContentView.swift
+        python3 scripts/test_related_queue.py
+        python3 scripts/test_scoped_pair_method.py
     - name: Exercise playback with local media on iOS Simulator
       run: python3 scripts/feed_test/run.py
 

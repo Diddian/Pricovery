@@ -192,6 +192,30 @@ check(UserDefaults.standard.object(forKey:journalKey)==nil,"journal clears only 
 check(SitePrivacy.storeFields(oldFields,page:one,profile:p) && SitePrivacy.lessonVerification(one,profile:p)==nil,
       "manual label edit invalidates obsolete proof")
 
+
+// Source authority is part of the proof revision; unrelated listing settings are not.
+let registryKey="pricovery.profiles.v1"
+let savedRegistry=UserDefaults.standard.object(forKey:registryKey)
+func fixtureRegistry(_ oneSession:Bool,_ oneEnabled:Bool,_ twoSession:Bool) {
+    let registry:[String:Any]=["id":p.uuidString,"sources":[
+        ["url":one.absoluteString,"useSession":oneSession,"enabled":oneEnabled],
+        ["url":two.absoluteString,"useSession":twoSession,"enabled":true]]]
+    UserDefaults.standard.set(try! JSONSerialization.data(withJSONObject:[registry]),forKey:registryKey)
+}
+fixtureRegistry(false,true,false)
+private let oneProof=SitePrivacy.lessonRevision(one,profile:p)
+private let twoProof=SitePrivacy.lessonRevision(two,profile:p)
+fixtureRegistry(true,true,false)
+check(SitePrivacy.lessonRevision(one,profile:p) != oneProof,"session authority invalidates exact source proof")
+check(SitePrivacy.lessonRevision(two,profile:p) == twoProof,"other listing same host still valid")
+private let newOne=SitePrivacy.lessonRevision(one,profile:p)
+fixtureRegistry(true,true,true)
+check(SitePrivacy.lessonRevision(one,profile:p)==newOne,"unrelated session authority change does not invalidate source")
+fixtureRegistry(true,false,true)
+check(SitePrivacy.lessonRevision(one,profile:p) != newOne,"pausing source invalidates exact proof")
+if let savedRegistry { UserDefaults.standard.set(savedRegistry,forKey:registryKey) }
+else { UserDefaults.standard.removeObject(forKey:registryKey) }
+
 CLEAR
 cleanup()
 if failures > 0 { exit(1) }

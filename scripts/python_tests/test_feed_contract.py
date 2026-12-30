@@ -41,7 +41,7 @@ class FeedContract(unittest.TestCase):
         self.assertIn("queueTailRefill(tailID,owners:owners)", model)
         self.assertIn("refills[$0] == nil && !restarts.contains($0)", model)
         self.assertIn("Set(owners).subtracting(pending)", source)
-        self.assertIn("guard !tails.contains(tailID)", source)
+        self.assertIn("guard !idle.isEmpty else { return false }", source)
         self.assertIn("guard enabled, automatic, !loading", model)
 
     def test_tail_fallback_appends_through_the_retained_source(self):
@@ -64,12 +64,12 @@ class FeedContract(unittest.TestCase):
         self.assertIn('if positive { like(clip) } else { interest(clip,positive:false) }', view)
         self.assertIn("guard contextual else { interest(clip,positive:true,toggle:toggle); return }", view)
         self.assertIn("model.feedback(clip,delta:positive ? 3 : -3,toggle:positive && toggle)", view)
-        self.assertIn("lesson.taughtSelector == nil", view)
+        self.assertIn("lesson.hasVerifiedControl", view)
         self.assertIn('"Identify Interested control"', view)
         self.assertIn("showFeedbackLesson(visit,clip:clip)", view)
 
     def test_website_like_reuses_the_live_page_or_exact_post(self):
-        self.assertIn("else if let lesson, validInterestOwner(lesson) { model.sendWebsiteLike(clip,visit:lesson) }", source)
+        self.assertIn("else if let lesson, lesson.hasVerifiedControl, validInterestOwner(lesson) { model.sendWebsiteLike(clip,visit:lesson) }", source)
         self.assertIn("verifiedOriginal(clip,owner:owner)", model)
         self.assertIn("PricoveryWebsiteControl.loadAndLike(visit,signedIn:signedIn", model)
         self.assertIn("private var websiteLikeWork: Task<Void,Never>?", model)
@@ -194,7 +194,7 @@ class FeedContract(unittest.TestCase):
         self.assertIn("exploreSearchOpen = false",model)
 
     def test_teaching_has_a_card_and_queue_entry_point(self):
-        for phrase in ('Menu("Correct this media"', 'Button("This is an ad"', 'Button("This is a thumbnail"',
+        for phrase in ('Menu("Correct media"', 'Button("This is an ad"', 'Button("This is a thumbnail"',
                        'Button("Teach full links"', 'Button("Teach an ad layer"', 'model.teach(clip,as:.thumbnail)', 'model.teach(clip,as:.ad)'):
             self.assertIn(phrase,source.split('private func more(_ clip:')[1].split('private func descriptionContent(')[0])
         menu=source.split('private func more(_ clip:')[1].split('private func descriptionContent(')[0]
