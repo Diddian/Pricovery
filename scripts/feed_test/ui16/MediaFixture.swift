@@ -5,7 +5,7 @@
     @State private var started = false
     let local: String
     var body: some View {
-        PricoveryFeedView(engineBusy:false,onDownload:{ url,image in
+        PricoveryFeedView(engineBusy:false,onDownload:{ url,image,_,_ in
             downloaded = (image ? "Photo " : "Video ") + (URL(string:url)?.lastPathComponent ?? "")
         },model:model,onSearch:{},onBack:{})
         .environmentObject(ledger)
@@ -17,6 +17,9 @@
                 VStack(spacing:2) {
                     Text(state).accessibilityIdentifier("media.state")
                     Text(downloaded).accessibilityIdentifier("media.download")
+                    Text(current.map { ledger.isLiked($0,profile:model.profileID) ? "Liked" : "Not liked" } ?? "No selection")
+                        .accessibilityIdentifier("media.like")
+                    Text(current?.id ?? "None").accessibilityIdentifier("media.identity")
                 }.font(.caption2).foregroundStyle(.white).padding(2).background(.black.opacity(0.7)).padding(.top,58).allowsHitTesting(false)
             }
         }

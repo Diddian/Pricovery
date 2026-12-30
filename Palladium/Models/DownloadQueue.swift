@@ -1,4 +1,5 @@
 import Foundation
+import CryptoKit
 
 struct BatchQualitySelection: Codable, Equatable, Sendable {
     enum Kind: String, Codable, Sendable {
@@ -64,6 +65,92 @@ struct BatchQualitySelection: Codable, Equatable, Sendable {
     }
 }
 
+struct TapesDownloadIdentity: Codable, Equatable, Sendable {
+    let profileID: UUID
+    let sourceKey: String
+    let postKey: String
+    let child: Int?
+    let kind: String
+}
+struct DownloadFileEvidence: Codable, Equatable, Sendable {
+    let relativePath: String
+    let byteCount: Int64
+    let sha256: String
+    nonisolated static func capture(_ file: URL, root: URL) -> Self? {
+        let base = root.resolvingSymlinksInPath().standardizedFileURL.path
+        let actual = file.resolvingSymlinksInPath().standardizedFileURL
+        guard actual.path.hasPrefix(base + "/"), let values = try? actual.resourceValues(forKeys:[.isRegularFileKey,.fileSizeKey]),
+              values.isRegularFile == true, let count=values.fileSize, count>0,
+              let handle=try? FileHandle(forReadingFrom:actual) else { return nil }
+        defer { try? handle.close() }
+        var digest=SHA256(); var size:Int64=0
+        do { while let bytes=try handle.read(upToCount:1_048_576), !bytes.isEmpty { digest.update(data:bytes); size += Int64(bytes.count) } }
+        catch { return nil }
+        guard size == Int64(count) else { return nil }
+        return Self(relativePath:String(actual.path.dropFirst(base.count+1)),byteCount:size,sha256:Data(digest.finalize()).base64EncodedString())
+    }
+    nonisolated func verifiedURL(root: URL) -> URL? {
+        let file=root.appendingPathComponent(relativePath)
+        return Self.capture(file,root:root)==self ? file : nil
+    }
+}
+struct DownloadPreparedExport: Codable, Equatable, Sendable {
+    let files: [DownloadFileEvidence]
+    let primaryIndex: Int?
+    let title: String?
+    let partial: Bool
+    var sourceHost:String? = nil
+}
+struct DownloadDestinationReceipt: Codable, Equatable, Sendable {
+    enum Destination:String,Codable,Sendable { case applicationFolder, photos, shared }
+    let itemID:UUID
+    let destination:Destination
+    let files:[DownloadFileEvidence]
+    let count:Int
+    let rootKey:String?
+    let completedAt:Date
+}
+enum QueuedFileExporter {
+    nonisolated static func copyVerified(files:[URL],prepared:[DownloadFileEvidence],sourceRoot:URL,destinationRoot:URL,directory:URL,name:String,folder:Bool) throws -> [DownloadFileEvidence] {
+        let fm=FileManager.default
+        let base=destinationRoot.resolvingSymlinksInPath().standardizedFileURL.path
+        let resolved=directory.resolvingSymlinksInPath().standardizedFileURL.path
+        guard resolved==base || resolved.hasPrefix(base+"/"),!name.isEmpty,
+              URL(fileURLWithPath:name).lastPathComponent==name,name != ".",name != "..",
+              !files.isEmpty,folder || files.count==1,
+              files.compactMap({DownloadFileEvidence.capture($0,root:sourceRoot)})==prepared else {
+            throw CocoaError(.fileReadCorruptFile)
+        }
+        let target=directory.appendingPathComponent(name,isDirectory:folder)
+        func snapshot(_ path:URL) -> [DownloadFileEvidence]? {
+            let entries:[URL]
+            if folder { guard let rows=try? fm.contentsOfDirectory(at:path,includingPropertiesForKeys:nil,options:[.skipsHiddenFiles]) else {return nil};entries=rows }
+            else {entries=[path]}
+            let receipts=entries.compactMap {DownloadFileEvidence.capture($0,root:destinationRoot)}
+            return receipts.count==entries.count ? receipts.sorted{$0.relativePath<$1.relativePath}:nil
+        }
+        func matches(_ receipts:[DownloadFileEvidence]?) -> Bool {
+            guard let receipts,receipts.count==prepared.count else {return false}
+            return receipts.map{$0.sha256+":"+String($0.byteCount)}.sorted()==prepared.map{$0.sha256+":"+String($0.byteCount)}.sorted()
+        }
+        if !fm.fileExists(atPath:target.path) {
+            let staging=directory.appendingPathComponent(".palladium-stage-"+UUID().uuidString,isDirectory:folder)
+            defer {try? fm.removeItem(at:staging)}
+            if folder {
+                try fm.createDirectory(at:staging,withIntermediateDirectories:false)
+                for (index,source) in files.enumerated() {
+                    let direct=staging.appendingPathComponent(source.lastPathComponent)
+                    let dest=fm.fileExists(atPath:direct.path) ? staging.appendingPathComponent(String(index)+"-"+source.lastPathComponent) : direct
+                    try fm.copyItem(at:source,to:dest)
+                }
+            } else {try fm.copyItem(at:files[0],to:staging)}
+            guard matches(snapshot(staging)) else {throw CocoaError(.fileReadCorruptFile)}
+            try fm.moveItem(at:staging,to:target)
+        }
+        guard let receipts=snapshot(target),matches(receipts) else {throw CocoaError(.fileWriteUnknown)}
+        return receipts
+    }
+}
 struct QueuedDownloadConfiguration: Codable, Equatable {
     let presetRawValue: String
     let presetArgumentsJSON: String
@@ -84,6 +171,7 @@ struct QueuedDownloadConfiguration: Codable, Equatable {
     var embedSubtitles: Bool?
     var tapesDirectImage: Bool? = nil
     var tapesMedia: Bool? = nil
+    var tapesIdentity: TapesDownloadIdentity? = nil
 
     init(
         presetRawValue: String,
@@ -160,22 +248,27 @@ enum DownloadQueueItemStatus: String, Codable, Equatable {
 
 struct DownloadQueueItem: Codable, Identifiable, Equatable {
     let id: UUID
-    let url: String
+    var url: String
     var configuration: QueuedDownloadConfiguration
     let createdAt: Date
     var status: DownloadQueueItemStatus
     var title: String?
     var errorMessage: String?
     var completedAt: Date?
+    var preparedExport: DownloadPreparedExport? = nil
+    var destinationReceipt: DownloadDestinationReceipt? = nil
+    var exportInFlight: DownloadDestinationReceipt.Destination? = nil
 }
 
 struct DownloadQueue: Codable, Equatable {
     private(set) var items: [DownloadQueueItem]
     private(set) var isActive: Bool
+    private(set) var destinationReceipts: [DownloadDestinationReceipt]? = nil
 
-    init(items: [DownloadQueueItem] = [], isActive: Bool = false) {
+    init(items: [DownloadQueueItem] = [], isActive: Bool = false, destinationReceipts: [DownloadDestinationReceipt]? = nil) {
         self.items = items
         self.isActive = isActive
+        self.destinationReceipts = destinationReceipts
     }
 
     var outstandingCount: Int {
@@ -272,10 +365,21 @@ struct DownloadQueue: Codable, Equatable {
         items[index].completedAt = nil
     }
 
-    mutating func markAwaitingAction(_ id: UUID, title: String? = nil) {
+    mutating func markAwaitingAction(_ id: UUID, title: String? = nil, prepared: DownloadPreparedExport? = nil) {
         guard let index = index(of: id), items[index].status == .running else { return }
         items[index].status = .awaitingAction
         items[index].title = title
+        items[index].preparedExport = prepared
+    }
+
+    mutating func beginExport(_ id:UUID,destination:DownloadDestinationReceipt.Destination) {
+        guard let i=index(of:id),items[i].status == .awaitingAction else { return };items[i].exportInFlight=destination
+    }
+    mutating func clearExportAttempt(_ id:UUID) {
+        guard let i=index(of:id),items[i].status == .awaitingAction else {return};items[i].exportInFlight=nil
+    }
+    mutating func recordDestination(_ receipt:DownloadDestinationReceipt) {
+        guard let i=index(of:receipt.itemID),items[i].status == .awaitingAction else { return };items[i].destinationReceipt=receipt;items[i].exportInFlight=nil
     }
 
     mutating func markCompleted(
@@ -289,6 +393,10 @@ struct DownloadQueue: Codable, Equatable {
         items[index].title = title ?? items[index].title
         items[index].errorMessage = nil
         items[index].completedAt = now
+        if let receipt=items[index].destinationReceipt {
+            var history=destinationReceipts ?? [];history.removeAll { $0.itemID==receipt.itemID };history.append(receipt)
+            destinationReceipts=Array(history.suffix(100))
+        }
         stopIfFinished()
     }
 
@@ -314,7 +422,7 @@ struct DownloadQueue: Codable, Equatable {
     @discardableResult
     mutating func restart(_ id: UUID) -> DownloadQueueItem? {
         guard let index = index(of: id),
-              currentItem == nil,
+              currentItem == nil, !items[index].url.isEmpty, items[index].preparedExport == nil,
               items[index].status == .failed || items[index].status == .cancelled else {
             return nil
         }
@@ -372,7 +480,9 @@ struct DownloadQueue: Codable, Equatable {
             switch item.status {
             case .succeeded, .partial:
                 return nil
-            case .running, .awaitingAction:
+            case .awaitingAction:
+                return item
+            case .running:
                 var restored = item
                 restored.status = .pending
                 restored.title = nil
@@ -383,13 +493,21 @@ struct DownloadQueue: Codable, Equatable {
                 return item
             }
         }
-        return DownloadQueue(items: restoredItems, isActive: false)
+        return DownloadQueue(items: restoredItems, isActive: false,destinationReceipts:destinationReceipts)
     }
 
     func persistableState() -> DownloadQueue {
         DownloadQueue(
-            items: items.filter { $0.status != .succeeded && $0.status != .partial },
-            isActive: false
+            items: items.filter { $0.status != .succeeded && $0.status != .partial }.map { item in
+                guard item.configuration.tapesMedia==true, URLComponents(string:item.url)?.query != nil else { return item }
+                var safe=item;safe.url=""
+                if safe.status == .running || safe.status == .pending {
+                    safe.status = .failed
+                    safe.errorMessage="Private media address expired after restart. Open the exact post and download it again."
+                }
+                return safe
+            },
+            isActive: false,destinationReceipts:destinationReceipts
         )
     }
 
@@ -418,7 +536,7 @@ enum DownloadQueuePersistence {
     @discardableResult
     static func save(_ queue: DownloadQueue, to defaults: UserDefaults = .standard) -> Bool {
         let state = queue.persistableState()
-        guard !state.items.isEmpty else {
+        guard !state.items.isEmpty || state.destinationReceipts?.isEmpty == false else {
             defaults.removeObject(forKey:defaultsKey)
             return defaults.object(forKey:defaultsKey) == nil
         }

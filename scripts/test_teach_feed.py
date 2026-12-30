@@ -6,7 +6,7 @@ start=source.split('func startBrowserFeed(_ request:',1)[1].split('func acceptFe
 refresh=source.split('func refresh(busy: Bool',1)[1].split('private static let feedIDKeys',1)[0]
 checks={
  'Teach hands off active source': 'demonstrationKeys:demonstration' in approve and 'demonstration:request.demonstrationKeys' in start and 'updated[i].sources[j].enabled = true' in source,
- 'no demonstration import': 'request.demonstrationKeys == nil || request.reviewed.testedRules != nil' in start and 'batch.testedRules == nil { keys.formUnion(PricoveryTeachingIdentity.keys(batch.focus)) }' in approve,
+ 'no demonstration import': 'request.reviewed.testedRules != nil ?' in start and 'request.publishedFocusID.map' in start and 'request.demonstrationKeys == nil && installReviewed' in start and 'batch.testedRules == nil { keys.formUnion(PricoveryTeachingIdentity.keys(batch.focus)) }' in approve,
  'persist source-local hash union': 'var demonstrationKeys: Set<String>? = nil' in source and '(old.demonstrationKeys ?? []).union(demonstration)' in source,
  'scanner and central admission exclusion': ('scanner.demonstrationKeys = activeProfile.sources' in source or ('let learned = activeProfile.sources.first(where:{ $0.url == url.absoluteString })' in source and 'scanner.demonstrationKeys = learned?.demonstrationKeys' in source)) and 'demonstrated($0)' in source and 'PricoveryTeachingIdentity.excludes(candidate,keys)' in source,
  'same learned semantic movement and manual scroll': 'mode == .manual || total > previous' in source and 'await Self.advanceAction(web,plan:step)' in source,

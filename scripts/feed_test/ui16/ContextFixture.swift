@@ -3,6 +3,11 @@
     @StateObject private var feed=PricoveryFeedModel()
     @StateObject private var bookmarks=PricoveryBookmarks()
     @State private var tapeContext:PricoveryTapeContext?
+    @State private var explorePosition:PricoveryExplorePosition?
+    @State private var libraryPosition=PricoveryLibraryPosition()
+    @State private var normalTapesReturnTab:AppTab = .downloads
+    @Environment(\.scenePhase) private var scenePhase
+    private let isRunning=false,isPackageRunning=false
     @State private var libraryBackSnapshot:UIImage?
     @State private var selectedTab=AppTab.downloads
     @State private var started=false
@@ -11,14 +16,14 @@
         TabView(selection:tapeTabSelection) {
             Group {
                 if let context=tapeContext {
-                    PricoveryFeedView(engineBusy:false,onDownload:{_,_ in},model:context.model,onSearch:{},contextOrigin:context.origin,onBack:returnFromTapes,backSnapshot:context.returnSnapshot)
+                    PricoveryFeedView(engineBusy:false,onDownload:{_,_,_,_ in},model:context.model,onSearch:{},contextOrigin:context.origin,onBack:returnFromTapes,backSnapshot:context.returnSnapshot,feedbackModel:feed)
                         .id(context.id)
                 } else {
-                    PricoveryFeedView(engineBusy:false,onDownload:{_,_ in},model:feed,onSearch:{ selectedTab = .explore },onBack:returnFromTapes,backSnapshot:libraryBackSnapshot)
+                    PricoveryFeedView(engineBusy:false,onDownload:{_,_,_,_ in},model:feed,onSearch:{ selectedTab = .explore },onBack:returnFromTapes,backSnapshot:libraryBackSnapshot)
                 }
             }.tabItem{Label("Tapes",systemImage:"play.rectangle")}.tag(AppTab.discover)
-            PricoveryExplore(model:feed,play:openExploreTapes).tabItem{Label("Explore",systemImage:"square.grid.2x2")}.tag(AppTab.explore)
-            NavigationStack { PricoveryBookmarkList(onPlayLiked:openLikedTapes).navigationTitle("Library") }
+            PricoveryExplore(model:feed,position:$explorePosition,engineBusy:false,play:openExploreTapes).tabItem{Label("Explore",systemImage:"square.grid.2x2")}.tag(AppTab.explore)
+            NavigationStack { PricoveryBookmarkList(onPlayLiked:openLikedTapes,position:$libraryPosition).navigationTitle("Library") }
                 .tabItem{Label("Library",systemImage:"rectangle.stack")}.tag(AppTab.downloads)
         }
         .environmentObject(feed).environmentObject(bookmarks)

@@ -27,7 +27,7 @@
     var body: some View {
         Group {
             if (mode == "correction" || mode == "classified"), survey != nil {
-                PricoveryFeedView(engineBusy:false,onDownload:{_,_ in},model:model,onSearch:{},onBack:{})
+                PricoveryFeedView(engineBusy:false,onDownload:{_,_,_,_ in},model:model,onSearch:{},onBack:{})
                     .environmentObject(ledger)
                     .overlay(alignment:.topTrailing) {
                         if detachedRefresh {

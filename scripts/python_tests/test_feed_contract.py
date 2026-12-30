@@ -57,12 +57,12 @@ class FeedContract(unittest.TestCase):
     def test_double_tap_and_like_button_use_shared_website_teaching(self):
         view = source.split("private struct PricoveryFeedView:", 1)[1]
         gesture = view.split("private func media(", 1)[1].split("private func ", 1)[0]
-        self.assertIn("case .first: like(clip,toggle:false)", gesture)
-        self.assertIn("like:{ like(clip,toggle:false) }", gesture)
+        self.assertIn("case .first(let value): like(clip,toggle:false,origin:value.location)", gesture)
+        self.assertIn("like:{ point in like(clip,toggle:false,origin:point) }", gesture)
         self.assertIn('feedbackAction(clip,positive:true,liked:liked)', view)
         self.assertIn('Image(systemName:positive ? (liked ? "heart.fill" : "heart") : "hand.thumbsdown")', view)
         self.assertIn('if positive { like(clip) } else { interest(clip,positive:false) }', view)
-        self.assertIn("guard contextual else { interest(clip,positive:true,toggle:toggle); return }", view)
+        self.assertIn("saved = interest(clip,positive:true,toggle:toggle)", view)
         self.assertIn("model.feedback(clip,delta:positive ? 3 : -3,toggle:positive && toggle)", view)
         self.assertIn("lesson.hasVerifiedControl", view)
         self.assertIn('"Identify Interested control"', view)
@@ -120,8 +120,8 @@ class FeedContract(unittest.TestCase):
         self.assertNotIn("onDownload(", bookmark)
         self.assertIn("downloadMedia(clip)", download)
         action = source.split("private func downloadMedia(",1)[1].split("private func ",1)[0]
-        self.assertIn("model.authorizedDownloadURL(clip)", action)
-        self.assertIn("onDownload(url.absoluteString, clip.isImage)", action)
+        self.assertIn("model.authorizedDownloadURL(captured,authority:authority)", action)
+        self.assertIn("onDownload(url.absoluteString,captured.image,captured.identity", action)
         self.assertNotIn("onDownload(clip.sourceURL)", source)
         storage = source.split("final class PricoveryBookmarks:")[1].split("struct PricoveryBookmarkList")[0]
         self.assertIn(".completeFileProtection", storage)
@@ -132,7 +132,7 @@ class FeedContract(unittest.TestCase):
     def test_library_displays_both_collections(self):
         file = Path(__file__).resolve().parents[2] / "Palladium/Views/Tabs/SavedDownloadsTabView.swift"
         tab = file.read_text()
-        self.assertIn("PricoveryBookmarkList(onPlayLiked:onPlayLiked)", tab)
+        self.assertIn("PricoveryBookmarkList(onPlayLiked:onPlayLiked,position:$position)", tab)
         self.assertIn("SavedDownloadScanner.topLevelItems", tab)
         self.assertIn("PricoveryReplay(entry:item)", source)
         self.assertIn("guard !replaying else { return }", model)
@@ -157,7 +157,7 @@ class FeedContract(unittest.TestCase):
         self.assertIn("var pages: [PricoveryClip] { clips + pending }",source)
         self.assertIn("ForEach(model.pages) { clip in",source)
         self.assertIn("model.jump(item.id)",source)
-        self.assertIn("play(clip.id)",source)
+        self.assertIn("play(clip.id,results)",source)
         self.assertIn(".id(feed.profileID)",source)
         self.assertIn("items.first(where:", source)
         self.assertIn("entry.owner", source)
@@ -170,17 +170,17 @@ class FeedContract(unittest.TestCase):
         self.assertIn("tap.require(toFail:doubleTap)", surface)
         self.assertIn("doubleTap.numberOfTapsRequired = 2", surface)
         double_tap = surface.split("private func doubleTapped(", 1)[1].split("override func", 1)[0]
-        self.assertIn("likeAction?()", double_tap)
+        self.assertIn("likeAction?(gesture.location(in:self))", double_tap)
         self.assertNotIn("tapAction?()", double_tap)
         media = source.split("private func media(_ clip:", 1)[1].split("private var feedHeader", 1)[0]
-        self.assertIn("TapGesture(count:2).exclusively(before:TapGesture())", media)
+        self.assertIn('SpatialTapGesture(count:2,coordinateSpace:.named("tapeActionSpace")).exclusively(before:TapGesture())', media)
         self.assertNotIn("if landscape && !clean", media)
 
     def test_explore_shows_only_media_in_the_grid(self):
         explore = source.split('private struct PricoveryExplore: View {')[1].split('private struct PricoveryInterestVisit:')[0]
         tile = explore.split('private func tile(')[1].split('    var body: some View')[0]
         self.assertIn("PricoveryArtwork(", tile)
-        self.assertIn("play(clip.id)", tile)
+        self.assertIn("play(clip.id,results)", tile)
         self.assertIn(".accessibilityLabel(", tile)
         for label in ("Text(", "Label(", "VStack(", "Capsule("):
             self.assertNotIn(label, tile.split(".accessibilityLabel(")[0])
@@ -234,7 +234,7 @@ class FeedContract(unittest.TestCase):
         self.assertIn('private var likedIDs:', source)
         self.assertNotIn('return collections.history.contains',source)
         self.assertIn('self.generation == token',model.split("private func newScanner")[1].split("func retryListing")[0])
-        self.assertIn('guard await Self.acquirePython()',model.split("for route in routes {")[1].split("if route ==")[0])
+        self.assertIn('guard await acquireFeedPython()',model.split("for route in routes {")[1].split("if route ==")[0])
         self.assertNotIn('pools[winner]?.removeFirst()',model)
 
     def test_photo_recheck_and_authorization_together(self):

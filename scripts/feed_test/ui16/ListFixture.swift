@@ -1,5 +1,6 @@
 // Appended to the existing one-file disposable UI16 fixture after production source.
 @MainActor private struct ListFixture: View {
+    @State private var libraryPosition=PricoveryLibraryPosition()
     enum Section: Hashable { case profiles, history, sources }
     let local: String
     @StateObject private var model = PricoveryFeedModel()
@@ -38,7 +39,7 @@
             Text(state).font(.caption2).lineLimit(2).accessibilityIdentifier("lists.state")
             TabView(selection:$section) {
                 PricoveryProfileSheet(model:model).tabItem { Label("Fixture Profiles",systemImage:"person.crop.circle") }.tag(Section.profiles)
-                NavigationStack { PricoveryBookmarkList(onPlayLiked:{_,_ in}).navigationTitle("Fixture History") }
+                NavigationStack { PricoveryBookmarkList(onPlayLiked:{_,_ in},position:$libraryPosition).navigationTitle("Fixture History") }
                     .tabItem { Label("Fixture History",systemImage:"clock") }.tag(Section.history)
                 DiscoverOptions(model:model,panel:.order,reload:$reload,browse:$browse,shortURL:$shortURL)
                     .tabItem { Label("Fixture Sources",systemImage:"globe") }.tag(Section.sources)

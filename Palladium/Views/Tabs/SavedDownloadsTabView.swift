@@ -13,6 +13,8 @@ struct SavedDownloadsTabView: View {
     var selectedProfile: UUID? = nil
     var onSelectProfile: (UUID) -> Void = { _ in }
     let onPlayLiked: ([PricoveryBookmarks.Entry], String) -> Void
+    @Binding var position:PricoveryLibraryPosition
+    @Binding var requestedReceipt:DownloadDestinationReceipt?
 
     @EnvironmentObject private var bookmarks: PricoveryBookmarks
     @State private var items: [SavedDownloadItem] = []
@@ -23,7 +25,7 @@ struct SavedDownloadsTabView: View {
         NavigationStack {
             Group {
                 if bookmarks.showingBookmarks {
-                    PricoveryBookmarkList(onPlayLiked:onPlayLiked)
+                    PricoveryBookmarkList(onPlayLiked:onPlayLiked,position:$position)
                 } else {
                     downloadContent
                 }
@@ -38,6 +40,7 @@ struct SavedDownloadsTabView: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
+                    if bookmarks.showingBookmarks {
                     Menu {
                         ForEach(profileChoices) { profile in
                             Button { onSelectProfile(profile.id) } label: {
@@ -53,6 +56,7 @@ struct SavedDownloadsTabView: View {
                         }.font(.subheadline).frame(minWidth:44,minHeight:44)
                     }.accessibilityLabel("Library profile").accessibilityValue(profileName)
                         .accessibilityHint("Choose another profile")
+                    } else { Text("On this device").font(.subheadline).foregroundStyle(.secondary) }
                 }
                 ToolbarItem(placement: .topBarTrailing) {
                     Button {
@@ -73,6 +77,22 @@ struct SavedDownloadsTabView: View {
             }
         }
         .onAppear(perform: loadItems)
+        .onReceive(NotificationCenter.default.publisher(for:.savedDownloadReceiptDidChange)) { _ in loadItems() }
+        .task(id:requestedReceipt?.itemID) {
+            guard let receipt=requestedReceipt else {return}
+            guard receipt.destination == .applicationFolder,
+                  receipt.rootKey==PricoveryBookmarks.fingerprint(savedDirectory.resolvingSymlinksInPath().standardizedFileURL.path) else {
+                requestedReceipt=nil;loadError="Saved location changed. Reconnect the original Library folder.";return
+            }
+            let root=savedDirectory
+            let files=await Task.detached(priority:.utility) { receipt.files.compactMap{$0.verifiedURL(root:root)} }.value
+            guard !Task.isCancelled,requestedReceipt?.itemID==receipt.itemID else {return}
+            requestedReceipt=nil
+            guard files.count==receipt.files.count,let first=files.first else {
+                loadItems();loadError="Saved file was moved or changed.";return
+            }
+            loadItems();playbackItem=SavedMediaPlaybackItem(url:first,title:first.deletingPathExtension().lastPathComponent)
+        }
         .onChange(of: showsTemporaryDownloads) {
             loadItems()
         }
@@ -388,7 +408,11 @@ private struct SavedMediaPlayerView: View {
 
     var body: some View {
         NavigationStack {
-            SavedAVPlayerView(url: item.url)
+            Group {
+                if ["jpg","jpeg","png","gif","webp","heic","avif"].contains(item.url.pathExtension.lowercased()),let image=UIImage(contentsOfFile:item.url.path) {
+                    Image(uiImage:image).resizable().scaledToFit().frame(maxWidth:.infinity,maxHeight:.infinity).background(.black)
+                } else { SavedAVPlayerView(url:item.url) }
+            }
                 .ignoresSafeArea(edges: .bottom)
                 .navigationTitle(item.title)
                 .navigationBarTitleDisplayMode(.inline)

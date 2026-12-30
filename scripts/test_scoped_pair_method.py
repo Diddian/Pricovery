@@ -8,15 +8,37 @@ a=s.index('    struct Rules: Codable, Equatable {');b=s.index('    struct Lesson
 storage=s[a:b]
 a=s.index('    enum Role: String, CaseIterable');b=s.index('    static let textLabelCandidates',a)
 storage=s[a:b]+'\n'+storage
+a=s.index('    static func labelScope(');b=s.index('    static func applyFields(',a)
+storage=s[a:b]+'\n'+storage
 a=s.index('    static func listingURL(_ page: URL) -> URL?');b=s.index('    // Keep an entry point',a)
 normalize=s[a:b]
 h=r'''
 import Foundation
+#if canImport(CryptoKit)
 import CryptoKit
+#endif
 enum PricoveryBookmarks {
-    static func fingerprint(_ s:String)->String { Data(SHA256.hash(data:Data(s.utf8))).base64EncodedString() }
+    static func fingerprint(_ s:String)->String {
+        #if canImport(CryptoKit)
+        return Data(SHA256.hash(data:Data(s.utf8))).base64EncodedString()
+        #else
+        // Portable fixture only: exact SHA256 via system digest executable.
+        let proc=Process(),input=Pipe(),output=Pipe()
+        proc.executableURL=URL(fileURLWithPath:"/usr/bin/sha256sum")
+        proc.standardInput=input;proc.standardOutput=output
+        try! proc.run()
+        input.fileHandleForWriting.write(Data(s.utf8));try! input.fileHandleForWriting.close()
+        let raw=String(data:output.fileHandleForReading.readDataToEndOfFile(),encoding:.utf8)!
+        proc.waitUntilExit()
+        let hex=String(raw.prefix(64))
+        return Data(stride(from:0,to:64,by:2).map { i in
+            let a=hex.index(hex.startIndex,offsetBy:i),b=hex.index(a,offsetBy:2)
+            return UInt8(hex[a..<b],radix:16)!
+        }).base64EncodedString()
+        #endif
+    }
 }
-private struct PricoveryClip { let url:String; var postLink:String?=nil; var accountSource:String?=nil; var thumbnail:String?=nil; var isImage=false; var gallery:[PricoveryClip]?=nil; var cardEvidence:FeedCardEvidence?=nil }
+private struct PricoveryClip { let url:String; var postLink:String?=nil; var accountSource:String?=nil; var thumbnail:String?=nil; var isImage=false; var gallery:[PricoveryClip]?=nil; var cardEvidence:FeedCardEvidence?=nil; var title:String=""; var caption:String?=nil; var labelledTitle:Bool?=nil; var labelledCaption:Bool?=nil }
 private struct SnapshotPair { let poster:PricoveryClip; let video:PricoveryClip }
 enum PricoveryProfilePolicy {
     static func playlist(_ u:URL)->Bool { false }
@@ -193,6 +215,28 @@ check(SitePrivacy.storeFields(oldFields,page:one,profile:p) && SitePrivacy.lesso
       "manual label edit invalidates obsolete proof")
 
 
+// A staged map leaves an existing verified receipt and active fields untouched.
+private let activeBefore=SitePrivacy.lessonRevision(one,profile:p)!
+private let baseFields=SitePrivacy.fields(one,p)
+private let candidateFields=["body>h3":"title","body>p":"caption"]
+check(SitePrivacy.stageFields(candidateFields,page:one,profile:p,expected:activeBefore,previous:baseFields),"stage current draft")
+check(SitePrivacy.fields(one,p)==baseFields && SitePrivacy.lessonRevision(one,profile:p)==activeBefore,"stage does not change active rule or revision")
+check(SitePrivacy.candidateFields(one,p)==candidateFields && SitePrivacy.candidateFields(two,p) != candidateFields && SitePrivacy.candidateFields(one,q) != candidateFields,"draft source/profile isolation")
+check(SitePrivacy.appliedFields(one,lesson:one,profile:p)==baseFields && SitePrivacy.appliedFields(one,lesson:one,profile:p,draft:.init(entry:one,map:candidateFields))==candidateFields,"production sees active, explicit proof sees draft")
+check(SitePrivacy.appliedFields(two,lesson:two,profile:p,draft:.init(entry:one,map:candidateFields)) != candidateFields,"proof never migrates to another listing")
+check(!SitePrivacy.stageFields(["body>h4":"title"],page:one,profile:p,expected:activeBefore,previous:baseFields),"stale draft CAS rejected")
+private let candidateProof=SitePrivacy.LessonVerificationReceipt(draftDigest:SitePrivacy.draftDigest(rules:SitePrivacy.rules(one,p),fields:candidateFields)!,playablePosts:5,automaticLoads:3,negativeControlsPassed:true)
+let rolledBack:Bool?=SitePrivacy.writeLesson([one],profile:p,expected:[one:activeBefore],receipt:candidateProof,publish:{false}){
+ guard SitePrivacy.promoteFields(candidateFields,page:one,profile:p) else { return nil }; return true
+}
+check(rolledBack==nil && SitePrivacy.fields(one,p)==baseFields && SitePrivacy.candidateFields(one,p)==candidateFields && SitePrivacy.lessonRevision(one,profile:p)==activeBefore,"publication failure rolls back active AND retained draft")
+let promotedFields:Bool?=SitePrivacy.writeLesson([one],profile:p,expected:[one:activeBefore],receipt:candidateProof,publish:{true}){
+ guard SitePrivacy.promoteFields(candidateFields,page:one,profile:p) else {return nil}; return true
+}
+check(promotedFields==true && SitePrivacy.fields(one,p)==candidateFields && SitePrivacy.lessonVerification(one,profile:p)==candidateProof,"promotion publishes exact candidate and receipt")
+private let publishedRevision=SitePrivacy.lessonRevision(one,profile:p)!
+check(SitePrivacy.stageFields(baseFields,page:one,profile:p,expected:publishedRevision,previous:candidateFields) && SitePrivacy.lessonVerification(one,profile:p)==candidateProof,"later edit preserves verified receipt")
+check(SitePrivacy.discardFieldDraft(one,profile:p) && SitePrivacy.candidateFields(one,p)==candidateFields && SitePrivacy.lessonVerification(one,profile:p)==candidateProof,"discard preserves verified active source")
 // Source authority is part of the proof revision; unrelated listing settings are not.
 let registryKey="pricovery.profiles.v1"
 let savedRegistry=UserDefaults.standard.object(forKey:registryKey)

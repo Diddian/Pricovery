@@ -226,6 +226,47 @@ final class PairUITests: XCTestCase {
         waitState("Paused audible",30)
     }
 
+
+    // Actual user actions on native SwiftUI/UIKit surfaces with local synthetic media.
+    func testB28DoubleTapLikeAcrossFullscreenPhotoAndVideo() {
+        let app=XCUIApplication();app.launchArguments=["media","resetMediaMute"];app.launch()
+        let like=app.staticTexts["media.like"]
+        let state=app.staticTexts["media.state"]
+        let identity=app.staticTexts["media.identity"]
+        let center=app.coordinate(withNormalizedOffset:CGVector(dx:0.5,dy:0.35))
+        func wait(_ element:XCUIElement,_ value:String,_ timeout:TimeInterval=10) {
+            expectation(for:NSPredicate(format:"label == %@",value),evaluatedWith:element)
+            waitForExpectations(timeout:timeout)
+        }
+        let fullscreen=app.buttons["Full screen · Tap the media to return"].firstMatch
+        XCTAssertTrue(app.buttons["Play video"].firstMatch.waitForExistence(timeout:30))
+        wait(like,"Not liked")
+        let currentID=identity.label
+        app.buttons["Play video"].firstMatch.tap();wait(state,"Playing muted")
+        center.doubleTap();wait(like,"Liked")
+        XCTAssertEqual(identity.label,currentID);wait(state,"Playing muted")
+        center.doubleTap();wait(like,"Liked")
+        XCTAssertTrue(fullscreen.waitForExistence(timeout:5));fullscreen.tap()
+        XCTAssertFalse(fullscreen.exists)
+        center.doubleTap();wait(like,"Liked")
+        XCTAssertFalse(fullscreen.exists,"Double tap in clean full-screen must not dismiss it")
+        XCTAssertEqual(identity.label,currentID)
+        wait(state,"Playing muted")
+        center.tap();XCTAssertTrue(fullscreen.waitForExistence(timeout:5))
+        // New photo: its own local like; full-screen must allow media double tap.
+        app.swipeUp();wait(state,"Photo ready",30);wait(like,"Not liked")
+        let photoID=identity.label
+        XCTAssertNotEqual(photoID,currentID)
+        fullscreen.tap();XCTAssertFalse(fullscreen.exists)
+        center.doubleTap();wait(like,"Liked")
+        XCTAssertFalse(fullscreen.exists,"Transparent fullscreen exit must not intercept photo double tap")
+        XCTAssertEqual(identity.label,photoID)
+        center.doubleTap();wait(like,"Liked")
+        center.tap();XCTAssertTrue(fullscreen.waitForExistence(timeout:5))
+        app.swipeDown()
+        wait(like,"Liked");XCTAssertEqual(identity.label,currentID)
+    }
+
     func testListActionsAndSourceEdit() {
         let app=XCUIApplication();app.launchArguments=["lists"];app.launch()
         let state=app.staticTexts["lists.state"]

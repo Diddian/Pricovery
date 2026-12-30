@@ -25,7 +25,7 @@
         Group {
             if showFeed {
                 // Real production pager, actual AVPlayer surfaces, actual Debug Toast and ordinary message.
-                PricoveryFeedView(engineBusy:false,onDownload:{_,_ in},model:model,onSearch:{},onBack:{})
+                PricoveryFeedView(engineBusy:false,onDownload:{_,_,_,_ in},model:model,onSearch:{},onBack:{})
                     .environmentObject(model).environmentObject(ledger)
             } else { Color.black }
         }

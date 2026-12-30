@@ -22,8 +22,8 @@ extension ContentView {
             embedThumbnail: embedThumbnail,
             autoRetryFailedDownloads: autoRetryFailedDownloads,
             subtitleLanguagePattern: resolvedSubtitleLanguagePattern,
-            useCookies: useCookies,
-            cookieFileName: selectedCookieFileName,
+            useCookies: singleMedia ? false : useCookies,
+            cookieFileName: singleMedia ? "" : selectedCookieFileName,
             afterDownloadBehaviorRawValue: afterDownloadBehavior.rawValue,
             postProcessing: PostProcessingPreferences.load(),
             filenameExportPreset: filenameExportPreset,
@@ -46,12 +46,12 @@ extension ContentView {
 
     // Tapes delegates into the same persisted queue and runner as Download.
     // Keep an existing active item and FIFO order; do not overwrite its URL.
-    func enqueueTapesMedia(_ address: String, image: Bool) {
+    func enqueueTapesMedia(_ address: String, image: Bool, identity: TapesDownloadIdentity? = nil, navigate: Bool = true) {
         guard let url = URLComponents(string: address), let scheme = url.scheme?.lowercased(),
               ["http", "https"].contains(scheme), url.host != nil,
               url.user == nil, url.password == nil, let target = url.url?.absoluteString else {
             downloadErrorText = "Media URL is unavailable. Retry from Tapes."
-            selectedTab = .download
+            if navigate { selectedTab = .download } else {showTemporaryToast("Media URL is unavailable.")}
             return
         }
         let preset: DownloadPreset = image ? .images : .autoVideo
@@ -60,19 +60,26 @@ extension ContentView {
         // yt-dlp switches remain available through the Download tab.
         configuration.tapesMedia = true
         configuration.tapesDirectImage = image ? true : nil
-        let duplicate = downloadQueue.items.contains { $0.url == target && $0.status.isOutstanding }
+        configuration.tapesIdentity=identity
+        let duplicate=downloadQueue.items.contains { item in
+            item.status.isOutstanding && item.configuration.tapesMedia == true &&
+            item.configuration.tapesDirectImage == configuration.tapesDirectImage &&
+            item.configuration.afterDownloadBehaviorRawValue == configuration.afterDownloadBehaviorRawValue &&
+            (identity == nil ? item.configuration.tapesIdentity == nil && item.url == target : item.configuration.tapesIdentity == identity)
+        }
         let wasPaused = downloadQueue.hasPendingItems && !downloadQueue.isActive
         var next = downloadQueue
         if !duplicate {
             guard !next.append(linksText:target,configuration:configuration).isEmpty,
                   DownloadQueuePersistence.save(next) else {
                 downloadErrorText = "Could not save this media to the download queue."
-                selectedTab = .download
+                if navigate { selectedTab = .download } else {showTemporaryToast("Could not save download request.")}
                 return
             }
             downloadQueue = next
         }
-        selectedTab = .download
+        if navigate { selectedTab = .download }
+        else { showTemporaryToast(duplicate ? "Media already queued" : "Media added to Download") }
         if wasPaused {
             progressText = duplicate ? "This media is already in the paused queue." : "Media added to the paused queue."
             return
@@ -341,6 +348,9 @@ extension ContentView {
     }
 
     func retryDownloadQueueItem(_ id: UUID) {
+        if downloadQueue.currentItem?.id==id && downloadQueue.currentItem?.status == .awaitingAction {
+            selectedTab = .download;showDownloadQueueSheet=false;restoreAwaitingQueueExport();return
+        }
         guard !isRunning,
               !isPackageRunning,
               awaitingQueueItemID == nil,
@@ -403,11 +413,9 @@ extension ContentView {
     }
 
     private func runQueuedDownload(_ item: DownloadQueueItem, logAction: String) {
-        selectedTab = .download
-        urlText = item.url
-        appendConsoleText(
-            "\n[palladium][queue] \(logAction) \(item.url) preset=\(item.configuration.presetRawValue)\n"
-        )
+        if selectedTab == .download { urlText = item.url }
+        let displayAddress=item.configuration.tapesMedia==true ? (URL(string:item.url)?.host ?? "saved media") : item.url
+        appendConsoleText("\n[palladium][queue] \(logAction) \(displayAddress) preset=\(item.configuration.presetRawValue)\n")
         runDownloadFlow(
             urlOverride: item.url,
             presetOverride: item.configuration.preset,
@@ -421,13 +429,68 @@ extension ContentView {
     func queuedDownloadAwaitingAction(
         itemID: UUID,
         title: String?,
-        partial: Bool
-    ) {
+        partial: Bool,
+        result: CompletedDownloadResult
+    ) async -> Bool {
         showDownloadQueueSheet = false
-        downloadQueue.markAwaitingAction(itemID, title: title)
-        awaitingQueueItemID = itemID
-        awaitingQueueItemWasPartial = partial
-        persistDownloadQueue()
+        let base=try? downloadsDirectoryURL()
+        let paths=result.items
+        let files=await Task.detached(priority:.utility) {
+            base.map { root in paths.compactMap { DownloadFileEvidence.capture($0,root:root) } } ?? []
+        }.value
+        guard downloadQueue.currentItem?.id==itemID else {return false}
+        let prepared=files.count==paths.count && !files.isEmpty ? DownloadPreparedExport(files:files,primaryIndex:result.primaryMediaURL.flatMap { paths.firstIndex(of:$0) },title:title,partial:partial,sourceHost:result.sourceURL?.host) : nil
+        var next=downloadQueue;next.markAwaitingAction(itemID,title:title,prepared:prepared)
+        awaitingQueueItemID=itemID;awaitingQueueItemWasPartial=partial
+        let saved=DownloadQueuePersistence.save(next);downloadQueue=next
+        guard saved,prepared != nil else { downloadErrorText="Downloaded bytes could not be checkpointed. Files kept; export not started.";downloadQueue.pause();return false }
+        return true
+    }
+
+    func restoreAwaitingQueueExport() {
+        guard selectedTab == .download, !showDownloadQueueSheet, queueExportBusyID == nil, let item=downloadQueue.currentItem,item.status == .awaitingAction else { return }
+        awaitingQueueItemID=item.id;awaitingQueueItemWasPartial=item.preparedExport?.partial ?? false
+        if item.destinationReceipt != nil { completeAwaitingDownloadQueueItem();return }
+        if item.exportInFlight != nil { downloadErrorText="Export was interrupted. Check the destination before retrying; original files kept." }
+        guard let prepared=item.preparedExport, let base=try? downloadsDirectoryURL() else { downloadErrorText="Original files cannot be verified. No automatic re-download.";return }
+        if completedDownloadResult != nil && awaitingQueueItemID==item.id {
+            showDownloadActionSheet=true;return
+        }
+        progressText="Checking downloaded files…"
+        Task { @MainActor in
+            let files=await Task.detached(priority:.utility) { prepared.files.compactMap { $0.verifiedURL(root:base) } }.value
+            guard selectedTab == .download,downloadQueue.currentItem?.id==item.id,completedDownloadResult==nil else{return}
+            guard files.count==prepared.files.count,!files.isEmpty else { downloadErrorText="Original files are missing or changed. No automatic re-download.";return }
+            let primary=prepared.primaryIndex.flatMap { files.indices.contains($0) ? files[$0] : nil } ?? files.first
+            let result=CompletedDownloadResult(items:files,primaryMediaURL:primary,folderURL:nil,titleHint:prepared.title,sourceURL:URL(string:item.url).flatMap { $0.host != nil ? $0 : nil } ?? prepared.sourceHost.flatMap { URL(string:"https://"+$0) },cleansTemporarySourceAfterSave:false)
+            progressText="Download ready to save"
+            beginPostDownloadPromptSequence(with:[result])
+        }
+    }
+
+    func acknowledgeInterruptedExport() {
+        guard let id=awaitingQueueItemID else{return}
+        var next=downloadQueue;next.clearExportAttempt(id)
+        guard DownloadQueuePersistence.save(next) else { downloadErrorText="Could not save your decision.";return }
+        downloadQueue=next
+        downloadErrorText=nil
+    }
+    func beginQueueExport(_ destination:DownloadDestinationReceipt.Destination) -> Bool {
+        guard let id=awaitingQueueItemID else {return true}
+        guard queueExportBusyID == nil else { return false }
+        if let attempt=downloadQueue.currentItem?.exportInFlight, attempt != .applicationFolder {
+            downloadErrorText="Previous export may already exist. Check the destination and confirm retry.";return false
+        }
+        var next=downloadQueue;next.beginExport(id,destination:destination)
+        guard DownloadQueuePersistence.save(next) else {downloadErrorText="Could not checkpoint export. Original files kept.";return false}
+        downloadQueue=next;queueExportBusyID=id;return true
+    }
+    func recordQueueDestination(_ destination:DownloadDestinationReceipt.Destination,files:[DownloadFileEvidence]=[],count:Int,rootKey:String?=nil) -> Bool {
+        guard let id=awaitingQueueItemID else {return true}
+        guard count>0, destination != .applicationFolder || files.count==count else {return false}
+        var next=downloadQueue;next.recordDestination(.init(itemID:id,destination:destination,files:files,count:count,rootKey:rootKey,completedAt:Date()))
+        guard DownloadQueuePersistence.save(next) else {downloadErrorText="Destination changed but receipt could not be saved. Check it before retrying.";return false}
+        downloadQueue=next;return true
     }
 
     func queuedDownloadFailed(itemID: UUID, errorMessage: String?) {
@@ -445,12 +508,13 @@ extension ContentView {
 
     func handleQueuePostDownloadActionCompletion(_ succeeded: Bool) {
         guard awaitingQueueItemID != nil else { return }
+        queueExportBusyID=nil
 
         guard succeeded else {
             downloadQueue.pause()
             persistDownloadQueue()
             reopenDownloadActionAfterAlert = true
-            if !showAlert {
+            if !showAlert && selectedTab == .download {
                 showDownloadActionSheet = true
             }
             return
@@ -460,14 +524,14 @@ extension ContentView {
     }
 
     func completeAwaitingDownloadQueueItem() {
-        guard let itemID = awaitingQueueItemID else { return }
+        guard let itemID = awaitingQueueItemID, downloadQueue.items.first(where:{$0.id==itemID})?.destinationReceipt != nil else { downloadErrorText="Export is not verified. Original files kept.";return }
 
-        downloadQueue.markCompleted(
-            itemID,
-            partial: awaitingQueueItemWasPartial,
-            title: completedResultDisplayTitle
-        )
+        var next=downloadQueue
+        next.markCompleted(itemID,partial:awaitingQueueItemWasPartial,title:completedResultDisplayTitle)
+        guard DownloadQueuePersistence.save(next) else { downloadErrorText="Export receipt saved but queue completion needs retry.";return }
+        downloadQueue=next
         awaitingQueueItemID = nil
+        queueExportBusyID=nil
         awaitingQueueItemWasPartial = false
         completedDownloadResult = nil
         completedDownloadAllowsSaveToApplicationFolder = true
@@ -478,9 +542,7 @@ extension ContentView {
     }
 
     func handleShareSheetDismissal() {
-        let completion = shareSheetCompletion
-        shareSheetCompletion = nil
-        completion?()
+        // Dismissal alone never proves export. UIKit completion owns acknowledgment.
         guard advancePostDownloadAfterSharing else { return }
         advancePostDownloadAfterSharing = false
         advancePostDownloadPromptSequence()

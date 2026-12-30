@@ -22,6 +22,7 @@ extension ContentView {
 
     func clearTemporaryDownloadsStorage() {
         guard !isRunning, !isPackageRunning else { return }
+        guard !downloadQueue.items.contains(where:{ $0.status == .awaitingAction }) else { showTemporaryToast("Finish pending download export first.");return }
         do {
             let removed = try clearDirectoryContents(at: try downloadsDirectoryURL())
             refreshStorageSummary()
@@ -64,6 +65,7 @@ extension ContentView {
 
     func pruneTemporaryDownloadsStorage(_ window: StoragePruneWindow) {
         guard !isRunning, !isPackageRunning else { return }
+        guard !downloadQueue.items.contains(where:{ $0.status == .awaitingAction }) else { showTemporaryToast("Finish pending download export first.");return }
         do {
             let removed = try removeDirectoryItems(olderThan: window.cutoffDate, at: try downloadsDirectoryURL())
             refreshStorageSummary()

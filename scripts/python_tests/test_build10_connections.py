@@ -18,7 +18,7 @@ def section(start, end):
 
 feed = section("private final class PricoveryFeedModel", "private struct PricoveryArtwork")
 tapes = section("private struct PricoveryFeedView", "private struct PricoveryProgress")
-explore = section("private struct PricoveryExplore", "private struct PricoveryInterestVisit")
+explore = section("private struct PricoveryExplore: View", "private struct PricoveryInterestVisit")
 browser = section("private struct PricoveryBrowserView", "private struct PricoveryWebSurface")
 options = section("private struct DiscoverOptions", "final class PricoveryBookmarks")
 library = section("struct PricoveryBookmarkList", "private struct PricoveryReplay")
@@ -46,7 +46,7 @@ class Connections(unittest.TestCase):
 
     def test_Q4_bounded_multisite(self):
         self.includes(feed, "withTaskGroup(", "min(3,urls.count)", "refills.count < limit", "cancelRefill(owner)",
-                      "self.refills[url]?.id == stamp", "guard await Self.acquirePython()", "defer { Self.pythonBusy = false }")
+                      "self.refills[url]?.id == stamp", "guard await acquireFeedPython()", "defer { Self.pythonBusy = false }")
 
     def test_Q5_mix(self):
         self.includes(section("private func mixed(", "private static var pythonBusy"),
@@ -93,7 +93,8 @@ class Connections(unittest.TestCase):
         self.includes(swift, "prefs.set(bytes,forKey:sourceKey)", "result.continuation?.clearPrivateMediaEvidence()")
         self.includes(swift,"let method = Method(media:value.media,previewMode:value.previewMode,continuation:value.continuation)", "site.hidden = value.hidden")
         self.includes(browser, "publishMethod:false", "findStreams(.playing,entry:entry,draft:rules,session:teachWithSession)")
-        self.includes(browser, "SitePrivacy.writeLesson([clean],profile:profileID", "SitePrivacy.save(rules,clean,profileID)", "profileID == feedModel.profileID")
+        self.includes(browser, "feedModel.commitVerifiedTeaching(entry:clean,profile:profileID", "profileID == feedModel.profileID")
+        self.includes(swift,"SitePrivacy.writeLesson([entry],profile:profile", "SitePrivacy.save(rules,entry,profile)", "applyReviewedInstallation(finalPlan")
 
     def test_S4_teaching(self):
         confirm = section("private func confirmPick()", "var body: some View")
@@ -150,9 +151,9 @@ class Connections(unittest.TestCase):
         for key in ["SitePrivacy.save(", "onCollect(", ".rememberLesson(", "setTryPlay("]:
             self.assertNotIn(key,scan)
         self.assertEqual(browser.count("onCollect("),1)
-        self.assertEqual(browser.count("approved = BrowserFeed("),2)
+        self.assertEqual(browser.count("approved = BrowserFeed("),1)
         add = browser.split("if purpose == .add {",1)[1].split("let original",1)[0].split("return nil",1)[0]
-        self.includes(add, "itemOnly:true")
+        self.includes(add, "feedModel.addTrial(", "profileID == feedModel.profileID")
         self.assertNotIn("SitePrivacy.save(",add)
         self.assertNotIn("rememberLesson(",add)
         self.includes(browser,"report.id == survey?.id", "onDismiss:leaveReview", "if let batch = approved",
@@ -162,10 +163,10 @@ class Connections(unittest.TestCase):
         self.assertNotIn("SitePrivacy.save(",section("private func actOnEvidence(", "private func evidenceRow("))
 
     def test_review_handoff(self):
-        install = section("func installReviewed(", "func startBrowserFeed(")
-        preflight = section("func canInstallReviewed(", "func installReviewed(")
+        install = section("func prepareReviewedInstallation(", "func startBrowserFeed(")
+        preflight = section("func canInstallReviewed(", "func prepareReviewedInstallation(")
         self.includes(preflight, "player.currentItem?.status == .readyToPlay", "item.allowsPlayback(actual)", "batch.image != nil")
-        self.includes(install, "canInstallReviewed(batch,owner:owner)", "clip.accountSource == origin", "batch.replace && !matched", "item.galleryID = current.id",
+        self.includes(install, "canInstallReviewed(batch,owner:owner,requireEnabled:requireEnabled)", "clip.accountSource == origin", "batch.replace && !matched", "item.galleryID = current.id",
                       "return first == second",
                       "players[item.id] = player", "releaseTeachingReservations(", "pending.removeAll", "jump(item.id)", "batch.ignored")
         start = section("func startBrowserFeed(", "func setEnabled(")
@@ -203,7 +204,7 @@ class Connections(unittest.TestCase):
     def test_M3_carousel(self):
         self.includes(feed, "child.galleryID = clip.galleryID ?? clip.id", "child.child = n", "isExcluded(gallery[n])")
         self.includes(tapes,"model.selectChild(", "clip.formatName", "clip.gallery")
-        self.includes(swift, "post:clip.postLink,child:clip.child")
+        self.includes(swift, "post:identityClip.postLink,child:clip.child")
 
     def test_M4_immersive(self):
         self.includes(tapes,"showFullScreen(true)", "model.hold(", "MagnificationGesture", "model.togglePlayback", "keepTimeline", "reduceMotion")
@@ -236,7 +237,7 @@ class Connections(unittest.TestCase):
         self.assertEqual(explore.count("GridItem("),2)
         visible = explore.split("private func tile(_ clip:",1)[1].split(".accessibilityLabel(",1)[0]
         self.assertIsNone(re.search(r'\b(Text|Label|Capsule)\(',visible))
-        self.includes(explore,"play(clip.id)","PricoveryLoadedSearch.Query", "PricoveryArtwork")
+        self.includes(explore,"play(clip.id,results)","PricoveryLoadedSearch.Query", "PricoveryArtwork")
         self.assertFalse("navigationTitle(" in explore or "URLSession" in explore)
 
     def test_N4_feedback_scope(self):
@@ -255,7 +256,7 @@ class Connections(unittest.TestCase):
         self.assertLess(switch.index("resetFeed()"),switch.index("profileID = id"))
         self.includes(switch,"exploreQuery =","exploreSearchOpen = false","readChoices()","loadExclusions()")
         self.includes(feed,"artworkCache.removeAllObjects()", "owner == profileID, stamp == generation")
-        self.includes(library,".onChange(of:store.owner)","replay = nil")
+        self.includes(library,".onChange(of:store.owner,initial:true)","position.owner != owner","replay=nil")
 
     def test_L2_history_and_lists(self):
         history = library.split('if section == "History" {')[1].split('} else {')[0]
@@ -263,20 +264,20 @@ class Connections(unittest.TestCase):
         self.includes(history, ".swipeActions", "store.removeHistory")
         self.includes(swift, "guard owner == entry.owner")
         self.includes(library, 'store.place(', 'store.move(', 'store.remove(', 'store.collections.likes')
-        self.includes(downloads,'PricoveryBookmarkList(onPlayLiked:onPlayLiked)', 'SavedDownloadScanner.topLevelItems')
+        self.includes(downloads,'PricoveryBookmarkList(onPlayLiked:onPlayLiked,position:$position)', 'SavedDownloadScanner.topLevelItems')
 
     def test_L3_separate_replay(self):
-        self.includes(section("private struct PricoveryReplay:", "private struct ReplaySoundControl"),"PricoveryFeedModel()", "player.replay(entry)", "player.replay(entry,usePost:true)")
-        self.includes(tapes, "model.authorizedDownloadURL(clip)", "onDownload(url.absoluteString, clip.isImage)")
+        self.includes(section("private struct PricoveryReplay:", "private struct ReplaySoundControl"),"PricoveryFeedModel()", "player.replay(entry)", "player.retrySavedResource(entry)")
+        self.includes(tapes, "model.captureDownload(clip,authority:authority)", "onDownload(url.absoluteString,captured.image,captured.identity")
         self.assertFalse("onDownload(clip.sourceURL)" in swift)
         self.assertGreaterEqual(swift.count('options:.mappedIfSafe) == bytes'),2)
         recovered=section("static func refreshedResource(", "func retrySavedResource(")
-        self.includes(recovered, "row.gallery", "stableKey == target", "child.url != entry.target")
+        self.includes(recovered, "row.gallery", "stableKey == target", "child.url != entry.target", "matches.count == 1")
         self.includes(feed, "profileID == entry.owner", "owner?.useSession == true")
 
 
     def test_L4_upgrade(self):
-        self.includes(swift, "var enabled: Bool? = nil", "enabled ?? true", "pricovery.profiles.v1", "Self.fingerprint(clip.id)")
+        self.includes(swift, "var enabled: Bool? = nil", "enabled ?? true", "pricovery.profiles.v1", "Self.postIdentity(clip)", "Self.sameAsset(")
         self.includes(settings,"settingsRow(title:\"Console\"")
-        self.assertIn('"APP_BUILD": "27"',(root/"Palladium.xcodeproj/project.xcproj").read_text())
-        self.assertIn("APP_BUILD = 27;",(root/"Xcode26/project.pbxproj").read_text())
+        self.assertIn('"APP_BUILD": "28"',(root/"Palladium.xcodeproj/project.xcproj").read_text())
+        self.assertIn("APP_BUILD = 28;",(root/"Xcode26/project.pbxproj").read_text())

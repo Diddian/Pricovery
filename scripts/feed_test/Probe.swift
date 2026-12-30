@@ -812,6 +812,7 @@ struct FeedProbe: App {
         let same = PricoveryClip(url:"https://cdn.example/cover.jpg?token=two",title:"Saved",thumbnail:nil,kind:"image")
         var reordered = other
         reordered.gallery = [same,other]
+        reordered.postLink = image.postLink
         precondition(PricoveryFeedModel.refreshedResource(expiry,in:[reordered])?.url == same.url)
         precondition(PricoveryFeedModel.refreshedResource(expiry,in:[other]) == nil)
         print("PASS expired carousel resource uses stable match, never a neighbor at the previous index")

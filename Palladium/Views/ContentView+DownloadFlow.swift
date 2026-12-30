@@ -266,7 +266,7 @@ extension ContentView {
         queuedConfiguration: QueuedDownloadConfiguration? = nil,
         shouldClearConsole: Bool = true
     ) {
-        guard !isRunning, !isPackageRunning else { return }
+        guard !isRunning, !isPackageRunning, completedDownloadResult == nil, downloadQueue.currentItem?.status != .awaitingAction else { return }
         let targetURL = (urlOverride ?? urlText).trimmingCharacters(in: .whitespacesAndNewlines)
         guard !targetURL.isEmpty else { return }
         // Starting a run clears the temporary downloads folder, which holds the background run's files.
@@ -301,16 +301,8 @@ extension ContentView {
         playlistProgress = nil
 
         // Gallery runs keep a fresh folder so earlier image selections are not reported again.
-        let runFolderName = DownloadRunFolder.name(
-            for: targetURL,
-            startsFresh: overwriteDownloadFolder || effectiveDownloadPreset == .images
-        )
-        do {
-            let removedCount = try clearDownloadsDirectoryContents(keeping: runFolderName)
-            appendConsoleText("[palladium] cleared downloads folder entries: \(removedCount)\n")
-        } catch {
-            appendConsoleText("[palladium] failed to clear downloads folder: \(error.localizedDescription)\n")
-        }
+        let runFolderName = queuedItemID.map { DownloadRunFolder.name(for:$0.uuidString) } ?? DownloadRunFolder.name(for:targetURL,startsFresh:overwriteDownloadFolder || effectiveDownloadPreset == .images)
+        // Never delete other jobs' unexported files automatically.
 
         let runOutputURL: URL
         do {
@@ -429,7 +421,7 @@ extension ContentView {
         let afterDownloadBehaviorAtStart = afterDownloadOverride
             ?? queuedConfiguration?.afterDownloadBehavior
             ?? afterDownloadBehavior
-        let linkHistoryEnabledAtStart = linkHistoryEnabled
+        let linkHistoryEnabledAtStart = linkHistoryEnabled && queuedConfiguration?.tapesMedia != true
         if linkHistoryEnabledAtStart, saveIncompleteDownloadsToHistory {
             addLinkHistoryEntry(
                 url: targetURL,
@@ -447,7 +439,7 @@ extension ContentView {
             ?? autoRetryFailedDownloads
         let subtitleLanguagePatternAtStart = queuedConfiguration?.subtitleLanguagePattern
             ?? resolvedSubtitleLanguagePattern
-        let useCookiesAtStart = queuedConfiguration?.useCookies ?? useCookies
+        let useCookiesAtStart = queuedConfiguration?.tapesMedia == true ? false : (queuedConfiguration?.useCookies ?? useCookies)
         let cookieFilePathAtStart: String?
         if let queuedConfiguration, useCookiesAtStart {
             cookieFilePathAtStart = resolvedCookieFilePath(
@@ -675,11 +667,7 @@ extension ContentView {
                 completedDownloadResult = result
                 downloadErrorText = nil
                 if let queuedItemID {
-                    queuedDownloadAwaitingAction(
-                        itemID: queuedItemID,
-                        title: resultTitle,
-                        partial: finalResultKind == "partial"
-                    )
+                    guard await queuedDownloadAwaitingAction(itemID:queuedItemID,title:resultTitle,partial:finalResultKind=="partial",result:result) else {return}
                 }
                 if let notificationTarget = result.notificationTargetURL, !systemAnnouncesCompletion {
                     notifyDownloadCompletionIfNeeded(fileURL: notificationTarget)
@@ -693,15 +681,11 @@ extension ContentView {
                         handleQueuePostDownloadActionCompletion(succeeded)
                     }
                 }
-                if afterDownloadBehaviorAtStart == .ask {
-                    let promptResults = effectiveDownloadPreset == .images
-                        ? result.separatedByMediaGroup()
-                        : [result]
+                if afterDownloadBehaviorAtStart == .ask || (queuedItemID != nil && selectedTab != .download && afterDownloadBehaviorAtStart.postDownloadAction != .saveToApplicationFolder) {
+                    let promptResults = queuedItemID == nil && effectiveDownloadPreset == .images ? result.separatedByMediaGroup() : [result]
                     beginPostDownloadPromptSequence(with: promptResults)
                 } else if afterDownloadBehaviorAtStart.postDownloadAction == .saveToPhotos {
-                    let groupedGalleryResults = effectiveDownloadPreset == .images
-                        ? result.separatedByMediaGroup()
-                        : []
+                    let groupedGalleryResults = queuedItemID == nil && effectiveDownloadPreset == .images ? result.separatedByMediaGroup() : []
                     let galleryNeedsPrompts = effectiveDownloadPreset == .images
                         && (
                             groupedGalleryResults.count > 1
@@ -720,14 +704,12 @@ extension ContentView {
                             completion: queueActionCompletion
                         )
                     } else if !galleryNeedsPrompts {
-                        showDownloadActionSheet = true
+                        showDownloadActionSheet = queuedItemID == nil || selectedTab == .download
                     }
                 } else if let action = afterDownloadBehaviorAtStart.postDownloadAction {
-                    handlePostDownloadAction(
-                        action,
-                        for: result,
-                        completion: queueActionCompletion
-                    )
+                    if queuedItemID != nil && selectedTab != .download && action == .openShareSheet {
+                        beginPostDownloadPromptSequence(with:[result])
+                    } else { handlePostDownloadAction(action,for:result,completion:queueActionCompletion) }
                 }
             } else if finalResultKind == "success" || finalResultKind == "partial" {
                 downloadErrorText = String(localized: "download.error.no_files_found", bundle: .app)

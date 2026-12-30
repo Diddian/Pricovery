@@ -24,7 +24,7 @@
         return "<!doctype html><meta name='viewport' content='width=device-width'><main role='feed'><article>\(rows)</article></main>"
     }
     var body:some View {
-        Group { if showFeed { PricoveryFeedView(engineBusy:false,onDownload:{_,_ in},model:model,onSearch:{},onBack:{}).environmentObject(ledger) } else { Color.black } }
+        Group { if showFeed { PricoveryFeedView(engineBusy:false,onDownload:{_,_,_,_ in},model:model,onSearch:{},onBack:{}).environmentObject(ledger) } else { Color.black } }
         .overlay(alignment:.bottom) {
             VStack {
                 if result.hasPrefix("READY initial") { Button("Advance same source") { advance() }.accessibilityIdentifier("hot18.advance").buttonStyle(.borderedProminent) }
@@ -92,8 +92,9 @@
     }
     private func reset() {
         let old=Set(model.pages.map(\.stableKey)),profile=model.profileID,oldGeneration=model.uiGeneration
+        let oldSelection=model.selected
         model.refresh(busy:false,manual:true)
-        guard model.pages.isEmpty,model.selected==nil,model.uiGeneration != oldGeneration,model.profileID==profile else {fail("manual reset not immediate");return}
+        guard (oldSelection == nil || model.selected == oldSelection),model.uiGeneration != oldGeneration,model.profileID==profile else {fail("manual refresh receipt did not start");return}
         Task { @MainActor in
             guard await wait(40,{model.selected != nil && !model.clips.isEmpty}),let selected=model.selected,model.clips.first?.id==selected,
                   let first=model.clips.first,!old.contains(first.stableKey),model.profileID==profile,model.activeProfile.sources.filter(\.isEnabled).count==2 else {fail("manual reset new top or ownership");return}

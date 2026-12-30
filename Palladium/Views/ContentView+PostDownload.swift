@@ -31,6 +31,10 @@ extension ContentView {
                 .multilineTextAlignment(.center)
                 .padding(.horizontal)
 
+            if let attempt=downloadQueue.currentItem?.exportInFlight, attempt != .applicationFolder {
+                Text("An interrupted export may already exist. Check Photos or the previous destination before retrying.").font(.footnote).foregroundStyle(.secondary)
+                Button("I checked; allow retry") { acknowledgeInterruptedExport() }.buttonStyle(.bordered)
+            }
             VStack(spacing: 14) {
                 downloadCompleteActionButton(
                     title: completedResultIsCollection ? String(localized: "post_download.action.share_all.title", bundle: .app) : String(localized: "post_download.action.share.title", bundle: .app),
@@ -123,6 +127,9 @@ extension ContentView {
         }
         showDownloadActionSheet = false
         if awaitingQueueItemID != nil {
+            if let attempt=downloadQueue.currentItem?.exportInFlight, attempt != .applicationFolder {
+                showDownloadActionSheet=true;return
+            }
             handlePostDownloadAction(
                 action,
                 for: result,
@@ -230,7 +237,9 @@ extension ContentView {
         advancePostDownloadAfterActionSheetDismissal = !pendingPostDownloadResults.isEmpty
         showDownloadActionSheet = false
         if awaitingQueueItemID != nil {
-            completeAwaitingDownloadQueueItem()
+            downloadQueue.pause();persistDownloadQueue()
+            progressText="Download ready. Open Download to finish saving."
+            advancePostDownloadAfterActionSheetDismissal=false
             return
         }
         guard pendingPostDownloadResults.isEmpty else { return }
@@ -258,7 +267,7 @@ extension ContentView {
     private func presentPostDownloadPrompt(for result: CompletedDownloadResult) {
         completedDownloadResult = result
         completedPhotosCompatibility = .checking
-        showDownloadActionSheet = true
+        showDownloadActionSheet = awaitingQueueItemID == nil || selectedTab == .download
 
         guard result.mediaGroup?.supportsPhotos != false else {
             completedPhotosCompatibility = .incompatible(
@@ -288,6 +297,7 @@ extension ContentView {
     }
 
     func openSavedDownloadActions(_ item: SavedDownloadItem) {
+        guard awaitingQueueItemID == nil && downloadQueue.currentItem?.status != .awaitingAction else { downloadErrorText="Finish the pending export in Download first.";return }
         pendingPostDownloadResults = []
         sharedPostDownloadFolderID = nil
         sharedPostDownloadFolderURL = nil
@@ -544,6 +554,7 @@ extension ContentView {
             let shouldCreateDownloadFolder = result.isCollection
                 || result.sharedSaveFolderID != nil
                 || preferences.alwaysUseFolder
+            guard awaitingQueueItemID == nil else { return false }
             appendConsoleText(
                 "[palladium] save layout: service=\(preferences.organizeByService) "
                     + "always-folder=\(preferences.alwaysUseFolder) "
@@ -606,6 +617,39 @@ extension ContentView {
             showAlert = true
             return false
         }
+    }
+
+    private func saveQueuedResult(_ result:CompletedDownloadResult,id:UUID) async -> Bool {
+        do {
+            guard let item=downloadQueue.items.first(where:{$0.id==id}),let prepared=item.preparedExport,
+                  let root=try? downloadsDirectoryURL(),let destinationRoot=try? savedDirectoryURL(),
+                  !result.items.isEmpty else {throw CocoaError(.fileReadCorruptFile)}
+            let preferences=SavedDownloadPreferences.load()
+            var directory=destinationRoot
+            if preferences.organizeByService {
+                guard let host=result.serviceFolderName else {throw CocoaError(.fileWriteInvalidFileName)}
+                directory.appendPathComponent(host,isDirectory:true)
+                try FileManager.default.createDirectory(at:directory,withIntermediateDirectories:true)
+            }
+            let folder=result.isCollection || preferences.alwaysUseFolder
+            let suffix=" ["+String(id.uuidString.prefix(8))+"]"
+            let preferred:String
+            if folder {preferred=result.savedFolderName+suffix}
+            else {
+                let file=result.items[0];preferred=file.deletingPathExtension().lastPathComponent+suffix+(file.pathExtension.isEmpty ? "":"."+file.pathExtension)
+            }
+            let paths=result.items,dest=directory,expected=prepared.files
+            progressText="Saving verified media…"
+            let receipts=try await Task.detached(priority:.utility) {
+                try QueuedFileExporter.copyVerified(files:paths,prepared:expected,sourceRoot:root,destinationRoot:destinationRoot,directory:dest,name:preferred,folder:folder)
+            }.value
+            guard awaitingQueueItemID==id,
+                  recordQueueDestination(.applicationFolder,files:receipts,count:receipts.count,rootKey:PricoveryBookmarks.fingerprint(destinationRoot.resolvingSymlinksInPath().standardizedFileURL.path)) else {throw CocoaError(.fileWriteUnknown)}
+            alertMessage=nil;showAlert=false
+            NotificationCenter.default.post(name:.savedDownloadReceiptDidChange,object:nil)
+            showTemporaryToast("Saved to Library Downloads")
+            return true
+        } catch {alertMessage="Could not verify or record this save. Original files kept; check the destination before retrying.";showAlert=true;return false}
     }
 
     private func cleanupTemporaryDownloadSource(for result: CompletedDownloadResult) {
@@ -729,10 +773,19 @@ extension ContentView {
         for result: CompletedDownloadResult,
         completion: ((Bool) -> Void)? = nil
     ) {
+        let destination:DownloadDestinationReceipt.Destination = action == .saveToPhotos ? .photos : action == .openShareSheet ? .shared : .applicationFolder
+        guard beginQueueExport(destination) else {completion?(false);return}
+        let didFinish: ((Bool)->Void)? = completion.map { callback in
+            { succeeded in
+                guard succeeded else {callback(false);return}
+                if destination == .applicationFolder {callback(true)}
+                else {callback(recordQueueDestination(destination,count:result.items.count))}
+            }
+        }
         switch action {
         case .saveToPhotos:
             if result.isCollection {
-                saveDownloadedFilesToPhotos(result.items, completion: completion)
+                saveDownloadedFilesToPhotos(result.items, completion: didFinish)
                 return
             }
             guard let fileURL = result.photosCandidateURL else {
@@ -742,17 +795,20 @@ extension ContentView {
                 completion?(false)
                 return
             }
-            saveDownloadedFileToPhotos(fileURL, completion: completion)
+            saveDownloadedFileToPhotos(fileURL, completion: didFinish)
         case .openShareSheet:
-            if let completion {
-                shareSheetCompletion = {
-                    completion(true)
-                }
+            shareSheetCompletion = { completed in
+                if !completed {advancePostDownloadAfterSharing=false}
+                didFinish?(completed)
             }
             sharePayload = SharePayload(activityItems: result.shareActivityItems)
         case .saveToApplicationFolder:
-            let succeeded = saveDownloadedFileToApplicationFolder(result)
-            completion?(succeeded)
+            if let id=awaitingQueueItemID {
+                Task { @MainActor in
+                    let succeeded=await saveQueuedResult(result,id:id)
+                    didFinish?(succeeded)
+                }
+            } else { didFinish?(saveDownloadedFileToApplicationFolder(result)) }
         }
     }
 }
@@ -932,11 +988,15 @@ struct SharePayload: Identifiable {
     let activityItems: [Any]
 }
 
+extension Notification.Name { static let savedDownloadReceiptDidChange=Notification.Name("pricovery.savedDownloadReceiptDidChange") }
 struct ShareSheet: UIViewControllerRepresentable {
     let activityItems: [Any]
+    var onCompletion: ((Bool)->Void)? = nil
 
     func makeUIViewController(context: Context) -> UIActivityViewController {
-        UIActivityViewController(activityItems: activityItems, applicationActivities: nil)
+        let controller=UIActivityViewController(activityItems:activityItems,applicationActivities:nil)
+        controller.completionWithItemsHandler={ _,completed,_,error in onCompletion?(completed && error==nil) }
+        return controller
     }
 
     func updateUIViewController(_ uiViewController: UIActivityViewController, context: Context) {}

@@ -10,7 +10,7 @@ confirm=s.split('private func confirmPick()',1)[1].split('private func sectionAl
 checks={
 'plain For You profile trigger':len(profile)>1 and 'PricoveryGlassChrome' not in profile[1].split('Spacer(minLength:8)',1)[0],
 'direct Original uses browser before native teaching': 'if let original = model.originalWebsite {\n                    PricoveryBrowserView' in s and 'startingPost:original,retainedWeb:model.originalWebsiteWeb' in s,
-'one diagnostics owner, retry preserved':'Section("Diagnostics")' not in workspace and 'Retry this source' in workspace and 'Button("Source diagnostics"' in header,
+'one diagnostics owner, retry preserved':'Section("Diagnostics")' not in workspace and 'Retry this source' in workspace and 'Button("Profiles"' in header and 'Button("Source controls"' in s,
 'typed query exact page before geometry': 'if media, let field = labelling, field.isText, let candidate = inspectedCandidate' in confirm and confirm.index('await saveLabel(field,path:candidate.selector') < confirm.index('let live = await boxes('),
 'typed pairing uses post binding': 'Match thumbnail and video by text' in s and 'beginPick(true,field:.binding)' in s,
 'photo timer honors identity, pause, active lifecycle and preferences': '4_000_000_000' in s and 'self.ownsTapeSelection(receipt)' in s and 'self.pausedID != id' in s and 'photoAdvanceEnabled' in s and 'photoAdvanceTask?.cancel()' in s,

@@ -61,7 +61,7 @@ def run():
             UILaunchScreen={},MinimumOSVersion='17.0',NSAppTransportSecurity={'NSAllowsLocalNetworking':True})))
         source = (here.parents[1]/'Palladium/Views/ContentView.swift').read_text()
         probe = Path(folder)/'Probe.swift'
-        probe.write_text((here/'Probe.swift').read_text().replace('PROBEPORT',str(server.server_port))+'\n'+source[source.index('struct PricoverySource:'):])
+        probe.write_text((here/'Probe.swift').read_text().replace('PROBEPORT',str(server.server_port))+'\n'+source[source.index('struct PricoverySource:'):]+'\n'+('struct TapesDownloadIdentity:'+(here.parents[1]/'Palladium/Models/DownloadQueue.swift').read_text().split('struct TapesDownloadIdentity:',1)[1].split('struct DownloadFileEvidence:',1)[0]))
         sdk = cmd('xcrun','--sdk','iphonesimulator','--show-sdk-path')
         cmd('xcrun','--sdk','iphonesimulator','swiftc','-parse-as-library','-sdk',sdk,'-target',platform.machine()+'-apple-ios17.0-simulator',str(probe),str(here.parents[1]/'Palladium/Models/DiscoveryMemory.swift'),'-o',str(app/'FeedProbe'))
         cmd('codesign','--force','--sign','-',str(app))

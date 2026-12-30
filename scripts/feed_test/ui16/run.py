@@ -63,7 +63,8 @@ a=production.index('    private func captureBackSnapshot()');b=production.index(
 context=(here/'ContextFixture.swift').read_text().replace('    // ROOT_CONTEXT_METHODS',production[a:b])
 advanced='\nextension Bundle { static var app:Bundle { .main } }\n'+'\n'.join((source/p).read_text() for p in ['Palladium/Views/Tabs/Settings/AdvancedSettingsView.swift','Palladium/Models/JavaScriptRuntime.swift','Palladium/Models/YouTubePatchMode.swift'])
 extras='\n'.join((here/p).read_text() for p in ['RefillFixture.swift','MediaFixture.swift','ListFixture.swift','Hot18Fixture.swift'])
-(out/'Probe.swift').write_text(prefix+fixture.replace('PROBEPORT',str(server.server_port))+'\n'+production[production.index('struct PricoverySource:'):]+ '\n'+(source/'Palladium/Models/DiscoveryMemory.swift').read_text()+'\n'+baselineReview+'\n'+transition+'\n'+context+'\n'+advanced+'\n'+extras)
+identity='struct TapesDownloadIdentity:'+(source/'Palladium/Models/DownloadQueue.swift').read_text().split('struct TapesDownloadIdentity:',1)[1].split('struct DownloadFileEvidence:',1)[0]
+(out/'Probe.swift').write_text(prefix+fixture.replace('PROBEPORT',str(server.server_port))+'\n'+production[production.index('struct PricoverySource:'):]+ '\n'+(source/'Palladium/Models/DiscoveryMemory.swift').read_text()+'\n'+baselineReview+'\n'+transition+'\n'+context+'\n'+advanced+'\n'+extras+'\n'+identity)
 for p in ['PairUITests.swift','project.yml']:shutil.copy2(here/p,out/p)
 if not baseline:
  tests=(out/'PairUITests.swift').read_text()

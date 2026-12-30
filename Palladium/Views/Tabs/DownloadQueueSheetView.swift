@@ -17,6 +17,7 @@ struct DownloadQueueSheetView: View {
     let onDelete: (UUID) -> Void
     let onMovePending: (IndexSet, Int) -> Void
     let onClearFinished: () -> Void
+    var onOpenReceipt: (DownloadDestinationReceipt) -> Void = { _ in }
 
     @Environment(\.dismiss) private var dismiss
     @AppStorage(QueuedQualityPreferences.selectionEnabledKey)
@@ -41,6 +42,20 @@ struct DownloadQueueSheetView: View {
                     activeItemsSection
                     pendingItemsSection
                     finishedItemsSection
+                }
+                if let receipts=queue.destinationReceipts,!receipts.isEmpty {
+                    Section("Recent completed exports") {
+                        ForEach(Array(receipts.reversed()),id:\.itemID) { receipt in
+                            if receipt.destination == .applicationFolder {
+                                Button { onOpenReceipt(receipt); dismiss() } label:{
+                                    Label(receipt.files.first.map{URL(fileURLWithPath:$0.relativePath).lastPathComponent} ?? "Saved media",systemImage:"folder")
+                                }
+                            } else {
+                                Label(receipt.destination == .photos ? "Saved to Photos" : "Share completed",systemImage:receipt.destination == .photos ? "photo" : "square.and.arrow.up")
+                            }
+                            Text(receipt.completedAt,style:.relative).font(.caption).foregroundStyle(.secondary)
+                        }
+                    }
                 }
             }
             .navigationTitle("queue.title")
@@ -189,6 +204,7 @@ struct DownloadQueueSheetView: View {
             Section("queue.current") {
                 ForEach(items) { item in
                     queueItemRow(item)
+                    if item.status == .awaitingAction { Button("Finish saving") { onRetry(item.id); dismiss() } }
                 }
             }
         }
