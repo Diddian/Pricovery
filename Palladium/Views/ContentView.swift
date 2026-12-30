@@ -11772,7 +11772,7 @@ private struct PricoveryNativeTeaching: View {
         work = Task { @MainActor in
             var keep = false
             defer { if !keep { proofScanner.close() }; if request == token { work = nil } }
-            func current() -> Bool {
+            @MainActor func current() -> Bool {
                 request == token && !Task.isCancelled && model.profileID == profile && session == signedIn &&
                     phase == .active && model.automatic
             }
@@ -13657,7 +13657,7 @@ private struct PricoveryBrowserView: View {
                 if continuationID == checkID { continuationTask = nil }
             }
             var gated = false
-            func valid() -> Bool {
+            @MainActor func valid() -> Bool {
                 !Task.isCancelled && searchID == id && continuationID == checkID &&
                     collecting && browserPhase == .active && feedModel.profileID == profileID && teachWithSession == session &&
                     UserDefaults.standard.object(forKey:"pricovery.continuous") as? Bool != false
