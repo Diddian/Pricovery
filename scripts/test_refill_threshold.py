@@ -67,6 +67,26 @@ check("a previously blocked tail can queue once the source is idle",rounds.offer
 rounds.clear()
 check("reset forgets fallback tail and pending mode",rounds.tailPending.isEmpty && rounds.offerTail("new",owners:[a]))
 
+let sources = (0..<7).map { URL(string:"https://site\\($0).fixture.test/feed")! }
+for interrupted in sources {
+    rounds.clear()
+    check("all sources queue at this tail",rounds.offerTail("pause",owners:sources))
+    let work = rounds.consume(interrupted)!
+    check("starting a job consumes exactly one source",rounds.pending.count == 6)
+    rounds.resume(work)
+    rounds.resume(work)
+    check("pausing requeues once and retains append-only mode",rounds.pending.count == 7 && rounds.tailPending.count == 7)
+    for source in sources { check("each resumed source remains append-only",rounds.consume(source)?.appendOnly == true) }
+    check("completed tail cannot start again",!rounds.offerTail("pause",owners:sources))
+    rounds.clear()
+    rounds.resume(work)
+    check("work from before a profile/feed reset cannot return",rounds.pending.isEmpty)
+}
+rounds.clear()
+check("regular refill queues",rounds.offer(a,anchor:"normal",owners:[a]))
+private let normal = rounds.consume(a)!
+rounds.resume(normal)
+check("regular refill keeps its original mode",rounds.consume(a)?.appendOnly == false)
 print("RESULT \\(checks-failures)/\\(checks)");exit(failures==0 ? 0:1)
 '''
 with tempfile.TemporaryDirectory() as d:

@@ -1808,6 +1808,13 @@ private struct FeedRefillWindow: Equatable {
     }
 }
 private struct FeedRefillRounds {
+    struct Request {
+        fileprivate let owner: URL
+        fileprivate let cycle: UUID
+        let appendOnly: Bool
+    }
+
+    private var cycle = UUID()
     private var anchors: [URL:[String]] = [:]
     private var tails: [String] = []
     private(set) var pending = Set<URL>()
@@ -1835,11 +1842,20 @@ private struct FeedRefillRounds {
         return true
     }
 
-    mutating func consume(_ owner: URL) {
-        pending.remove(owner)
-        tailPending.remove(owner)
+    @discardableResult
+    mutating func consume(_ owner: URL) -> Request? {
+        guard pending.remove(owner) != nil else { return nil }
+        return Request(owner:owner,cycle:cycle,appendOnly:tailPending.remove(owner) != nil)
     }
+
+    mutating func resume(_ request: Request) {
+        guard request.cycle == cycle else { return }
+        pending.insert(request.owner)
+        if request.appendOnly { tailPending.insert(request.owner) }
+    }
+
     mutating func clear() {
+        cycle = UUID()
         pending.removeAll()
         anchors.removeAll()
         tailPending.removeAll()
@@ -3673,7 +3689,7 @@ private final class PricoveryFeedModel: ObservableObject {
     private var shadowRequiredTapes = Set<String>()
     private var cursorOrder: [URL] = []
     @Published private(set) var refilling = false
-    private var refills: [URL:(id:UUID, task:Task<Void,Never>, appendOnly:Bool)] = [:] {
+    private var refills: [URL:(id:UUID, task:Task<Void,Never>, request:FeedRefillRounds.Request?)] = [:] {
         didSet {
             if refilling != !refills.isEmpty { refilling = !refills.isEmpty }
         }
@@ -3686,11 +3702,17 @@ private final class PricoveryFeedModel: ObservableObject {
             refillDecision(owner,.cancelled,refillWindows()[owner.absoluteString,default:FeedRefillWindow()])
         }
     }
-    private func cancelRefills() {
-        let owners = Array(refills.keys)
-        for job in refills.values { job.task.cancel() }
+    private func cancelRefills(resumeRounds: Bool = false) {
+        let interrupted = refills
         refills.removeAll()
-        for owner in owners { refillDecision(owner,.cancelled,refillWindows()[owner.absoluteString,default:FeedRefillWindow()]) }
+        for (owner, job) in interrupted {
+            job.task.cancel()
+            if resumeRounds, enabledSource(owner.absoluteString), let request = job.request {
+                autoRefresh.resume(request)
+            }
+            if freshRefillAttempt[owner.absoluteString] == job.id { freshRefillAttempt[owner.absoluteString] = nil }
+            refillDecision(owner,.cancelled,refillWindows()[owner.absoluteString,default:FeedRefillWindow()])
+        }
     }
     private var restarts: [URL] = []
     private var refillMisses: [URL:Int] = [:]
@@ -4114,7 +4136,7 @@ private final class PricoveryFeedModel: ObservableObject {
             guard let self else { return }
             received=await self.runTaughtArrival(owner,profile:profile,token:token,stamp:stamp,initial:true,load:load)
         }
-        refills[owner] = (stamp,job,false)
+        refills[owner] = (stamp,job,nil)
         await withTaskCancellationHandler(operation:{ await job.value },onCancel:{ job.cancel() })
         if refills[owner]?.id == stamp {
             refills[owner] = nil
@@ -4280,15 +4302,14 @@ private final class PricoveryFeedModel: ObservableObject {
                 return a.value == b.value ? a.key.absoluteString < b.key.absoluteString : a.value < b.value
             }
             guard let url = reload ?? page?.key ?? cursor else { break }
-            let freshRound = reload != nil && autoRefresh.pending.contains(url)
-            let appendOnly = freshRound && autoRefresh.tailPending.contains(url)
+            let request = reload != nil ? autoRefresh.consume(url) : nil
+            let appendOnly = request?.appendOnly == true
             let explicitlyRestarting = restarts.contains(url)
             let retainedOffset = (exploreBrowsing || appendOnly) && cursors[url]?.canAdvance != true && !explicitlyRestarting ? pageOffsets[url] : nil
             let offset = retainedOffset ?? (reload == nil && page?.key == url ? page?.value : nil)
-            if freshRound { autoRefresh.consume(url) }
             refillDecision(url,.running,window(url),attempt:true)
             let reopen = reload != nil && (explicitlyRestarting || cursors[url]?.canAdvance != true)
-            scheduleRefill(url,reopen:reopen,offset:offset,freshRound:freshRound,appendOnly:appendOnly)
+            scheduleRefill(url,reopen:reopen,offset:offset,request:request)
         }
     }
     @discardableResult
@@ -4300,9 +4321,10 @@ private final class PricoveryFeedModel: ObservableObject {
         return true
     }
 
-    private func scheduleRefill(_ url: URL, reopen: Bool, offset: Int?, freshRound: Bool, appendOnly: Bool) {
+    private func scheduleRefill(_ url: URL, reopen: Bool, offset: Int?, request: FeedRefillRounds.Request?) {
         let stamp = UUID(), token = generation, profile = profileID
-        if freshRound && !appendOnly { freshRefillAttempt[url.absoluteString] = stamp }
+        let freshRound = request != nil
+        if freshRound && request?.appendOnly != true { freshRefillAttempt[url.absoluteString] = stamp }
         let task = Task { @MainActor [weak self] in
             guard let self, !Task.isCancelled, self.refills[url]?.id == stamp else { return }
             defer {
@@ -4441,7 +4463,7 @@ private final class PricoveryFeedModel: ObservableObject {
                 if gated || self.cursors[url]?.livePage(profile:profile) == nil { self.parkShadow(url) }
             }
         }
-        refills[url] = (stamp,task,appendOnly)
+        refills[url] = (stamp,task,request)
     }
     private func finishMissingShadowRefill(_ owner: URL, stamp: UUID, rows: [PricoveryClip]) {
         guard !Task.isCancelled, refills[owner]?.id == stamp, enabledSource(owner.absoluteString) else { return }
@@ -6110,7 +6132,7 @@ private final class PricoveryFeedModel: ObservableObject {
         if focus { resetFeed() }
         source = url
         discoveryTask?.cancel()
-        cancelRefills()
+        cancelRefills(resumeRounds:!focus && automatic)
         let token = UUID(), account = profileID
         generation = token
         loading = true
@@ -6450,7 +6472,7 @@ private final class PricoveryFeedModel: ObservableObject {
         if !accepted.isEmpty { pending.append(contentsOf:accepted) }
         if !accepted.isEmpty && pending.count > 1 {
             let appendOnly = accepted.contains { clip in
-                clip.accountSource.flatMap(Self.webURL).flatMap { refills[$0]?.appendOnly } == true
+                clip.accountSource.flatMap(Self.webURL).flatMap { refills[$0]?.request?.appendOnly } == true
             }
             if !appendOnly { rankPending() }
             startAlternate()
@@ -6587,7 +6609,7 @@ private final class PricoveryFeedModel: ObservableObject {
         guard enabledSource(origin) else { message = "Feed saved. Turn it on in Sources to load posts."; return }
         cancelRefill(owner)
         if loading {
-            cancelRefills()
+            cancelRefills(resumeRounds:automatic)
             generation = UUID()
             discoveryTask?.cancel()
             loading = false
@@ -6658,7 +6680,7 @@ private final class PricoveryFeedModel: ObservableObject {
             await self.scanSavedFeed(request, owner:owner, stamp:stamp, token:token, fixThumbnail:fixThumbnail, installed:installed)
         }
         cursorHandedOff = true
-        refills[owner] = (stamp,task,false)
+        refills[owner] = (stamp,task,nil)
     }
 
     private func scanSavedFeed(_ request: BrowserFeed, owner: URL, stamp: UUID, token: UUID,
@@ -6778,7 +6800,7 @@ private final class PricoveryFeedModel: ObservableObject {
     func acceptFeedResults(_ rows: [PricoveryClip], owner: URL, fixThumbnail: String?, refillAttempt: UUID? = nil) {
         let origin = owner.absoluteString
         guard !rows.isEmpty, enabledSource(origin) else { return }
-        if refills[owner]?.appendOnly != true {
+        if refills[owner]?.request?.appendOnly != true {
             let corrected = Set(rows.filter { !$0.isImage && $0.taught == true }.map(\.stableKey))
             let plan=SitePrivacy.rules(entryURL(owner),profileID).continuation
             let replaced = pending.filter {
@@ -6859,11 +6881,12 @@ private final class PricoveryFeedModel: ObservableObject {
             pump()
         } else {
             if automatic {
-                for owner in refills.keys where cursors[owner] == nil && pageOffsets[owner] == nil && !restarts.contains(owner) {
+                for (owner, job) in refills where job.request == nil && cursors[owner] == nil &&
+                    pageOffsets[owner] == nil && !restarts.contains(owner) {
                     restarts.append(owner)
                 }
             }
-            cancelRefills()
+            cancelRefills(resumeRounds:automatic)
             stop()
             releaseAudio()
         }

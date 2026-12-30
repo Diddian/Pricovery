@@ -23,4 +23,6 @@ test "mixed refill and append-only tail coalesce without losing owners" {
     assert observed_append_only_sources() == 7
     assert observed_duplicate_tail() == 0
     assert observed_pending_after_consumption() == 0
+    assert observed_resumed_tail_mode() == 1
+    assert observed_stale_refill_restored() == 0
 }

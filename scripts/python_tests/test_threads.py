@@ -49,6 +49,27 @@ class ThreadsTests(unittest.TestCase):
         post["carousel_media"].append(video("Carousel8", REPLY))
         self.assertIsNone(threads_media(fixture(post), POST))
 
+    def test_bad_optional_thumbnail_metadata_keeps_the_video(self):
+        for metadata in (None, True, 42, "not a list", {"url": VIDEO}, [False, 42, {"url": None}]):
+            with self.subTest(metadata=metadata):
+                post = video("C0dE1234", VIDEO)
+                post["image_versions2"] = {"candidates": metadata}
+                result = threads_media(fixture(post), POST)
+                self.assertEqual(result["formats"][0]["url"], VIDEO)
+                self.assertIsNone(result["thumbnail"])
+
+    def test_open_graph_cannot_hide_ambiguous_structured_media(self):
+        post = video("C0dE1234", VIDEO)
+        post["carousel_media"] = [video("Carousel7", REPLY)]
+        og = f'<link rel="canonical" href="{POST}"><meta property="og:video" content="{VIDEO}">'
+        self.assertIsNone(threads_media(fixture(post) + og, POST))
+
+    def test_conflicting_canonical_documents_are_rejected(self):
+        conflict = POST.replace("C0dE1234", "Other123")
+        html = fixture(video("C0dE1234", VIDEO))
+        html += f'<link rel="canonical" href="{conflict}"><link rel="canonical" href="{POST}">'
+        self.assertIsNone(threads_media(html, POST))
+
     def test_never_uses_another_post_or_conflicting_streams(self):
         self.assertIsNone(threads_media(fixture(video("Reply123", REPLY)), POST))
         self.assertIsNone(threads_media(fixture(video("C0dE1234", VIDEO), video("C0dE1234", REPLY)), POST))

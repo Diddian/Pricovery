@@ -85,6 +85,13 @@ measured["append_only_sources"] = rounds.tailPending.count
 for owner in owners { rounds.consume(owner) }
 observe("duplicate_tail", rounds.offerTail("last",owners:owners))
 measured["pending_after_consumption"] = rounds.pending.count + rounds.tailPending.count
+_ = rounds.offerTail("interrupted",owners:owners)
+let interrupted = rounds.consume(owners[0])!
+rounds.resume(interrupted)
+observe("resumed_tail_mode", rounds.consume(owners[0])?.appendOnly == true)
+rounds.clear()
+rounds.resume(interrupted)
+observe("stale_refill_restored", rounds.pending.contains(owners[0]))
 
 let json = try JSONSerialization.data(withJSONObject:measured,options:[.sortedKeys])
 print("OBSERVATIONS " + String(decoding:json,as:UTF8.self))

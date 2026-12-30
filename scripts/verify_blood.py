@@ -58,6 +58,7 @@ def main():
                 "stale_generation": (1, "async source action stays on the exact selected tape"),
                 "overlapping_claim": (1, "one lease with browser borrowing and seven eligible sources"),
                 "append_only_sources": (6, "mixed refill and append-only tail coalesce without losing owners"),
+                "resumed_tail_mode": (0, "mixed refill and append-only tail coalesce without losing owners"),
             }
             for field, (wrong, test) in cases.items():
                 result = run({**observations, field: wrong}, field)

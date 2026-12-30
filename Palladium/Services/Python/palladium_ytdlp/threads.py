@@ -45,7 +45,7 @@ class _PostPage(HTMLParser):
         super().__init__()
         self.meta = {}
         self.documents = []
-        self.canonical = None
+        self.canonical = []
         self._data = None
 
     def handle_starttag(self, tag, attributes):
@@ -56,7 +56,7 @@ class _PostPage(HTMLParser):
             if key and key.startswith("og:") and value:
                 self.meta.setdefault(key, []).append(value)
         elif tag == "link" and attrs.get("rel") == "canonical":
-            self.canonical = attrs.get("href")
+            self.canonical.append(attrs.get("href"))
         elif tag == "script" and len(self.documents) < 80 and (
             attrs.get("type") in ("application/json", "application/ld+json")
             or attrs.get("id") == "__NEXT_DATA__"
@@ -102,13 +102,29 @@ def _video_formats(post):
     return list(formats.values())
 
 
-def _post_video(post):
-    choices = [(post, _video_formats(post))]
+def _post_videos(post):
+    primary = _video_formats(post)
+    videos = [(post, primary)] if primary else []
     carousel = post.get("carousel_media")
     if isinstance(carousel, list):
-        choices.extend((item, _video_formats(item)) for item in carousel[:24] if isinstance(item, dict))
-    videos = [(item, formats) for item, formats in choices if formats]
-    return videos[0] if len(videos) == 1 else (None, [])
+        for item in carousel:
+            if not isinstance(item, dict):
+                continue
+            formats = _video_formats(item)
+            if formats:
+                videos.append((item, formats))
+                if len(videos) > 1:
+                    break
+    return videos
+
+
+def _thumbnail(video):
+    images = video.get("image_versions2")
+    candidates = images.get("candidates") if isinstance(images, dict) else None
+    if not isinstance(candidates, list):
+        return None
+    return next((url for image in candidates[:24] if isinstance(image, dict)
+                 and (url := _asset_url(image.get("url")))), None)
 
 
 def threads_media(html, target):
@@ -119,7 +135,7 @@ def threads_media(html, target):
     code, canonical = identity
     page = _PostPage()
     page.feed(html)
-    declared = [page.canonical, *page.meta.get("og:url", ())]
+    declared = [*page.canonical, *page.meta.get("og:url", ())]
     declared_ids = {match[0] for value in declared if (match := threads_post(value))}
     if declared_ids and declared_ids != {code}:
         return None
@@ -132,23 +148,18 @@ def threads_media(html, target):
         node = pending.pop()
         if isinstance(node, dict):
             if node.get("code") == code or node.get("shortcode") == code:
-                video, formats = _post_video(node)
-                if formats:
+                videos = _post_videos(node)
+                if len(videos) > 1:
+                    return None
+                if videos:
+                    video, formats = videos[0]
                     assets = {item["url"] for item in formats}
                     if result and assets.isdisjoint(item["url"] for item in result["formats"]):
                         return None
                     if result is None or len(formats) > len(result["formats"]):
-                        images = video.get("image_versions2")
-                        thumbs = images.get("candidates") if isinstance(images, dict) else None
-                        thumbnail = next((url for image in (thumbs or []) if isinstance(image, dict)
-                                          and (url := _asset_url(image.get("url")))), None)
                         user = node.get("user")
-                        result = {"formats": formats, "description": _description(node), "thumbnail": thumbnail,
+                        result = {"formats": formats, "description": _description(node), "thumbnail": _thumbnail(video),
                                   "uploader": user.get("username") if isinstance(user, dict) else None}
-                elif isinstance(node.get("carousel_media"), list) and sum(
-                    bool(_video_formats(item)) for item in node["carousel_media"][:24] if isinstance(item, dict)
-                ) > 1:
-                    return None
             pending.extend(reversed(list(node.values())[:500]))
         elif isinstance(node, list):
             pending.extend(reversed(node[:500]))

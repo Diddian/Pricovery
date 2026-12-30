@@ -44,9 +44,9 @@ class FeedContract(unittest.TestCase):
         self.assertIn("guard enabled, automatic, !loading", model)
 
     def test_tail_fallback_appends_through_the_retained_source(self):
-        self.assertIn("let appendOnly = freshRound && autoRefresh.tailPending.contains(url)", model)
+        self.assertIn("let appendOnly = request?.appendOnly == true", model)
         self.assertIn("(exploreBrowsing || appendOnly) && cursors[url]?.canAdvance != true", model)
-        self.assertIn("if refills[owner]?.appendOnly != true", model)
+        self.assertIn("if refills[owner]?.request?.appendOnly != true", model)
         self.assertIn("if !appendOnly { rankPending() }", model)
         tail = model.split("private func queueTailRefill(", 1)[1].split("private func scheduleRefill(", 1)[0]
         self.assertNotIn("refresh(", tail)
