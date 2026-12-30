@@ -5,17 +5,23 @@ s=Path(sys.argv[1] if len(sys.argv)>1 else 'Palladium/Views/ContentView.swift').
 def section(a,b):return s.split(a,1)[1].split(b,1)[0] if a in s and b in s.split(a,1)[1] else ''
 picker=section('private struct SnapshotPairPicker:','private enum ReviewedFeedPurpose')
 teach=section('private struct PricoveryFeedReview:','private struct PricoveryBrowserView:')
-corr=section('func pairFromFeed(','func openBrowser(')
+corr=section('func pairFromFeed(','fileprivate func isTeachingExcluded')
 activate=section('func activate(_ id:','private func prepareImage')
 checks={
  'two stage Teach and confirm': 'Button("Pair thumbnail") { openPairStage() }' in teach and '.sheet(item:$stage,onDismiss:' in teach and 'save(.teach,pairs:pairs)' in teach,
  'reuse current fetched snapshot': 'report.samples.filter' in teach and 'PairSnapshot.make' in teach and 'model.downloadURL' in teach,
- 'same picker for corrections': s.count('SnapshotPairPicker(snapshot:snapshot,findMore:')==2 and 'func correctSnapshotPair' in corr,
+ 'same picker for corrections': s.count('SnapshotPairPicker(snapshot:snapshot,')==2 and 'func correctSnapshotPair' in corr,
  'correction does not browse or fetch listing': 'pages.filter { $0.accountSource == owner }' in corr and not any(x in corr for x in ['openBrowser(', 'web.load(', 'discover(', 'refresh(']) and 'verifiedURL:pair.actual' in corr,
  'repeat and undo': 'pairs.append(' in picker and 'ForEach(pairs)' in picker and 'Button("Undo"' in picker,
  'validated direct or known-post playback with no visible browser': 'preview.sample(target,post:candidate.actual == nil' in picker and 'preview.sample(post,post:true' in picker and 'result == .video' in picker and 'FeedPairPolicy.match' in picker and 'openBrowser(' not in picker,
  'safe no-pair existing lesson': 'allowWithoutPairs:canSave' in teach and 'pairs.isEmpty && (snapshot.isCorrection || !snapshot.allowWithoutPairs)' in picker,
- 'persist only evidenced relationship': 'if let (post,group) = verified' in corr and 'plan.explicitThumbnailPair = true' in corr and 'label the thumbnail and full video in the same card' in corr,
+ 'persist exact correction; activate reusable relationship only after distinct evidence': 'recordManualPairs([pair]' in corr and 'recordVerifiedThumbnailGroup(post:post,group:group)' in s and 'proposal.subjects.count >= 2' in s and 'Verify another post' in corr,
+ 'preview is not a staged pair': 'pendingPair = .init(' in picker and 'pairs.append(' not in section('private func choose(_ candidate: SnapshotVideo)','private func photoKey(') and 'pairs.append(pair)' in section('private func addPair()','private func selectPhoto('),
+ 'actual image and video proof precede Add': 'readyPhotos.contains(photoKey(pair.poster))' in picker and 'preview.player.currentItem?.status == .readyToPlay' in picker and '(preview.player.currentItem?.asset as? AVURLAsset)?.url == pair.actual' in picker and 'result == .video' in picker,
+ 'final commit cannot skip pending pair or invalid source': 'guard validPairs, pendingPair == nil else { return }' in picker and 'pendingPair != nil || !validPairs' in picker and 'snapshot.profile == model.profileID' in section('private var validPairs: Bool','private func tile('),
+ 'retry retains only explicit additions in the same session': 'preserveDraft(); request = UUID(); preview.reset(); findMore()' in picker and 'draft?.retain(pairs,entry:snapshot.entry,profile:snapshot.profile,seed:snapshot.seed)' in picker and 'seedKey == Self.key(seed)' in s and 'copy.verifiedPlayer = nil' in s,
+ 'review reopens retained pair choices and respects exclusions': 'rows:rows + pairRows' in teach and 'excludedIDs.contains($0.poster.id)' in teach and 'excludedIDs.contains($0.video.id)' in teach and s.count('pairDraft:pairingDraft')==2,
+ 'preview cancellation preserves existing pairs and invalidates request': 'request = UUID(); preview.reset(); pendingPair = nil; video = nil; busy = false' in picker and 'Button("Cancel preview")' in picker,
  'all confirmed examples excluded from feed': 'for pair in batch.confirmedPairs' in s,
  'deferred media teardown, generation scoped': '500_000_000' in activate and 'self.generation == stamp' in activate and 'self.pruneFiles(keeping:retain)' in activate,
  'warm transition preserves old player pause': 'stop(preservingPump: preservingPump || alreadyPrepared)' in activate and 'index - 1' in activate and 'if key == activeID || !enabled { player.pause()' in s,

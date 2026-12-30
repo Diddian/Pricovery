@@ -6,6 +6,8 @@ a=s.index('private enum FeedDirection:');b=s.index('private struct FeedPosition:
 plan=s[a:b]
 a=s.index('    struct Rules: Codable, Equatable {');b=s.index('    struct Lesson: Identifiable',a)
 storage=s[a:b]
+a=s.index('    enum Role: String, CaseIterable');b=s.index('    static let textLabelCandidates',a)
+storage=s[a:b]+'\n'+storage
 a=s.index('    static func listingURL(_ page: URL) -> URL?');b=s.index('    // Keep an entry point',a)
 normalize=s[a:b]
 h=r'''
@@ -14,7 +16,7 @@ import CryptoKit
 enum PricoveryBookmarks {
     static func fingerprint(_ s:String)->String { Data(SHA256.hash(data:Data(s.utf8))).base64EncodedString() }
 }
-private struct PricoveryClip { let url:String; var postLink:String?=nil; var thumbnail:String?=nil; var isImage=false; var gallery:[PricoveryClip]?=nil; var cardEvidence:FeedCardEvidence?=nil }
+private struct PricoveryClip { let url:String; var postLink:String?=nil; var accountSource:String?=nil; var thumbnail:String?=nil; var isImage=false; var gallery:[PricoveryClip]?=nil; var cardEvidence:FeedCardEvidence?=nil }
 private struct SnapshotPair { let poster:PricoveryClip; let video:PricoveryClip }
 enum PricoveryProfilePolicy {
     static func playlist(_ u:URL)->Bool { false }
@@ -36,11 +38,14 @@ do {
 let videoShape = "article|img>a|attribute"
 func cover(_ i:Int, shape:String = videoShape) -> PricoveryClip {
     let path = "https://objects.test/media/asset-\(i * 13).mp4?token=synthetic"
-    return .init(url:"https://images.test/\(i * 29).jpg",postLink:"https://fixture.test/post/\(i)",
+    return .init(url:"https://images.test/\(i * 29).jpg",postLink:"https://fixture.test/post/\(i)",accountSource:"https://fixture.test/feed",
         isImage:true,cardEvidence:.init(shape:shape,role:.thumbnail,stream:path))
 }
 var correction = FeedContinuation()
-precondition(correction.recordCard(cover(1),action:.pair))
+precondition(!correction.recordCard(cover(1),action:.pair))
+precondition(correction.observedPair(cover(2)) == nil)
+precondition(!correction.recordCard(cover(1),action:.pair))
+precondition(correction.recordCard(cover(2),action:.pair))
 let sample = (1...12).map { cover($0) }
 let decodedRules = try JSONDecoder().decode(FeedContinuation.self,from:JSONEncoder().encode(correction))
 let current = sample.compactMap(decodedRules.observedPair)
@@ -57,7 +62,8 @@ let ad = PricoveryClip(url:"https://images.test/promo.jpg",isImage:true,
 precondition(decodedRules.observedPair(photo) == nil)
 precondition(correction.recordAd(ad) && correction.excludedAd(ad) && !correction.excludedAd(photo))
 precondition(correction.recordPhoto(photo,resource:photo.url) && !correction.suppressedPoster(photo))
-precondition(correction.hidePhoto(cover(2)) && correction.suppressedPoster(cover(7)) && !correction.suppressedPoster(photo))
+precondition(correction.hidePhoto(cover(2)) && correction.suppressedPoster(cover(2)) && !correction.suppressedPoster(cover(7)))
+precondition(correction.hidePhoto(cover(3)) && correction.suppressedPoster(cover(7)) && !correction.suppressedPoster(photo))
 let correctionSettings = SitePrivacy.Rules(continuation:decodedRules)
 precondition(SitePrivacy.save(correctionSettings,one,p))
 precondition(SitePrivacy.rules(one,p).continuation?.observedPair(cover(44)) != nil)
@@ -136,6 +142,56 @@ check(SitePrivacy.save(photo,one,p),"intentional photo durable")
 check(SitePrivacy.rules(one,p).continuation?.explicitPhoto(freshPoster)==true && SitePrivacy.rules(one,p).continuation?.suppressedPoster(freshPoster)==false,"photo overrides prior exact pair after reload")
 private let serialized=String(data:try! JSONEncoder().encode(photo.continuation!),encoding:.utf8)!
 check(!serialized.contains("https://") && !serialized.contains("token=") && !serialized.contains("cdn.fixture.test"),"no raw signed URL persisted in exact media evidence")
+
+// Exact production storage CAS: failed write must restore fields as well as media.
+let oldFields=["body>h1":"title"], newFields=["body>h2":"title"]
+check(SitePrivacy.storeFields(oldFields,page:one,profile:p),"prior labels saved")
+private let previous=SitePrivacy.rules(one,p)
+private let revision=SitePrivacy.lessonRevision(one,profile:p)!
+private let otherRevision=SitePrivacy.lessonRevision(two,profile:p)!
+private var replacement=previous
+replacement.continuation?.direction = .right
+let failedWrite:Bool?=SitePrivacy.writeLesson([one],profile:p,expected:[one:revision]){
+    _=SitePrivacy.save(replacement,one,p)
+    _=SitePrivacy.storeFields(newFields,page:one,profile:p)
+    return nil
+}
+check(failedWrite==nil && SitePrivacy.rules(one,p)==previous && SitePrivacy.fields(one,p)==oldFields,
+      "failed transaction restores active media and labels")
+check(SitePrivacy.lessonRevision(one,profile:p)==revision,"failed transaction exact revision")
+private let draft=SitePrivacy.draftDigest(rules:replacement,fields:newFields)!
+private let proof=SitePrivacy.LessonVerificationReceipt(draftDigest:draft,playablePosts:5,automaticLoads:3,negativeControlsPassed:true)
+private let inadequate=SitePrivacy.LessonVerificationReceipt(draftDigest:draft,playablePosts:4,automaticLoads:3,negativeControlsPassed:true)
+var called=false
+let unverified:Bool?=SitePrivacy.writeLesson([one],profile:p,expected:[one:revision],receipt:inadequate){ called=true; return true }
+check(unverified==nil && !called,"four posts cannot publish a verified method")
+let promoted:Bool?=SitePrivacy.writeLesson([one],profile:p,expected:[one:revision],receipt:proof){
+    guard SitePrivacy.save(replacement,one,p),SitePrivacy.storeFields(newFields,page:one,profile:p) else { return nil }
+    return true
+}
+check(promoted==true && SitePrivacy.lessonVerification(one,profile:p)==proof,"tested revision receipt follows committed rule")
+check(SitePrivacy.lessonRevision(two,profile:p)==otherRevision,"successful promotion preserves unrelated listing revision")
+called=false
+let stale:Bool?=SitePrivacy.writeLesson([one],profile:p,expected:[one:revision]){ called=true; return true }
+check(stale==nil && !called,"stale revision refuses before touching storage")
+private let committed=SitePrivacy.lessonRevision(one,profile:p)!
+let different:Bool?=SitePrivacy.writeLesson([one],profile:p,expected:[one:committed],receipt:proof){
+    _=SitePrivacy.save(previous,one,p);return true
+}
+check(different==nil && SitePrivacy.rules(one,p)==replacement && SitePrivacy.lessonVerification(one,profile:p)==proof,
+      "post-proof mutation restores prior verified revision")
+let snapshot=SitePrivacy.lessonSnapshot(one,profile:p)
+let storageKeys=Array(snapshot.keys)
+let journalKey="pricovery.lesson.write-journal.v1"
+UserDefaults.standard.set(["keys":storageKeys,"previous":snapshot],forKey:journalKey)
+for storageKey in storageKeys { UserDefaults.standard.removeObject(forKey:storageKey) }
+check(SitePrivacy.recoverInterruptedLessonWrite() && SitePrivacy.rules(one,p)==replacement &&
+      SitePrivacy.fields(one,p)==newFields && SitePrivacy.lessonVerification(one,profile:p)==proof,
+      "interrupted transaction restores rules, labels and proof together")
+check(UserDefaults.standard.object(forKey:journalKey)==nil,"journal clears only after restoration")
+check(SitePrivacy.storeFields(oldFields,page:one,profile:p) && SitePrivacy.lessonVerification(one,profile:p)==nil,
+      "manual label edit invalidates obsolete proof")
+
 CLEAR
 cleanup()
 if failures > 0 { exit(1) }

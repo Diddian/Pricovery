@@ -21,17 +21,26 @@ final class PairUITests: XCTestCase {
         XCTAssertTrue(app.navigationBars["Pair media"].waitForExistence(timeout:10))
         capture(app,"B16 second stage")
         let photo=app.buttons["pair.photo.0"], video=app.buttons["pair.video.1"]
-        expectation(for:NSPredicate(format:"value == 'Preview ready'"),evaluatedWith:video);waitForExpectations(timeout:20)
-        expectation(for:NSPredicate(format:"value == 'Preview ready'"),evaluatedWith:photo);waitForExpectations(timeout:20)
+        expectation(for:NSPredicate(format:"value == 'Still preview, tap to play'"),evaluatedWith:video);waitForExpectations(timeout:20)
+        expectation(for:NSPredicate(format:"value == 'Photo preview ready'"),evaluatedWith:photo);waitForExpectations(timeout:20)
         capture(app,"B17 real no-poster video first frame")
         photo.tap()
         let status=app.staticTexts["pair.status"]
         XCTAssertEqual(status.label,"Choose its full video.")
         video.tap() // Different post IDs: explicit A→B must be accepted.
+        let add = app.buttons["pair.add"]
+        XCTAssertTrue(add.waitForExistence(timeout:15))
+        XCTAssertFalse(app.buttons["pair.confirm"].isEnabled,"Uncommitted preview cannot save a pairing")
+        expectation(for:NSPredicate(format:"enabled == true"),evaluatedWith:add);waitForExpectations(timeout:20)
+        XCTAssertFalse(app.buttons.matching(NSPredicate(format:"label CONTAINS 'Undo'")).firstMatch.exists,"Preview alone must not stage a pair")
+        add.tap()
         XCTAssertTrue(app.buttons.matching(NSPredicate(format:"label CONTAINS 'Undo'")).firstMatch.waitForExistence(timeout:15))
-        XCTAssertTrue(status.label.contains("Exact pair verified"))
+        XCTAssertTrue(status.label.contains("Exact pair added"))
         capture(app,"B17 verified manual different-URL pair")
         app.buttons["pair.photo.1"].tap();app.buttons["pair.video.0"].tap()
+        XCTAssertTrue(add.waitForExistence(timeout:15))
+        expectation(for:NSPredicate(format:"enabled == true"),evaluatedWith:add);waitForExpectations(timeout:20)
+        add.tap()
         let undo=app.buttons.matching(NSPredicate(format:"label CONTAINS 'Undo'"))
         for _ in 0..<4 where undo.count<2 { app.swipeUp() }
         XCTAssertEqual(undo.count,2);capture(app,"B16 repeated pairs")
@@ -48,6 +57,10 @@ final class PairUITests: XCTestCase {
         XCTAssertTrue(app.navigationBars["Correct thumbnail"].waitForExistence(timeout:10))
         capture(app,"B16 loaded feed picker")
         app.buttons["pair.video.1"].tap()
+        let add = app.buttons["pair.add"]
+        XCTAssertTrue(add.waitForExistence(timeout:15))
+        expectation(for:NSPredicate(format:"enabled == true"),evaluatedWith:add);waitForExpectations(timeout:20)
+        add.tap()
         XCTAssertTrue(app.buttons.matching(NSPredicate(format:"label CONTAINS 'Undo'")).firstMatch.waitForExistence(timeout:15))
         app.buttons["pair.confirm"].tap()
         XCTAssertTrue(app.staticTexts["Manual correction playing without navigation"].waitForExistence(timeout:15))
@@ -67,6 +80,10 @@ final class PairUITests: XCTestCase {
         XCTAssertTrue(app.navigationBars["Correct thumbnail"].waitForExistence(timeout:10))
         capture(app,"B17 current video-classified Pair action")
         app.buttons["pair.video.1"].tap()
+        let add = app.buttons["pair.add"]
+        XCTAssertTrue(add.waitForExistence(timeout:15))
+        expectation(for:NSPredicate(format:"enabled == true"),evaluatedWith:add);waitForExpectations(timeout:20)
+        add.tap()
         XCTAssertTrue(app.buttons.matching(NSPredicate(format:"label CONTAINS 'Undo'")).firstMatch.waitForExistence(timeout:15))
         app.buttons["pair.confirm"].tap()
         XCTAssertTrue(app.staticTexts["Manual correction playing without navigation"].waitForExistence(timeout:20))

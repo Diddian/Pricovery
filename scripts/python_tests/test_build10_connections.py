@@ -93,7 +93,7 @@ class Connections(unittest.TestCase):
         self.includes(swift, "prefs.set(bytes,forKey:sourceKey)", "result.continuation?.clearPrivateMediaEvidence()")
         self.includes(swift,"let method = Method(media:value.media,previewMode:value.previewMode,continuation:value.continuation)", "site.hidden = value.hidden")
         self.includes(browser, "publishMethod:false", "findStreams(.playing,entry:entry,draft:rules,session:teachWithSession)")
-        self.includes(browser, "SitePrivacy.save(rules,target,profileID)", "profileID == feedModel.profileID")
+        self.includes(browser, "SitePrivacy.save(rules,storageTarget,profileID)", "profileID == feedModel.profileID")
 
     def test_S4_teaching(self):
         confirm = section("private func confirmPick()", "var body: some View")
@@ -132,8 +132,8 @@ class Connections(unittest.TestCase):
         self.assertNotIn("visited.count < 16", swift)
 
     def test_R5_thumb_lesson_applies_to_siblings(self):
-        self.includes(feed, "teachThumbnail(clip,post:post)", "upgradeCards(owner,group:group",
-                      "learnedCard(candidate", "retryListing(owner)", "FeedContinuation.cardGroup(post) == group")
+        self.includes(feed, "teachThumbnail(clip,post:post)", "recordManualPairs([pair]", "retryListing(owner)")
+        self.includes(swift, "recordVerifiedThumbnailGroup(post:post,group:group)", "proposal.subjects.count >= 2")
         self.includes(swift, "listing.continuation = plan", "var thumbnailGroup: String?", "site.hidden = value.hidden",
                       "let playlist = PricoveryProfilePolicy.playlist(entryURL(url))", '"list","playlist","playlist_id"')
 
@@ -278,5 +278,5 @@ class Connections(unittest.TestCase):
     def test_L4_upgrade(self):
         self.includes(swift, "var enabled: Bool? = nil", "enabled ?? true", "pricovery.profiles.v1", "Self.fingerprint(clip.id)")
         self.includes(settings,"settingsRow(title:\"Console\"")
-        self.assertIn('"APP_BUILD": "24"',(root/"Palladium.xcodeproj/project.xcproj").read_text())
-        self.assertIn("APP_BUILD = 24;",(root/"Xcode26/project.pbxproj").read_text())
+        self.assertIn('"APP_BUILD": "25"',(root/"Palladium.xcodeproj/project.xcproj").read_text())
+        self.assertIn("APP_BUILD = 25;",(root/"Xcode26/project.pbxproj").read_text())

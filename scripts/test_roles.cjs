@@ -221,3 +221,40 @@ const textOnly=make('div',b24list),detached=make('p',textOnly,{textContent:'Not 
 const multi=make('div',b24list),multiLabel=make('p',multi,{textContent:'Ambiguous'});make('video',multi,{currentSrc:uri('multi1.mp4')});make('video',multi,{currentSrc:uri('multi2.mp4')});selectors[groupPath].push(multiLabel);
 const inferred=globalThis.__pricoveryFields();check('text-only and multi-player siblings cannot receive invented post roles',!inferred.scope(detached)&&!inferred.scope(multiLabel)&&!inferred.role(detached)&&!inferred.role(multiLabel));
 console.log(count+' role and inspection checks passed including device boundary reproduction');
+// Build 25: actual text audit survives absent media and distinguishes each saved
+// selector from inferred current-card content; no literal text gets persisted.
+for(const c of b24cards){c.label.getBoundingClientRect=outside;c.image.getBoundingClientRect=outside;if(c.player)c.player.getBoundingClientRect=outside;}
+active.player.getBoundingClientRect=()=>({left:0,top:80,right:380,bottom:650,width:380,height:570});
+active.label.getBoundingClientRect=()=>({left:0,top:300,right:300,bottom:360,width:300,height:60});
+b24cards[1].label.getBoundingClientRect=()=>({left:0,top:10,right:300,bottom:60,width:300,height:50});
+const absentRule='body>main:nth-of-type(1)>div:nth-of-type(9)>p:nth-of-type(1)';fields[absentRule]='binding';call('loadLayout',{fields});
+let textReport=view();
+check('actual live text audit reports inferred current title and distinguishes visible other-post saved title',textReport.textAudit?.some(x=>x.inferred&&x.current&&x.text===active.label.textContent)&&textReport.textAudit?.some(x=>!x.inferred&&!x.current&&x.status==='Visible, other post'&&x.text===b24cards[1].label.textContent));
+check('missing selector and offscreen labels are explicit; hidden text not exposed',textReport.textAudit?.some(x=>x.path===absentRule&&x.status==='No match')&&textReport.textAudit?.some(x=>x.status==='Off-screen or hidden'&&!x.text));
+active.player.getBoundingClientRect=outside;
+for(const c of b24cards)if(c.player)c.player.getBoundingClientRect=outside;
+for(const v of all.filter(x=>x.localName==='video'||x.localName==='img'))v.getBoundingClientRect=outside;
+textReport=view();check('current text remains inspectable even when no media was extracted',textReport.status==='No extracted media in view'&&textReport.textAudit?.some(x=>x.visible&&x.text===active.label.textContent&&x.status==='Visible, post not identified'));
+const exactTitleSelector=prefix+':nth-of-type(2)>p:nth-of-type(1)';
+const previewArgs={selector:exactTitleSelector,expectedPage:loc.href,getComputedStyle:()=>({display:'block',visibility:'visible',opacity:'1'})};
+const staged=JSON.parse(call('previewLabelText',previewArgs));
+check('visual text staging reads actual value before changing any role',staged.text===b24cards[1].label.textContent&&staged.selector===exactTitleSelector&&fields[exactTitleSelector]==='title');
+check('explicit confirmation validates actual staged text',!!call('labelSelection',{...previewArgs,role:'title',fields,expectedText:staged.text}));
+b24cards[1].label.textContent='Recycled post';
+check('recycled visible text cannot be confirmed after staging',call('labelSelection',{...previewArgs,role:'title',fields,expectedText:staged.text})==='');
+console.log(count+' role and inspection checks passed including actual text and stage confirmation');
+// Build 25 follow-up: validate a staged role against a draft layout without
+// changing the previously installed one. Title-only evidence needs no video.
+let oldLayout=globalThis.__pricoveryFields;
+const draftFields={...fields};
+const candidateText=b24cards[1].label.textContent;
+const roleArgs25={selector:exactTitleSelector,expectedPage:loc.href,role:'title',fields:draftFields,expectedText:candidateText,getComputedStyle:()=>({display:'block',visibility:'visible',opacity:'1'})};
+const draftValidate=(args)=>{const previous=globalThis.__pricoveryFields;try{call('loadLayout',{fields:args.fields});return call('validateDraftLabel',args)}finally{globalThis.__pricoveryFields=previous}};
+check('live title-only draft passes without paired video; prior active layout restored',draftValidate(roleArgs25)===true&&globalThis.__pricoveryFields===oldLayout);
+check('stale text draft fails while prior active layout remains unchanged',draftValidate({...roleArgs25,expectedText:'stale'})===false&&globalThis.__pricoveryFields===oldLayout);
+const photoLabel='body>main:nth-of-type(1)>div:nth-of-type(1)>div:nth-of-type(2)>div:nth-of-type(5)>img:nth-of-type(1)';selectors[photoLabel]=[b24cards[4].image];b24cards[4].image.getBoundingClientRect=()=>({left:0,top:100,right:400,bottom:700,width:400,height:600});
+check('photo label validates actual observed image URL without requiring title or video',draftValidate({...roleArgs25,selector:photoLabel,role:'photo',expectedText:'',fields:{...fields,[photoLabel]:'photo'}}));
+const adLabel='body>main:nth-of-type(1)>div:nth-of-type(1)>div:nth-of-type(2)>div:nth-of-type(5)';selectors[adLabel]=[b24cards[4].root];
+check('ad label validates source exclusion without requiring video',draftValidate({...roleArgs25,selector:adLabel,role:'ad',expectedText:'',fields:{...fields,[adLabel]:'ad'}}));
+call('loadLayout',{fields:{...fields,[adLabel]:'ad'}});const adCheck=view();check('ad capture evidence remains visible in diagnostic even when excluded from canonical feed',adCheck.roleAudit?.some(x=>x.role==='ad'&&x.observed));
+console.log(count+' role and inspection checks passed including transactional role validation');
