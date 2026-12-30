@@ -1145,6 +1145,14 @@ enum PricoveryProfilePolicy {
         return URL(string:"https://" + host + canonical)
     }
 
+    static func threadsPost(_ address: URL) -> URL? {
+        guard address.scheme == "https", address.user == nil, address.password == nil, address.port == nil,
+              let host = address.host?.lowercased(), ["threads.com","www.threads.com","threads.net","www.threads.net"].contains(host),
+              address.path.range(of:#"^/(?:@[A-Za-z0-9_.]{1,60}/post|t)/[A-Za-z0-9_-]{5,32}/?$"#,options:.regularExpression) != nil
+        else { return nil }
+        return URL(string:"https://" + host + "/" + address.path.trimmingCharacters(in:CharacterSet(charactersIn:"/")))
+    }
+
     static func playlist(_ address: URL) -> Bool {
         let path = address.pathComponents.map { $0.lowercased() }
         if path.contains("playlist") || path.contains("playlists") || path.contains("sets") { return true }
@@ -1498,7 +1506,7 @@ private enum PricoveryLoadedSearch {
 
 private struct PricoveryClip: Codable, Identifiable, Hashable {
     let url: String
-    let title: String
+    var title: String
     var thumbnail: String?
     var kind: String? = nil
     var originalPage: String? = nil
@@ -3556,6 +3564,7 @@ private final class PricoveryFeedModel: ObservableObject {
     }
     private func newScanner(_ url: URL, reusing cursor: PortraitScanner? = nil) -> PortraitScanner {
         let scanner = cursor ?? PortraitScanner()
+        scanner.passive = true
         let learned = activeProfile.sources.first(where:{ $0.url == url.absoluteString })
         scanner.demonstrationKeys = learned?.demonstrationKeys ?? []
         scanner.learnedMedia = SitePrivacy.rules(entryURL(url),profileID).continuation
@@ -3601,6 +3610,13 @@ private final class PricoveryFeedModel: ObservableObject {
     // Each cursor owns one live DOM, never the active AVPlayer. Stop once a
     // site dries up or a profile changes. No website is rendered in the pager.
     private var cursors: [URL:PortraitScanner] = [:]
+    private var shadowLease: UUID?
+    private var shadowWaiters: [UUID] = []
+    private var shadowFollow: Task<Void,Never>?
+    private var shadowCheckpoints: [URL:PortraitScanner.Checkpoint] = [:]
+    private var focusedCheckpoints: [URL:(id:String, position:PortraitScanner.Checkpoint)] = [:]
+    private var directTapeProofs: [String:URL] = [:]
+    private var shadowRequiredTapes = Set<String>()
     private var cursorOrder: [URL] = []
     @Published private(set) var refilling = false
     private var refills: [URL:(id:UUID, task:Task<Void,Never>, appendOnly:Bool)] = [:] {
@@ -3867,6 +3883,10 @@ private final class PricoveryFeedModel: ObservableObject {
         }
     }
     private func endCursors() {
+        shadowFollow?.cancel()
+        shadowFollow = nil
+        shadowCheckpoints.removeAll()
+        focusedCheckpoints.removeAll()
         cancelRefills()
         for cursor in cursors.values { cursor.close() }
         cursors.removeAll()
@@ -3886,29 +3906,114 @@ private final class PricoveryFeedModel: ObservableObject {
         activeCollection.removeAll()
         visitedPlaylists.removeAll()
     }
-    private func retainCursor(_ scanner: PortraitScanner, for url: URL) {
-        guard automatic, scanner.canAdvance else { scanner.close(); return }
-        if let old = cursors[url], old !== scanner { old.close() }
-        cursorOrder.removeAll { $0 == url }
-        while cursorOrder.count >= 6 {
-            let slot = cursorOrder.firstIndex(where:{ refills[$0] == nil }) ?? 0
-            let victim = cursorOrder.remove(at:slot)
-            cancelRefill(victim)
-            cursors.removeValue(forKey:victim)?.close()
-            if !restored.contains(victim) { queuedRestores.insert(victim) }
-            report(victim,.capacity)
+    private func acquireShadow(_ owner: URL, profile: UUID, token: UUID, explicit: Bool = false,
+                               needed: @MainActor () -> Bool = { true }) async -> UUID? {
+        let request = UUID()
+        if explicit { shadowWaiters.insert(request,at:0) }
+        else { shadowWaiters.append(request) }
+        defer { shadowWaiters.removeAll { $0 == request } }
+        while !Task.isCancelled, profileID == profile, generation == token, enabledSource(owner.absoluteString), needed() {
+            if shadowLease == nil, shadowWaiters.first == request,
+               originalWebsiteWeb == nil, interestWebsiteWeb == nil {
+                shadowLease = request
+                for other in Array(cursors.keys) where other != owner {
+                    parkShadow(other)
+                    if !restored.contains(other) && !usesDirectSource(other) { queuedRestores.insert(other) }
+                }
+                return request
+            }
+            do { try await Task.sleep(nanoseconds:50_000_000) } catch { return nil }
         }
+        return nil
+    }
+
+    func suspendShadow() {
+        shadowFollow?.cancel()
+        shadowFollow = nil
+        guard shadowLease == nil, originalWebsiteWeb == nil, interestWebsiteWeb == nil else { return }
+        for owner in Array(cursors.keys) { parkShadow(owner) }
+    }
+
+    private func releaseShadow(_ lease: UUID) {
+        guard shadowLease == lease else { return }
+        shadowLease = nil
+        let selectedIsDirect = !exploreBrowsing && selected.flatMap { directTapeProofs[$0] } != nil
+        if (!enabled || selectedIsDirect), originalWebsiteWeb == nil, interestWebsiteWeb == nil {
+            for owner in Array(cursors.keys) { parkShadow(owner) }
+        }
+    }
+
+    private func parkShadow(_ owner: URL) {
+        guard let cursor = cursors.removeValue(forKey:owner) else { return }
+        if let position = cursor.checkpoint { shadowCheckpoints[owner] = position }
+        cursor.close()
+        cursorOrder.removeAll { $0 == owner }
+    }
+
+    private func retainCursor(_ scanner: PortraitScanner, for url: URL) {
+        guard !replaying, scanner.canAdvance || scanner.livePage(profile:profileID) != nil else { scanner.close(); return }
+        for other in Array(cursors.keys) where other != url { parkShadow(other) }
+        if let old = cursors[url], old !== scanner { old.close() }
         cursors[url] = scanner
+        cursorOrder.removeAll { $0 == url }
         cursorOrder.append(url)
     }
+
+    private func directIdentity(_ clip: PricoveryClip, owner: URL) -> URL? {
+        if let post = PricoveryProfilePolicy.youtubePlaybackPost(clip.url,attributedPost:clip.postLink) { return post }
+        if clip.evidencePath == "yt-dlp listing", let post = Self.webURL(clip.postLink ?? clip.url)
+            .flatMap(PricoveryProfilePolicy.threadsPost) { return post }
+        if Self.webURL(clip.url) == owner, owner.query == nil,
+           ["mp4","m4v","mov","m3u8","jpg","jpeg","png","gif","webp"].contains(owner.pathExtension.lowercased()) { return owner }
+        guard ["yt-dlp listing","Gallery extraction"].contains(clip.evidencePath ?? ""),
+              let post = FeedPairPolicy.post(clip,entry:entryURL(owner)),
+              PricoveryTeachingIdentity.post(post) != nil, post.fragment == nil else { return nil }
+        return post
+    }
+
+    func sourceRouteLabel(_ owner: URL) -> String {
+        if usesDirectSource(owner) { return "Direct URLs verified" }
+        return cursors[owner] == nil ? "Shadow on demand" : "Live shadow available"
+    }
+
+    private func usesDirectSource(_ owner: URL) -> Bool {
+        let loaded = clips.filter { $0.accountSource == owner.absoluteString }
+        return !loaded.isEmpty && loaded.allSatisfy { directTapeProofs[$0.id] != nil } &&
+            pending.filter { $0.accountSource == owner.absoluteString }
+                .allSatisfy { !shadowRequiredTapes.contains($0.id) && directIdentity($0,owner:owner) != nil }
+    }
+
+    private func recordDirectProof(_ clip: PricoveryClip, verified: Bool) {
+        guard !replaying, let owner = clip.accountSource.flatMap(Self.webURL) else { return }
+        if verified, let post = directIdentity(clip,owner:owner) {
+            directTapeProofs[clip.id] = post
+            shadowRequiredTapes.remove(clip.id)
+            if selected == clip.id, shadowLease == nil, originalWebsiteWeb == nil, interestWebsiteWeb == nil {
+                shadowFollow?.cancel()
+                parkShadow(owner)
+            }
+        }
+        else {
+            directTapeProofs[clip.id] = nil
+            if !verified { shadowRequiredTapes.insert(clip.id) }
+        }
+        if directTapeProofs.count + shadowRequiredTapes.count > 512 {
+            let present = Set(pages.map(\.id))
+            directTapeProofs = directTapeProofs.filter { present.contains($0.key) }
+            shadowRequiredTapes.formIntersection(present)
+        }
+    }
+
     private func scanListing(_ url: URL, profile: UUID, signedIn: Bool, token: UUID, onGate: () -> Void) async -> [PricoveryClip] {
-        guard enabledSource(url.absoluteString) else { return [] }
+        guard enabledSource(url.absoluteString), let lease = await acquireShadow(url,profile:profile,token:token) else { return [] }
+        defer { releaseShadow(lease) }
         let entry = entryURL(url)
         let authorized = signedIn && entry.host?.lowercased() == url.host?.lowercased()
         if !automatic {
             report(url,.disabled)
-            return await PortraitScanner.collect(entry, profile:profile, signedIn:authorized, onGate:onGate)
+            return await PortraitScanner.collect(entry, profile:profile,signedIn:authorized,passive:true,onGate:onGate)
         }
+        parkShadow(url)
         let scanner = newScanner(url)
         scanner.seed((clips + pending).filter { $0.accountSource == url.absoluteString })
         report(url,authorized ? .sessionScan : .publicScan)
@@ -3918,6 +4023,7 @@ private final class PricoveryFeedModel: ObservableObject {
         let first = await scanner.begin(entry,profile:profile,signedIn:authorized,onGate:{ gated = true; onGate() },load:sourcePageLoader ?? { web,url in web.load(URLRequest(url:url,timeoutInterval:8)) })
         guard generation == token, profileID == profile, !Task.isCancelled else { scanner.close(); return [] }
         var result = first
+        if !gated, let saved = shadowCheckpoints[url] { await scanner.restore(saved,profile:profile) }
         if !gated, scanner.canAdvance, result.count < FeedRefillWindow.initialGoal {
             // Publish the first result before asking the same page to advance.
             append(first.map { row in
@@ -3975,7 +4081,10 @@ private final class PricoveryFeedModel: ObservableObject {
             !Task.isCancelled && self.enabled && self.generation == token && self.profileID == profile &&
                 self.refills[owner]?.id == stamp && self.enabledSource(origin) && self.entryURL(owner) == entry
         }
+        guard valid(), let lease = await acquireShadow(owner,profile:profile,token:token) else { return false }
+        defer { releaseShadow(lease) }
         guard valid() else { return false }
+        parkShadow(owner)
         if initial { discoveryStarted[origin] = ProcessInfo.processInfo.systemUptime }
         let scanner = self.newScanner(owner)
         scanner.seed((self.clips + self.pending).filter { $0.accountSource == origin })
@@ -4006,8 +4115,8 @@ private final class PricoveryFeedModel: ObservableObject {
         let first = await scanner.begin(entry,profile:profile,signedIn:authorized,onGate:{ gated = true },load:sourcePageLoader ?? load)
         guard valid() else { return false }
         publish(first)
-        // Every source gets an independent start. A slow or empty first DOM
-        // never holds another source's new video until the group completes.
+        if !gated, let saved = shadowCheckpoints[owner] { await scanner.restore(saved,profile:profile) }
+        // Publish each source's results before the remaining sources finish.
         for _ in 0..<2 {
             guard valid(), !gated, scanner.canAdvance, admitted() < goal else { break }
             let limit = exploreBrowsing ? FeedRefillWindow.exploreBatch : 4
@@ -4170,7 +4279,8 @@ private final class PricoveryFeedModel: ObservableObject {
                 self.activeCollection[url] = child
                 batch = await self.fetch(url,profile:profile,token:token,offset:offset,playlistOnly:true,collection:child)
             } else if reopen {
-                if self.activeProfile.sources.first(where:{ $0.url==url.absoluteString })?.taughtFeed==true {
+                if self.activeProfile.sources.first(where:{ $0.url==url.absoluteString })?.taughtFeed==true,
+                   !self.usesDirectSource(url) {
                     _ = await self.runTaughtArrival(url,profile:profile,token:token,stamp:stamp)
                     gated=self.activity[url.absoluteString]?.refillStop == .gate
                     batch=[] // shared arrival publishes fresh rows incrementally
@@ -4178,7 +4288,18 @@ private final class PricoveryFeedModel: ObservableObject {
                     batch=await self.fetch(url,profile:profile,token:token)
                     gated=self.activity[url.absoluteString]?.refillStop == .gate
                 }
-            } else if let scanner = self.cursors[url] {
+            } else if let lease = await self.acquireShadow(url,profile:profile,token:token) {
+                guard !Task.isCancelled, self.refills[url]?.id == stamp else { self.releaseShadow(lease); return }
+                guard let scanner = self.cursors[url] else {
+                    self.releaseShadow(lease)
+                    if self.activeProfile.sources.first(where:{ $0.url == url.absoluteString })?.taughtFeed == true,
+                       !self.usesDirectSource(url) {
+                        _ = await self.runTaughtArrival(url,profile:profile,token:token,stamp:stamp)
+                        batch = []
+                    } else { batch = await self.fetch(url,profile:profile,token:token) }
+                    self.finishMissingShadowRefill(url,stamp:stamp,rows:batch)
+                    return
+                }
                 let previous = scanner.onFresh
                 var early = Set<String>()
                 // Preserve discoveries immediately before a later scroll/cancellation.
@@ -4193,6 +4314,7 @@ private final class PricoveryFeedModel: ObservableObject {
                 defer { scanner.onFresh = previous }
                 let goal = self.exploreBrowsing ? FeedRefillWindow.exploreBatch : FeedRefillWindow.refillBatch
                 let rows = await scanner.more(profile:profile,goal:goal,batchLimit:self.exploreBrowsing ? goal : 4,onGate:{ gated = true })
+                self.releaseShadow(lease)
                 batch = rows.filter { !early.contains($0.id+"|"+$0.stableKey) }
                 if freshRound, rows.isEmpty, early.isEmpty, !gated,
                    !Task.isCancelled, self.refills[url]?.id == stamp, self.generation == token, self.profileID == profile {
@@ -4267,11 +4389,17 @@ private final class PricoveryFeedModel: ObservableObject {
                 self.cursorOrder.append(url)
             } else {
                 if !gated && repeated && self.pageOffsets[url] == nil { self.report(url,.duplicateBatch) }
-                self.cursors.removeValue(forKey:url)?.close()
+                if gated || self.cursors[url]?.livePage(profile:profile) == nil { self.parkShadow(url) }
             }
         }
         refills[url] = (stamp,task,appendOnly)
     }
+    private func finishMissingShadowRefill(_ owner: URL, stamp: UUID, rows: [PricoveryClip]) {
+        guard !Task.isCancelled, refills[owner]?.id == stamp, enabledSource(owner.absoluteString) else { return }
+        restarts.removeAll { $0 == owner }
+        append(rows,refillAttempt:stamp)
+    }
+
     func continuousChanged(_ value: Bool) {
         guard !replaying else { return }
         if !value {
@@ -4397,6 +4525,8 @@ private final class PricoveryFeedModel: ObservableObject {
         websiteLikeWork?.cancel()
         websiteLikeWork = nil
         websiteLikes.removeAll()
+        directTapeProofs.removeAll()
+        shadowRequiredTapes.removeAll()
         originalWebsiteWeb = nil
         interestWebsiteWeb = nil
         scanToastTask?.cancel(); scanToast = nil
@@ -5472,6 +5602,9 @@ private final class PricoveryFeedModel: ObservableObject {
         if let post = PricoveryProfilePolicy.youtubePlaybackPost(clip.url,attributedPost:clip.postLink) {
             return (post,true)
         }
+        if let post = Self.webURL(clip.postLink ?? clip.url).flatMap(PricoveryProfilePolicy.threadsPost) {
+            return (post,true)
+        }
         for raw in [clip.postLink,clip.originalPage,clip.url] {
             guard let raw, let url = Self.webURL(raw), let clean = PricoveryProfilePolicy.listingURL(url),
                   clean != listing, clean != original, clean.path != "/" || clean.query != nil,
@@ -5711,6 +5844,99 @@ private final class PricoveryFeedModel: ObservableObject {
         source = url
         browserURL = entryURL(url)
     }
+    private func followSelectedSource(_ clip: PricoveryClip, earlier: Bool) {
+        shadowFollow?.cancel()
+        shadowFollow = nil
+        guard !replaying, automatic, let owner = clip.accountSource.flatMap(Self.webURL) else { return }
+        if directTapeProofs[clip.id] != nil {
+            if shadowLease == nil { for other in Array(cursors.keys) { parkShadow(other) } }
+            return
+        }
+        let profile = profileID, token = generation
+        shadowFollow = Task { @MainActor [weak self] in
+            let delay: UInt64 = self?.directIdentity(clip,owner:owner) == nil ? 250 : 850
+            do { try await Task.sleep(nanoseconds:delay*1_000_000) } catch { return }
+            guard let self, self.enabled, !self.exploreBrowsing, self.selected == clip.id,
+                  self.directTapeProofs[clip.id] == nil else { return }
+            _ = await self.alignShadow(clip,owner:owner,profile:profile,token:token,earlier:earlier)
+        }
+    }
+
+    fileprivate func alignSelectedShadow(_ clip: PricoveryClip, owner: URL) async -> WKWebView? {
+        await alignShadow(clip,owner:owner,profile:profileID,token:generation,explicit:true)
+    }
+
+    private func alignShadow(_ clip: PricoveryClip, owner: URL, profile: UUID, token: UUID,
+                             explicit: Bool = false, earlier: Bool = false) async -> WKWebView? {
+        @MainActor func current() -> Bool {
+            !Task.isCancelled && self.generation == token && self.profileID == profile && self.selected == clip.id &&
+                self.enabled && !self.exploreBrowsing && (explicit || self.directTapeProofs[clip.id] == nil)
+        }
+        guard current(), let lease = await acquireShadow(owner,profile:profile,token:token,explicit:explicit,needed:current)
+        else { return nil }
+        defer { releaseShadow(lease) }
+        guard current() else { return nil }
+        let scanner: PortraitScanner
+        if let existing = cursors[owner], existing.livePage(profile:profile) != nil { scanner = existing }
+        else {
+            parkShadow(owner)
+            let fresh = newScanner(owner)
+            fresh.onDirect = nil
+            let entry = entryURL(owner)
+            var gated = false
+            _ = await fresh.begin(entry,profile:profile,signedIn:isSessionEnabled(owner.absoluteString) && entry.host == owner.host,
+                                  onGate:{ gated = true },load:sourcePageLoader ?? { web,page in
+                                      web.load(URLRequest(url:page,timeoutInterval:8))
+                                  })
+            guard current(), !gated, fresh.livePage(profile:profile) != nil else { fresh.close(); return nil }
+            let focused = focusedCheckpoints[owner].flatMap { $0.id == clip.id ? $0.position : nil }
+            if let saved = focused ?? shadowCheckpoints[owner] { await fresh.restore(saved,profile:profile) }
+            guard current() else { fresh.close(); return nil }
+            retainCursor(fresh,for:owner)
+            scanner = fresh
+        }
+        let exact = FeedPairPolicy.post(clip,entry:entryURL(owner))
+        guard current(), let web = await scanner.locateTape(clip,post:exact,profile:profile,earlier:earlier,current:current),
+              current(), cursors[owner] === scanner else { return nil }
+        if let position = await scanner.currentCheckpoint(profile:profile), current() {
+            focusedCheckpoints[owner] = (clip.id,position)
+        }
+        await enrichFromShadow(clip,post:exact,on:web,current:current)
+        return current() && cursors[owner] === scanner ? web : nil
+    }
+
+    private func enrichFromShadow(_ clip: PricoveryClip, post: URL?, on web: WKWebView,
+                                  current: @MainActor () -> Bool) async {
+        guard current(), let page = web.url, let snapshot = await PortraitScanner.read(web),
+              current(), web.url == page else { return }
+        let stillExact = await SitePrivacy.run(web,PortraitScanner.exactTape,arguments:[
+            "expected":page.absoluteString,"resource":clip.url,"post":post?.absoluteString ?? "","focus":false
+        ],as:Bool.self)
+        guard stillExact == true, current(), web.url == page else { return }
+        let exact = snapshot.items.filter { item in
+            guard item.isImage == clip.isImage else { return false }
+            if item.url == clip.url { return true }
+            guard let post, let observed = item.postLink.flatMap(Self.webURL) else { return false }
+            return PricoveryProfilePolicy.listingURL(observed) == post
+        }
+        guard exact.count == 1, let observation = exact.first,
+              let index = clips.firstIndex(where:{ $0.id == clip.id && $0.url == clip.url }),
+              !isExcluded(observation) else { return }
+        let old = clips[index]
+        var updated = old
+        if old.displayTitle.isEmpty || old.title == old.url { updated.title = observation.title }
+        if old.displayCaption == nil { updated.caption = observation.caption }
+        if old.creator == nil { updated.creator = observation.creator }
+        if old.tags?.isEmpty != false { updated.tags = observation.tags }
+        if !old.isImage, observation.url == old.url, observation.mediaEvidence == true,
+           ["video.currentSrc","Video source","Labelled full video","Taught video"].contains(observation.evidencePath ?? "") {
+            // The scanner's active media node owns its poster. A separate photo
+            // only contributes through the existing verified card pairing.
+            updated.thumbnail = observation.thumbnail ?? old.thumbnail
+        }
+        if updated != old { clips[index] = updated }
+    }
+
     fileprivate func retainedOriginal(_ owner: URL) -> WKWebView? {
         guard enabledSource(owner.absoluteString), refills[owner] == nil else { return nil }
         return cursors[owner]?.livePage(profile:profileID)
@@ -5735,9 +5961,14 @@ private final class PricoveryFeedModel: ObservableObject {
         Task { @MainActor in
             let destination = shareDestination(clip)
             let exact = PricoveryInterestVisit.post(destination?.0.absoluteString,source:owner.absoluteString)
-            let live = await verifiedOriginal(clip,owner:owner,focus:true)
+                ?? directTapeProofs[clip.id]
+            let live: WKWebView?
+            if directTapeProofs[clip.id] != nil { live = nil }
+            else { live = await alignShadow(clip,owner:owner,profile:account,token:generation,explicit:true) }
             guard profileID == account, selected == clip.id else { return }
-            openBrowser(owner,openOriginal:true,post:exact,liveWeb:live)
+            let matching = live.flatMap { retainedOriginal(owner) === $0 ? $0 : nil }
+            if matching == nil && exact == nil { message = "Exact tape unavailable. Opening its source." }
+            openBrowser(owner,openOriginal:true,post:exact,liveWeb:matching)
         }
     }
 
@@ -5766,16 +5997,24 @@ private final class PricoveryFeedModel: ObservableObject {
                     }
                 }
                 guard valid(), let owner = Self.webURL(visit.source) else { continue }
+                if visit.mediaResource != nil, self.selected == clip.id, self.retainedOriginal(owner) == nil {
+                    _ = await self.alignShadow(clip,owner:owner,profile:visit.profile,token:token,explicit:true)
+                }
+                guard valid(), let lease = await self.acquireShadow(owner,profile:visit.profile,token:token,needed:valid) else { continue }
+                defer { self.releaseShadow(lease) }
                 if self.selected == clip.id { self.message = "Like saved. Updating the website…" }
                 let live: WKWebView?
                 if visit.mediaResource == nil { live = self.retainedOriginal(owner) }
                 else { live = await self.verifiedOriginal(clip,owner:owner) }
                 let success: Bool
-                if let web = live, web.url == visit.post {
-                    success = await PricoveryWebsiteControl.applyLike(visit,on:web,valid:{
+                if let web = live, let page = web.url, page == visit.post || visit.mediaResource != nil {
+                    var anchored = visit
+                    anchored.post = page
+                    success = await PricoveryWebsiteControl.applyLike(anchored,on:web,valid:{
                         valid() && self.retainedOriginal(owner) === web
                     })
                 } else if visit.mediaResource == nil {
+                    self.parkShadow(owner)
                     success = await PricoveryWebsiteControl.loadAndLike(visit,signedIn:signedIn,valid:valid)
                 } else { success = false }
                 if self.generation == token, self.selected == clip.id,
@@ -5895,7 +6134,9 @@ private final class PricoveryFeedModel: ObservableObject {
     private func fetch(_ url: URL, profile: UUID, token: UUID, offset: Int = 0, playlistOnly: Bool = false, collection: URL? = nil) async -> [PricoveryClip] {
         guard !Task.isCancelled, profileID == profile, generation == token else { return [] }
         guard enabledSource(url.absoluteString) else { return [] }
-        let learned = activeProfile.sources.contains { $0.url == url.absoluteString && $0.taughtPage != nil }
+        let directSource = usesDirectSource(url)
+        let threadsPost = PricoveryProfilePolicy.threadsPost(url)
+        let learned = threadsPost == nil && !directSource && activeProfile.sources.contains { $0.url == url.absoluteString && $0.taughtPage != nil }
         let playlist = PricoveryProfilePolicy.playlist(entryURL(url)) || collection != nil
         if !playlistOnly, offset == 0, !playlist,
            let post = PricoveryProfilePolicy.youtubePlaybackPost(url.absoluteString) {
@@ -5936,7 +6177,7 @@ private final class PricoveryFeedModel: ObservableObject {
         let listing = parts.isEmpty || parts.first?.hasPrefix("@") == true || ["videos", "shorts", "reels", "feed", "explore", "clips", "trending", "spotlight", "popular", "gallery", "discover", "home"].contains(url.lastPathComponent.lowercased()) || (parts.count == 2 && ["r", "channel", "user", "tag", "topics"].contains(parts.first?.lowercased() ?? ""))
         let shortSection = ["shorts", "reels", "reel", "spotlight", "foryou", "short-videos", "shortvideos", "vertical", "clips"].contains(url.lastPathComponent.lowercased())
         let pageLink = ["watch","reel","video","videos","shorts","clip","status"].contains(parts.first?.lowercased() ?? "") && (parts.count > 1 || url.query != nil)
-        let scanFirst = url.scheme == "https" && url.port == nil &&
+        let scanFirst = !directSource && threadsPost == nil && url.scheme == "https" && url.port == nil &&
             (!pageLink || listing || shortSection || Self.queryFeed(url) || SitePrivacy.rules(url, profile).media != nil ||
              prefs.integer(forKey: key(url, "play.dom")) > 0)
         if !playlistOnly && offset == 0 && scanFirst && !learned && !playlist {
@@ -5960,7 +6201,7 @@ private final class PricoveryFeedModel: ObservableObject {
             }
             if scanned.contains(where: { $0.portraitRank == 0 }) { return order(scanned) }
         }
-        let entry = collection ?? entryURL(url)
+        let entry = collection ?? threadsPost ?? entryURL(url)
         if FeedContinuation.shortsRoot(entry) {
             if scanned.isEmpty && cursors[url]?.canAdvance != true { review(url) }
             return order(scanned)
@@ -6020,7 +6261,7 @@ private final class PricoveryFeedModel: ObservableObject {
             }
         }
         if playlistOnly { return [] }
-        if offset == 0 && scanned.isEmpty && (playlist || (!scanFirst && !learned)) {
+        if !directSource && offset == 0 && scanned.isEmpty && (playlist || (!scanFirst && !learned)) {
             let other = await scanListing(url, profile: profile, signedIn: authorized, token:token, onGate: { gated = true })
             guard !Task.isCancelled, generation == token, profileID == profile else { return [] }
             if gated { report(url,.prompt); review(url); return [] }
@@ -6093,6 +6334,11 @@ private final class PricoveryFeedModel: ObservableObject {
             } else if let raw = candidate.accountSource, let plan, let owner = Self.webURL(raw),
                let upgraded = learnedCard(candidate,owner:owner,plan:plan) { clip = upgraded }
             guard Self.webURL(clip.url) != nil else { continue }
+            if clip.isImage, clip.gallery == nil, clip.cardEvidence?.role == .thumbnail,
+               plan?.explicitPhoto(clip) != true {
+                count(clip,.excluded)
+                continue
+            }
             if let source = clip.accountSource.flatMap(Self.webURL), imagesHidden(for:source) {
                 guard let filtered = withoutGalleryImages(clip) else { continue }
                 clip = filtered
@@ -6358,7 +6604,10 @@ private final class PricoveryFeedModel: ObservableObject {
             !Task.isCancelled && generation == token && profileID == profile &&
                 refills[owner]?.id == stamp && enabledSource(origin) && entryURL(owner) == page
         }
+        guard valid(), let lease = await acquireShadow(owner,profile:profile,token:token) else { request.verifiedCursor?.close(); return }
+        defer { releaseShadow(lease) }
         guard valid() else { request.verifiedCursor?.close(); return }
+        parkShadow(owner)
         let cursor = request.verifiedCursor.flatMap { $0.canHandOff(page,profile:profile,signedIn:authorized) ? $0 : nil }
         if cursor == nil { request.verifiedCursor?.close() }
         let scanner = newScanner(owner,reusing:cursor)
@@ -6405,7 +6654,6 @@ private final class PricoveryFeedModel: ObservableObject {
         } else if authorized, let web = request.live,
            scanner.takeOver(web,page:page,profile:profile) {
             _ = await SitePrivacy.run(web,"document.querySelectorAll('video,audio').forEach(v=>{v.pause();v.muted=true});true",as:Bool.self)
-            await web.setAllMediaPlaybackSuspended(false)
             report(owner,.resumed)
         } else {
             report(owner,authorized ? .sessionScan : .publicScan)
@@ -6494,6 +6742,8 @@ private final class PricoveryFeedModel: ObservableObject {
         }
         exploreBrowsing = value
         if value {
+            shadowFollow?.cancel()
+            shadowFollow = nil
             resumePaused = pausedID ?? resumePaused
             stop()
             releaseAudio()
@@ -6527,7 +6777,12 @@ private final class PricoveryFeedModel: ObservableObject {
 
     func setEnabled(_ value: Bool) {
         if exploreBrowsing && !value { return }
-        if !value && enabled { resumePaused = pausedID; dragLock = false }
+        if !value && enabled {
+            resumePaused = pausedID
+            dragLock = false
+            shadowFollow?.cancel()
+            shadowFollow = nil
+        }
         enabled = value
         if value {
             reconcileLikedFeedback()
@@ -6609,7 +6864,11 @@ private final class PricoveryFeedModel: ObservableObject {
         // Pause the old player synchronously in stop(); no audio plays under a photo.
         // Defer decoder/file eviction and audio session changes until scrolling settles.
         let current = clips[currentIndex]
-        if let owner=current.accountSource { sourcePositions[owner]=id }
+        let previous = current.accountSource.flatMap { sourcePositions[$0] }
+        let earlier = previous.flatMap { prior in pages.firstIndex(where:{ $0.id == prior }) }
+            .map { $0 > currentIndex } ?? false
+        if let owner = current.accountSource { sourcePositions[owner] = id }
+        followSelectedSource(current,earlier:earlier)
         waitingID = id
         evictionTask?.cancel()
         let account = profileID, stamp = generation
@@ -6670,7 +6929,10 @@ private final class PricoveryFeedModel: ObservableObject {
         else { image = await loadImage(clip) }
         guard !Task.isCancelled, profile == profileID else { return }
         imageTasks[clip.id] = nil
-        if let image { images[clip.id] = image }
+        if let image {
+            images[clip.id] = image
+            recordDirectProof(clip,verified:true)
+        }
         else if active { message = "Image unavailable or exceeds the preview limit." }
     }
     private let artworkCache: NSCache<NSString,UIImage> = {
@@ -7087,11 +7349,12 @@ private final class PricoveryFeedModel: ObservableObject {
         }
         return false
     }
-    func previewPost(_ post: URL, entry: URL, profile: UUID, useSession: Bool, requireExactPost: Bool = false) async -> [URL] {
+    func previewPost(_ post: URL, entry: URL, profile: UUID, useSession: Bool,
+                     requireExactPost: Bool = false, passive: Bool = false) async -> [URL] {
         guard profileID == profile, entry.host?.lowercased() == post.host?.lowercased(),
               post.scheme == "https", post.port == nil, !PricoveryProfilePolicy.isYouTube(post),
               !excluded(post), !Task.isCancelled else { return [] }
-        let rows = await PortraitScanner.collect(post,profile:profile,signedIn:useSession,singlePage:true)
+        let rows = await PortraitScanner.collect(post,profile:profile,signedIn:useSession,singlePage:true,passive:passive)
         guard !Task.isCancelled, profileID == profile else { return [] }
         let video = rows.filter { $0.kind == "directVideo" && !$0.isImage && !isExcluded($0) }
         let matches = video.filter {
@@ -7100,6 +7363,17 @@ private final class PricoveryFeedModel: ObservableObject {
         }
         return matches.compactMap { Self.webURL($0.url) }.filter { $0.scheme == "https" && $0.port == nil }
     }
+    private func shadowStreams(_ post: URL, owner: URL) async -> [URL] {
+        guard let web = cursors[owner]?.livePage(profile:profileID), let page = web.url,
+              let snapshot = await PortraitScanner.read(web),
+              !Task.isCancelled, cursors[owner]?.owns(web) == true, web.url == page else { return [] }
+        return snapshot.items.compactMap { clip in
+            guard !clip.isImage, clip.kind == "directVideo", !isExcluded(clip),
+                  FeedPairPolicy.post(clip,entry:entryURL(owner)) == post else { return nil }
+            return Self.webURL(clip.url)
+        }
+    }
+
     private let decodedItems = NSHashTable<AVPlayerItem>.weakObjects()
 
     private func validate(_ player: AVPlayer, clip: PricoveryClip, active: Bool) async -> Bool {
@@ -7193,10 +7467,14 @@ private final class PricoveryFeedModel: ObservableObject {
             }
             self.pinned[id] = url
             self.playbackRoutes[id] = route
+            self.recordDirectProof(clip,verified:true)
             ready = player
             return true
         }
-        if active, current() { record(clip,"native",ready != nil) }
+        if active, current() {
+            record(clip,"native",ready != nil)
+            if ready == nil { recordDirectProof(clip,verified:false) }
+        }
         return current() ? ready : nil
     }
 
@@ -7222,7 +7500,7 @@ private final class PricoveryFeedModel: ObservableObject {
             warm.pause()
             players.removeValue(forKey: id)
         }
-        var provenance = playbackRoutes[id] ?? "Direct stream"
+        var provenance = playbackRoutes[id] ?? (pinned[id] == nil ? "Direct stream" : "Saved stream")
         var urls: [URL]
         let profile = profileID, stamp = generation
         let post = Self.webURL(clip.url)
@@ -7265,9 +7543,14 @@ private final class PricoveryFeedModel: ObservableObject {
                     let resolved = await resolve(request)
                     variants = (resolved?.preferred(playbackQuality) ?? []).compactMap { Self.webURL($0) }.filter { request.allowsPlayback($0) }
                     provenance = "yt-dlp post retry"
-                } else if let origin {
-                    variants = await previewPost(retryPost,entry:entryURL(origin),profile:profile,
-                                                 useSession:isSessionEnabled(origin.absoluteString),requireExactPost:true)
+                } else if let origin, let lease = await acquireShadow(origin,profile:profile,token:stamp) {
+                    variants = await shadowStreams(retryPost,owner:origin)
+                    if variants.isEmpty {
+                        parkShadow(origin)
+                        variants = await previewPost(retryPost,entry:entryURL(origin),profile:profile,
+                                                     useSession:isSessionEnabled(origin.absoluteString),requireExactPost:true,passive:true)
+                    }
+                    releaseShadow(lease)
                     provenance = "Same post stream refreshed"
                 } else { return nil }
                 guard !Task.isCancelled, profileID == profile, generation == stamp,
@@ -7285,9 +7568,11 @@ private final class PricoveryFeedModel: ObservableObject {
                 guard !Task.isCancelled, profileID == profile, !active || activeID == id,
                       let page = post, let origin,
                       let a = page.host?.lowercased(), let b = origin.host?.lowercased(),
-                      PortraitScanner.sameSite(a,b) else { break }
+                      PortraitScanner.sameSite(a,b), let lease = await acquireShadow(origin,profile:profile,token:stamp) else { break }
+                parkShadow(origin)
                 let direct = await PortraitScanner.collect(page, profile:profile,
-                    signedIn:a == b && isSessionEnabled(origin.absoluteString), singlePage:true)
+                    signedIn:a == b && isSessionEnabled(origin.absoluteString), singlePage:true,passive:true)
+                releaseShadow(lease)
                 guard !Task.isCancelled, profileID == profile, !active || activeID == id else { return nil }
                 let attributed = direct.filter {
                     $0.kind == "directVideo" && !self.isExcluded($0) &&
@@ -7319,6 +7604,7 @@ private final class PricoveryFeedModel: ObservableObject {
                 if ok {
                     pinned[id] = url
                     playbackRoutes[id] = provenance
+                    recordDirectProof(clip,verified:["Direct stream","yt-dlp","yt-dlp post retry"].contains(provenance))
                     if active { record(clip, "native", true) }
                     return player
                 }
@@ -7327,7 +7613,10 @@ private final class PricoveryFeedModel: ObservableObject {
             }
         }
         guard !Task.isCancelled, !active || activeID == id else { return nil }
-        if active { record(clip, "native", false) }
+        if active {
+            record(clip, "native", false)
+            recordDirectProof(clip,verified:false)
+        }
         // Never re-resolve a recycled page when revisiting an admitted stream.
         guard !directOnly, pinned[id] == nil, urls.contains(where: { !excluded($0) && $0.pathExtension.lowercased() != "m3u8" }) else { return nil }
         let file = FileManager.default.temporaryDirectory.appendingPathComponent("Pricovery-\(UUID().uuidString).mp4")
@@ -7648,7 +7937,7 @@ private struct PricoveryInterestVisit: Identifiable {
     enum Intent: String { case interested = "Interested", notInterested = "Not interested" }
     let id = UUID()
     let profile: UUID
-    let post: URL
+    var post: URL
     let source: String
     let intent: Intent
     let taughtSelector: String?
@@ -8350,7 +8639,7 @@ private struct PricoveryFeedView: View {
         let share = model.shareDestination(clip)
         let candidates = [clip.postLink,clip.originalPage,share?.1 == true ? share?.0.absoluteString : nil]
         let exact = candidates.lazy.compactMap { PricoveryInterestVisit.post($0,source:owner) }.first
-        let live = exact == nil ? PricoveryFeedModel.webURL(owner).flatMap { model.retainedOriginal($0)?.url } : nil
+        let live = exact == nil ? PricoveryFeedModel.webURL(owner).map { model.retainedOriginal($0)?.url ?? model.entryURL($0) } : nil
         guard let post = exact ?? live, post.host == PricoveryFeedModel.webURL(owner)?.host else { return nil }
         let selector = source.interestControls?[intent.rawValue]
         guard selector != PricoveryInterestVisit.unavailable else { return nil }
@@ -8370,14 +8659,17 @@ private struct PricoveryFeedView: View {
         } else if let owner = PricoveryFeedModel.webURL(visit.source) {
             Task { @MainActor in
                 defer { if excludeClip && model.profileID == visit.profile { model.block(clip,domain:false) } }
-                guard let web = await model.verifiedOriginal(clip,owner:owner,focus:true), web.url == visit.post,
+                _ = await model.alignSelectedShadow(clip,owner:owner)
+                guard let web = await model.verifiedOriginal(clip,owner:owner,focus:true), let page = web.url,
                       validInterestOwner(visit), model.selected == clip.id else {
                     if model.selected == clip.id { model.message = "The original tape is no longer in the live page." }
                     return
                 }
+                var anchored = visit
+                anchored.post = page
                 model.interestWebsiteWeb = web
                 model.setEnabled(false)
-                interestVisit = visit
+                interestVisit = anchored
             }
         }
     }
@@ -8827,7 +9119,10 @@ private struct PricoveryFeedView: View {
             model.setEnabled(panel == nil && visible && !busy && phase == .active && interestVisit == nil && !showBrowser && !showProfiles)
             if !contextual && panel == nil && visible && !busy && suggestion == nil && model.clips.isEmpty && !model.activeProfile.sources.isEmpty && interestVisit == nil && !showBrowser && !showProfiles { model.refresh(busy: false) }
         }
-        .onChange(of: phase) { _, value in model.setEnabled(panel == nil && visible && value == .active && !engineBusy && interestVisit == nil && !showBrowser && !showProfiles) }
+        .onChange(of: phase) { _, value in
+            model.setEnabled(panel == nil && visible && value == .active && !engineBusy && interestVisit == nil && !showBrowser && !showProfiles)
+            if value != .active { model.suspendShadow() }
+        }
         .onChange(of: showBrowser) { _, open in model.setEnabled(browserBatch == nil && panel == nil && visible && !open && !engineBusy && phase == .active && interestVisit == nil && !showProfiles) }
         .onChange(of: showProfiles) { _, open in model.setEnabled(panel == nil && visible && !open && !engineBusy && phase == .active && interestVisit == nil && !showBrowser) }
         .onDisappear {
@@ -11633,6 +11928,14 @@ for(const b of Array.from(document.querySelectorAll('button[aria-label],button[t
   count++;if(top===b||b.contains?.(top))valid.push(b);
 }
 out.next=count===1&&valid.length===1;
+if(action==="restore"){
+  const scroller=vertical||root;
+  const beforeX=horizontal?.scrollLeft||0,beforeY=scroller?.scrollTop||0;
+  if(horizontal&&Number.isFinite(restoreX))horizontal.scrollLeft=restoreX;
+  if(scroller&&Number.isFinite(restoreY))scroller.scrollTop=restoreY;
+  out.moved=(horizontal?.scrollLeft||0)!==beforeX||(scroller?.scrollTop||0)!==beforeY;
+  if(out.moved)globalThis.__pricoveryMotion={done:true};
+}
 if(action==="move"){
   if(direction==="next"&&out.next){valid[0].click();out.moved=true}
   else if(horizontal&&["right","left"].includes(direction)){
@@ -11644,11 +11947,13 @@ if(action==="move"){
 }
 return done();
 """#
-    static func position(_ web: WKWebView, action: String, plan: FeedContinuation = FeedContinuation()) async -> FeedPosition? {
+    static func position(_ web: WKWebView, action: String, plan: FeedContinuation = FeedContinuation(),
+                         checkpoint: Checkpoint? = nil) async -> FeedPosition? {
         guard let address = web.url, address.scheme == "https", address.port == nil,
               let host = address.host?.lowercased(), !Task.isCancelled, plan.safe else { return nil }
         let args: [String:Any] = ["origin":"https://" + host,"action":action,"direction":plan.direction.rawValue,
-                                  "route":plan.route,"idKey":plan.idKey]
+                                  "route":plan.route,"idKey":plan.idKey,
+                                  "restoreX":checkpoint?.x ?? 0,"restoreY":checkpoint?.y ?? 0]
         guard let raw = await SitePrivacy.run(web,continuationScript,arguments:args,as:String.self),
               !Task.isCancelled, sameListing(address,web.url,detail:false) else { return nil }
         return try? JSONDecoder().decode(FeedPosition.self,from:Data(raw.utf8))
@@ -11896,14 +12201,23 @@ return false;
         return true
     }
 
+    struct Checkpoint {
+        let page: URL
+        let x,y: Int
+        let moves: [FeedDirection]
+    }
+    private(set) var checkpoint: Checkpoint?
+    var passive = false
+    private var learnedMoves: [FeedDirection] = []
     private var retainedPage: WKWebView?
     private var dormant = false
 
     func owns(_ web: WKWebView) -> Bool { retainedPage === web }
     private func setDormant(_ web: WKWebView, _ value: Bool) {
-        guard retainedPage === web, dormant != value else { return }
-        dormant = value
-        web.setAllMediaPlaybackSuspended(value,completionHandler:nil)
+        let suspend = passive || value
+        guard retainedPage === web, dormant != suspend else { return }
+        dormant = suspend
+        web.setAllMediaPlaybackSuspended(suspend,completionHandler:nil)
     }
 
     private var known = Set<String>()
@@ -11944,6 +12258,8 @@ return false;
         retainedPage?.stopLoading()
         retainedPage = nil
         dormant = false
+        checkpoint = nil
+        learnedMoves.removeAll()
         visited.removeAll()
         lesson = nil
         listingProfile = nil
@@ -12001,6 +12317,116 @@ return false;
         backing.layoutIfNeeded()
         return backing
     }
+    func restore(_ saved: Checkpoint, profile: UUID) async {
+        guard let web = livePage(profile:profile), let page = web.url,
+              PricoveryProfilePolicy.listingURL(page) == saved.page else { return }
+        let base = draftRules?.continuation ?? SitePrivacy.rules(lesson ?? page,profile).continuation ?? FeedContinuation()
+        let moved = await Self.position(web,action:"restore",plan:base,checkpoint:saved)?.moved == true
+        if moved { await settle(web) }
+        else if saved.x == 0 && saved.y == 0 {
+            for direction in saved.moves.prefix(6) {
+                guard !Task.isCancelled, retainedPage === web, web.url == page else { break }
+                var step = base
+                step.direction = direction
+                guard await Self.advance(web,plan:step) else { break }
+                learnedMoves.append(direction)
+                await settle(web)
+            }
+        }
+        await saveCheckpoint(web,plan:base)
+    }
+
+    func locateTape(_ clip: PricoveryClip, post: URL?, profile: UUID, earlier: Bool,
+                    current: @MainActor () -> Bool) async -> WKWebView? {
+        guard let web = livePage(profile:profile) else { return nil }
+        advancing = true
+        let backing = Self.renderListing(web)
+        defer {
+            if let backing { web.removeFromSuperview(); backing.removeFromSuperview() }
+            advancing = false
+        }
+        for step in 0...3 {
+            guard current(), !Task.isCancelled, retainedPage === web, let page = web.url else { return nil }
+            let arguments: [String:Any] = ["expected":page.absoluteString,"resource":clip.url,
+                                           "post":post?.absoluteString ?? "","focus":true]
+            if await SitePrivacy.run(web,Self.exactTape,arguments:arguments,as:Bool.self) == true {
+                do { try await Task.sleep(nanoseconds:90_000_000) } catch { return nil }
+                guard current(), retainedPage === web, web.url == page else { return nil }
+                var check = arguments
+                check["focus"] = false
+                if await SitePrivacy.run(web,Self.exactTape,arguments:check,as:Bool.self) == true,
+                   current(), retainedPage === web { return web }
+            }
+            guard step < 3, current(), retainedPage === web, web.url == page else { break }
+            var plan = draftRules?.continuation ?? SitePrivacy.rules(lesson ?? page,profile).continuation ?? FeedContinuation()
+            if earlier {
+                switch plan.direction {
+                case .left: plan.direction = .right
+                case .right: plan.direction = .left
+                case .up: plan.direction = .down
+                default: plan.direction = .up
+                }
+            }
+            guard await Self.advance(web,plan:plan) else { break }
+            await settle(web)
+        }
+        return nil
+    }
+
+    static let exactTape = #"""
+    if(location.href!==expected)return false;
+    const elements=Array.from(document.querySelectorAll('video,img')).slice(0,700);
+    const cardOf=n=>n.closest('article,[role="article"],[data-post-id],[data-video-id]:not(video):not(img)');
+    const permitted=n=>!n.closest('form,dialog,[aria-modal="true"],[inert],[hidden],[data-pricovery-hidden],[data-sponsored]');
+    const match=elements.filter(n=>permitted(n)&&(n.currentSrc||n.src)===resource);
+    if(match.length>1)return false;
+    const candidates=new Set();
+    if(post&&post===location.href){
+      const videos=elements.filter(n=>n.localName==='video'&&permitted(n));
+      if(videos.length===1)candidates.add(videos[0]);
+    }
+    if(post){
+      for(const link of Array.from(document.querySelectorAll('a[href]')).slice(0,700)){
+        if(link.href!==post||!permitted(link))continue;
+        const card=cardOf(link);
+        if(!card)continue;
+        const videos=elements.filter(n=>n.localName==='video'&&cardOf(n)===card&&permitted(n));
+        if(videos.length===1)candidates.add(videos[0]);
+      }
+    }
+    if(candidates.size>1)return false;
+    const byPost=[...candidates][0];
+    const byMedia=match[0];
+    if(byPost&&byMedia&&byPost!==byMedia)return false;
+    if(post&&byMedia){
+      const card=cardOf(byMedia);
+      const declared=card&&Array.from(card.querySelectorAll('a[rel="bookmark"],a[data-permalink]')).find(a=>a.href);
+      if(declared&&declared.href!==post)return false;
+    }
+    const node=byMedia||byPost;
+    if(!node||!node.isConnected)return false;
+    if(focus)node.scrollIntoView({block:'center',inline:'center',behavior:'instant'});
+    const r=node.getBoundingClientRect();
+    return node.isConnected&&r.width>0&&r.height>0&&r.bottom>0&&r.right>0&&r.top<innerHeight&&r.left<innerWidth;
+    """#
+
+    func currentCheckpoint(profile: UUID) async -> Checkpoint? {
+        guard let web = livePage(profile:profile), let page = web.url else { return nil }
+        let plan = draftRules?.continuation ?? SitePrivacy.rules(lesson ?? page,profile).continuation ?? FeedContinuation()
+        return await readCheckpoint(web,plan:plan)
+    }
+
+    private func readCheckpoint(_ web: WKWebView, plan: FeedContinuation) async -> Checkpoint? {
+        guard retainedPage === web, let current = web.url, let page = PricoveryProfilePolicy.listingURL(current),
+              let position = await Self.position(web,action:"inspect",plan:plan),
+              retainedPage === web, web.url == current else { return nil }
+        return .init(page:page,x:position.x,y:position.y,moves:learnedMoves)
+    }
+
+    private func saveCheckpoint(_ web: WKWebView, plan: FeedContinuation) async {
+        if let position = await readCheckpoint(web,plan:plan) { checkpoint = position }
+    }
+
     private func settle(_ web: WKWebView) async {
         for delay in [80,140,220,350,500,700] {
             do { try await Task.sleep(nanoseconds:UInt64(delay)*1_000_000) } catch { return }
@@ -12072,6 +12498,7 @@ return JSON.stringify([location.href,root?.scrollLeft,root?.scrollTop,playable,l
                 let moved = action != nil
                 movedList = moved
                 if let action {
+                    if learnedMoves.count < 6 { learnedMoves.append(action == .nextControl ? .next : step.direction) }
                     observe?(action,1)
                     await settle(web)
                     for _ in 0..<24 {
@@ -12149,26 +12576,32 @@ return JSON.stringify([location.href,root?.scrollLeft,root?.scrollTop,playable,l
                     observe?(movedAtLeastOnce ? .stalled : .noSafeAdvance,1)
                 } else if hasLesson && lastMatched == 0 { observe?(.noMatch,1) }
                 else { observe?(movedAtLeastOnce ? .stalled : .noSafeAdvance,1) }
-                close()
+                if passive { await saveCheckpoint(web,plan:plan) }
+                else { close() }
                 break
             }
             if batch.count >= max(1,min(batchLimit,goal)) { break }
         }
         if batch.isEmpty && !Task.isCancelled && retainedPage != nil {
             if movedAtLeastOnce && crossedExamples == startedAt { observe?(.stalled,1) }
-            else if !movedAtLeastOnce && !waitingAfterPage { observe?(.noSafeAdvance,1); close() }
+            else if !movedAtLeastOnce && !waitingAfterPage {
+                observe?(.noSafeAdvance,1)
+                if passive { stagnant = 6 } else { close() }
+            }
         }
+        await saveCheckpoint(web,plan:plan)
         Diagnostics.note("scan.refill",batch.count)
         return batch
     }
 
     static func collect(_ url: URL, profile: UUID, signedIn: Bool,
-                        singlePage: Bool = false, onGate: () -> Void = {},
+                        singlePage: Bool = false, passive: Bool = false, onGate: () -> Void = {},
                         load: @MainActor (WKWebView, URL) -> Void = { web, target in
                             web.load(URLRequest(url: target, timeoutInterval: 5))
                         }) async -> [PricoveryClip] {
         // WKWebView keeps its delegate weakly. Own it across every suspension.
         let scanner = PortraitScanner()
+        scanner.passive = passive
         defer { withExtendedLifetime(scanner) {} }
         return await scanner.scan(url, profile: profile, signedIn: signedIn, singlePage: singlePage, onGate: onGate, load: load)
     }
@@ -12184,9 +12617,10 @@ return JSON.stringify([location.href,root?.scrollLeft,root?.scrollTop,playable,l
         config.allowsInlineMediaPlayback = true
         // Only a page the current profile opted in can start muted video on a fresh scan.
         // Audible playback still needs user action. The interactive browser keeps its own policy.
-        config.mediaTypesRequiringUserActionForPlayback = SitePrivacy.shouldTryPlay(url,profile) ? .audio : .all
+        config.mediaTypesRequiringUserActionForPlayback = !passive && SitePrivacy.shouldTryPlay(url,profile) ? .audio : .all
         config.preferences.javaScriptCanOpenWindowsAutomatically = false
         let web = WKWebView(frame: CGRect(x: 0, y: 0, width: 390, height: 844), configuration: config)
+        if passive { await web.setAllMediaPlaybackSuspended(true) }
         _ = await SitePrivacy.install(web, url: url, profile: profile)
         web.navigationDelegate = self
         defer {
@@ -12274,6 +12708,7 @@ return JSON.stringify([location.href,root?.scrollLeft,root?.scrollTop,playable,l
         if retain, !Task.isCancelled, finished, !failed,
            let current = web.url, let host = current.host?.lowercased(), permits(host) {
             retainedPage = web
+            dormant = passive
             visited.insert(current)
             listingProfile = profile
             let observed = candidates
@@ -15992,6 +16427,7 @@ private struct PricoverySourceWorkspace: View {
                     }
                 }
                 Section("Diagnostics") {
+                    LabeledContent("Source routing",value:model.sourceRouteLabel(source))
                     if let info = model.activity[source.absoluteString] {
                         Label(info.status,systemImage:"waveform.path.ecg")
                         LabeledContent("Playable",value:String(info.counts[.playable,default:0]))

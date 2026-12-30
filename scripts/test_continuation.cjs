@@ -25,9 +25,9 @@ function fresh(address='https://fixture.test/feed'){
      querySelectorAll:q=>q.includes('button')?d.controls:q.includes('script')?d.scripts:q.includes('a[href]')?d.links:q.includes('video')?[media]:[]};
   const env={location,origin:location.origin,document:d,innerWidth:390,innerHeight:800,
     getComputedStyle:()=>({overflowX:'auto',direction:'ltr',display:'block',visibility:'visible',opacity:'1'})};
-  function call(action='read',direction='auto',route='',idKey=''){
+  function call(action='read',direction='auto',route='',idKey='',restoreX=0,restoreY=0){
     if(!code("continuationScript"))return {moved:invoke('return '+code('advanceScript').trim(),env),links:[]};
-    return JSON.parse(invoke(code("continuationScript"),{...env,action,direction,route,idKey}));
+    return JSON.parse(invoke(code("continuationScript"),{...env,action,direction,route,idKey,restoreX,restoreY}));
   }
   return {d,media,btn,el,location,call};
 }
@@ -108,3 +108,32 @@ shelf.call("read","auto","shorts/*");
 const mixed=parse(shelf.location.href,[...shelf.d.links,anchor('https://m.youtube.com/watch?v=0abcdefghi3')]);
 check('a Shorts shelf never fills Tapes with unrelated homepage videos',mixed.items.length===2&&mixed.items.every(i=>i.url.includes('/shorts/')&&i.linkedVideo));
 console.log(count+" continuation checks passed");
+
+const checkpointPage=fresh();
+checkpointPage.el.scrollHeight=4000;
+check('restore the observed source position without clicking a control',
+  checkpointPage.call('restore','auto','','',0,650).moved && checkpointPage.el.scrollTop===650 &&
+    checkpointPage.media.currentSrc.endsWith('/v1.mp4'));
+const locate=code('exactTape');
+const page='https://fixture.test/feed';
+const film='https://fixture.test/media/3.mp4';
+const permalink='https://fixture.test/post/3';
+let scrolled=0;
+const card={};
+const primary={localName:'video',currentSrc:film,isConnected:true,
+  closest:s=>s.startsWith('article')?card:null,
+  getBoundingClientRect:()=>({width:200,height:200,top:0,bottom:200,left:0,right:200}),
+  scrollIntoView:()=>scrolled++};
+const link={href:permalink,closest:primary.closest};
+card.querySelectorAll=()=>[link];
+function focus({rows=[primary],links=[link],expected=page,href=page,resource=film,post=permalink}={}){
+  return invoke(locate,{expected,resource,post,focus:true,location:{href},innerWidth:390,innerHeight:800,
+    document:{querySelectorAll:s=>s==='video,img'?rows:links}});
+}
+check('shadow locates the exact live tape',focus()===true&&scrolled===1);
+check('recycled or ambiguous media cannot move the shadow',focus({rows:[primary,primary]})===false&&scrolled===1);
+check('stale document cannot move the shadow',focus({href:page+'?changed=true'})===false&&scrolled===1);
+card.querySelectorAll=()=>[{href:'https://fixture.test/post/other'}];
+check('conflicting same-card post identity refuses a media match',focus()===false&&scrolled===1);
+card.querySelectorAll=()=>[link];
+check('a stable post link can rebind a refreshed stream',focus({resource:'https://fixture.test/expired.mp4'})===true&&scrolled===2);

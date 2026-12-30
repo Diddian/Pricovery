@@ -28,3 +28,20 @@ The baseline is `f11cf6a`. The fallback uses the current profile's enabled sourc
 | Shadow-3 | If the site has discarded the exact live element or the learned control cannot be verified, keep the local Like and show the result. Account changes cancel outstanding work. | Source and native lifecycle |
 
 The source and synthetic DOM checks are portable. Real website toggle persistence, virtualized feeds, takeover and return on iOS, the physical last-four and last-two scroll thresholds, and memory and frame timing still need device verification.
+
+## Single-page shadow routing
+
+Baseline `682e4cd` retains up to six feed cursors. The candidate must prove a direct URL with native playback before skipping the shadow. A single shared lease serializes background WebKit work. Existing profile-owned site rules and append-only refill remain authoritative.
+
+| Case | Expected behavior | Gate |
+| --- | --- | --- |
+| Route-1 | Exact, independently resolved tapes take the direct route after native validation. Unverified, reused, or browser-resolved posts use shadow routing. | Source and Swift fixture |
+| Route-2 | Seven sources can retain separate checkpoints with at most one background shadow page. Rapid selection, profile switches and borrowing a page for teaching cannot publish stale metadata. | Source, DOM and device |
+| Route-3 | Find the current tape by unique media or verified post identity. Duplicate and adjacent cards cannot change its title, thumbnail or website feedback target. | DOM and device |
+| Route-4 | Background playback stays suspended. Early and tail refills append through existing admission in both modes. A lost virtualized post reports that limitation. | Source and device |
+
+## Threads video
+
+The bundled yt-dlp 2026.8.19 recognizes example post URLs on both official Threads domains only through GenericIE. The app now registers a scoped handler before GenericIE for both the original Palladium download pipeline and Pricovery's discovery and playback pipeline. It accepts a video published for the exact post and refuses redirects to a different post, unrelated replies, unsupported hosts and ambiguous multi-video posts. Tests use synthetic public markup and the real pinned downloader with network requests stubbed. Live Threads markup, iPhone playback and IPA staging still need a device or built artifact.
+
+The combined source candidate passes the standard Python suite and all ten Node suites. The Threads fixture also passes with the pinned yt-dlp wheel loaded separately. Adding that wheel to the entire Python suite reproduces the baseline package-cleanup fixture failure because the wheel remains importable on the host. The Swift syntax scan matches the baseline's four grammar reports. Native Swift compilation, seven-source memory and scroll timing, and real Threads playback remain open.

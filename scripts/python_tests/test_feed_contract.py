@@ -74,6 +74,24 @@ class FeedContract(unittest.TestCase):
         self.assertIn("usesRetainedWeb = retainedWeb != nil", source)
         self.assertIn("guard originalWebsiteWeb == nil, interestWebsiteWeb == nil", model)
 
+    def test_shadow_slot_is_shared_by_feed_refill_and_user_selection(self):
+        self.assertIn("shadowLease == nil, shadowWaiters.first == request", model)
+        self.assertIn("for other in Array(cursors.keys) where other != owner", model)
+        self.assertIn("if let position = cursor.checkpoint { shadowCheckpoints[owner] = position }", model)
+        self.assertIn("followSelectedSource(current,earlier:earlier)", model)
+        self.assertIn("self.selected == clip.id", model.split("private func alignShadow(", 1)[1])
+        self.assertIn("await acquireShadow(owner,profile:profile,token:token", model)
+        self.assertIn("let suspend = passive || value", source)
+        self.assertIn("if passive { await web.setAllMediaPlaybackSuspended(true) }", source)
+
+    def test_direct_mode_requires_verified_native_resolution_and_exact_identity(self):
+        self.assertIn("PricoveryTeachingIdentity.post(post) != nil", model)
+        self.assertIn("loaded.allSatisfy { directTapeProofs[$0.id] != nil }", model)
+        self.assertIn("!shadowRequiredTapes.contains($0.id)", model)
+        self.assertIn("recordDirectProof(clip,verified:true)", model)
+        self.assertIn("let scanFirst = !directSource && threadsPost == nil", model)
+        self.assertIn("if directTapeProofs[clip.id] != nil", model)
+
     def test_bookmarks_and_downloads_are_separate(self):
         actions = source.split("private func bookmarkAction(")[1].split("private func overlay(")[0]
         self.assertNotIn('.confirmationDialog("Save media"', actions)

@@ -3,6 +3,7 @@ import sys
 import zipimport
 
 from .runtime import invalidate_runtime_package_modules
+from .threads import register_threads_extractor
 
 PLUGINS_DIR_ENV = "PALLADIUM_PLUGINS_DIR"
 PLUGIN_PACKAGE_NAME = "yt_dlp_plugins"
@@ -99,4 +100,5 @@ def import_yt_dlp_with_plugins():
         yt_dlp_globals.plugin_dirs.value = plugin_dirs_value()
     if hasattr(yt_dlp_globals, "all_plugins_loaded"):
         yt_dlp_globals.all_plugins_loaded.value = False
+    register_threads_extractor()
     return yt_dlp

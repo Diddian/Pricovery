@@ -39,6 +39,7 @@ from .plugins import import_yt_dlp_with_plugins, plugin_dir_args, prepare_plugin
 from .quickjs_bridge import embedded_quickjs, runtime_default_args, runtime_default_options
 from .runtime import raise_if_cancel_requested
 from .shared import TailBuffer, Tee, open_live_log_stream
+from .threads import register_threads_extractor, threads_post
 from .video_conversion import codec_aware_video_conversion, parse_video_conversion_settings
 
 
@@ -745,6 +746,8 @@ def run_retry_without_thumbnails(
             patch_ytdlp_for_swiftffmpeg(bridge_adapter),
             codec_aware_video_conversion(conversion_settings),
         ):
+            if threads_post(retry_url):
+                register_threads_extractor()
             runpy.run_module("yt_dlp", run_name="__main__", alter_sys=True)
         return True, None
     except SystemExit as exc:
@@ -1062,6 +1065,8 @@ def run_yt_dlp_flow(
                                 codec_aware_video_conversion(conversion_settings),
                                 filter_embedded_playlist_entries(filter_embedded_entries),
                             ):
+                                if threads_post(download_url):
+                                    register_threads_extractor()
                                 runpy.run_module("yt_dlp", run_name="__main__", alter_sys=True)
                             yt_exit_code = 0
                         except KeyboardInterrupt:
