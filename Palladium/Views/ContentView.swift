@@ -14525,8 +14525,13 @@ private struct PricoveryBrowserView: View {
                     Text("Video: " + (video ? "Observed" : "Not verified") + " · Thumbnail: " + (thumb ? "Observed" : "None"))
                 }
                 DisclosureGroup("1 · Website capture") {
-                    Text("Role: " + (result.rawRole ?? "None") + " · Video node: " + (result.rawVideo == true ? "Yes" : "No") + " · Thumbnail label: " + (result.rawThumbnail == true ? "Yes" : "No"))
-                    Text("Matched labels: " + ((result.matchedRoles ?? []).isEmpty ? "None" : (result.matchedRoles ?? []).joined(separator:", ")))
+                    let role = result.rawRole ?? "None"
+                    let video = result.rawVideo == true ? "Yes" : "No"
+                    let thumbnail = result.rawThumbnail == true ? "Yes" : "No"
+                    let roles = result.matchedRoles ?? []
+                    let matched = roles.isEmpty ? "None" : roles.joined(separator:", ")
+                    Text("Role: \(role) · Video node: \(video) · Thumbnail label: \(thumbnail)")
+                    Text("Matched labels: \(matched)")
                 }
                 Text("2 · Extracted candidate: " + (result.evidence ?? "None")).foregroundStyle(.secondary)
                 Text("3 · Tapes: " + (tapeCheck.isEmpty ? "No matching result" : tapeCheck)).foregroundStyle(.secondary)
