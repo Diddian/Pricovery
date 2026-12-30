@@ -1,0 +1,13 @@
+# R6 source tools and Explore checkpoint
+
+This source candidate starts from Build 21, commit `dd31cfc1fdb7b8eaa8afed540ecc770a76b7539e`. No IPA was built. Build 21 remains the rollback checkpoint.
+
+| Journey | Candidate behavior | Verification |
+| --- | --- | --- |
+| Browse Explore quickly | Ask the shared scheduler for more when 24 tiles remain below the top anchor. Explore scans target 16 candidates and offer a new round when inventory changes or the current round finishes. Loaded-post search keeps its local scope. | Source contract passed. Fast flings, repeated rounds and time to the next row under slow network still need iPhone verification. |
+| Teach or troubleshoot an original post | Open Original starts in the in-app site view. Find Streams and the external browser are explicit actions. The source panel groups fetch directions, image visibility, queue and scan status. | Source checks passed. Navigation, queue selection, recovery and return to the same Tapes position still need iPhone verification. |
+| Identify a label, site feedback control or temporary hide target | Tap the page or browse candidates with a slider. The current text appears beneath the slider. The outline follows the live element and verifies the page before confirming. The website's feedback control requires a separate user action on the page. | DOM fixtures passed for live outline, stale candidates and passive feedback inspection. VoiceOver, Dynamic Type and target selection in WKWebView still need iPhone verification. |
+| Handle a source with unpaired covers | Hide images from source controls, Tapes More, Sources or Queue. The source preference persists and filters image-only posts after thumbnail pairing. Mixed galleries retain their videos. Multiple fetch directions can run within one source, with bounded horizontal attempts in each batch. | Source checks passed. Mixed gallery conversion, cold-launch persistence, undo and combined vertical and horizontal navigation still need iPhone verification. |
+| Play and share a mobile Short | Give yt-dlp the exact post and try the same ID through the public desktop watch route when appropriate. Keep playback native. Sharing prefers a stable post, can use a public direct link, and labels a source-only fallback. | Shorts DOM transitions passed. The Swift route fixture and actual yt-dlp and AVFoundation playback, platform sharing and playback controls still need native verification. |
+
+This checkpoint is source-only. Linux checks passed 211 Python tests and 10 Node suites. The Swift syntax scan reported the same four grammar limitations on the baseline and candidate. Xcode compilation and native UX acceptance remain open.

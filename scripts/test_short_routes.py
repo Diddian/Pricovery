@@ -95,9 +95,11 @@ enum Diagnostics { static func note(_ name: String, _ value: Int) {} }
     static func webURL(_ address: String) -> URL? { URL(string:address) }
     var responses: [Response] = []
     var requested: [PricoveryClip] = []
+    var sessions: [Bool?] = []
     func excluded(_ url: URL) -> Bool { false }
     func resolve(_ clip: PricoveryClip, session: Bool?) async -> Response? {
         requested.append(clip)
+        sessions.append(session)
         return responses.isEmpty ? nil : responses.removeFirst()
     }
     func nativeStreamURLs(_ result: Response, clip: PricoveryClip, excluding page: URL) -> [URL] {
@@ -145,9 +147,15 @@ enum Diagnostics { static func note(_ name: String, _ value: Int) {} }
     }
     precondition(audioPreferred && attempted == [b])
     model.requested = []
-    model.responses = [.init(error:"No compatible stream.",videoOnlyStreams:[a.absoluteString]),.init(error:"No compatible stream.")]
+    model.responses = [.init(error:"No compatible stream.",videoOnlyStreams:[a.absoluteString]),.init(error:"No compatible stream."),.init(error:"No compatible stream.")]
     let silentFallback = await model.playYouTube(short,owner:owner,profile:model.profileID,isCurrent:{ true }) { $0 == a }
-    precondition(silentFallback && model.requested.count == 2)
+    precondition(silentFallback && model.requested.count == 3)
+    model.requested = []
+    model.sessions = []
+    model.responses = [.init(error:"No compatible stream."),.init(error:"No compatible stream."),.init(candidates:[b])]
+    let desktop = await model.playYouTube(short,owner:owner,profile:model.profileID,session:true,isCurrent:{ true }) { $0 == b }
+    precondition(desktop && model.requested.last?.url == "https://www.youtube.com/watch?v=abcdefgh123")
+    precondition(model.sessions == [true,true,false])
     model.requested = []
     model.responses = [.init(candidates:[a]),.init(candidates:[b])]
     var current = true

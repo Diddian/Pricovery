@@ -217,7 +217,7 @@ class Connections(unittest.TestCase):
 
     def test_M6_details(self):
         # Details are now inline, using the same normalized source metadata.
-        self.includes(tapes, "expandedDescriptionID", "Expand description", "Collapse description", "Teach source",
+        self.includes(tapes, "expandedDescriptionID", "Expand description", "Collapse description", "Open Original",
                       "clip.displayCaption", "clip.displayTitle", "clip.creator", "model.routeSummary(clip)", "clip.displayTopics")
         self.includes(swift, "var displayCaption: String?", "PricoveryDisplayMetadata.caption")
         self.assertNotIn("panel = .details", tapes)
@@ -278,5 +278,5 @@ class Connections(unittest.TestCase):
     def test_L4_upgrade(self):
         self.includes(swift, "var enabled: Bool? = nil", "enabled ?? true", "pricovery.profiles.v1", "Self.fingerprint(clip.id)")
         self.includes(settings,"settingsRow(title:\"Console\"")
-        self.assertIn('"APP_BUILD": "20"',(root/"Palladium.xcodeproj/project.xcproj").read_text())
-        self.assertIn("APP_BUILD = 20;",(root/"Xcode26/project.pbxproj").read_text())
+        self.assertIn('"APP_BUILD": "21"',(root/"Palladium.xcodeproj/project.xcproj").read_text())
+        self.assertIn("APP_BUILD = 21;",(root/"Xcode26/project.pbxproj").read_text())

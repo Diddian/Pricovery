@@ -115,9 +115,19 @@ selectors[suggestions[0].selector]=[heading];
 check('text picker can save video title structurally',call('labelSelection',{
   selector:suggestions[0].selector,expectedText:suggestions[0].text,role:'title',fields
 })===headingPath);
+const outline = call('outlineInspectionCandidate',{
+  selector:suggestions[0].selector,expectedText:suggestions[0].text,expectedPage:loc.href,
+  getComputedStyle:()=>({display:'block',visibility:'visible'})
+});
+check('element slider outlines the scanned text target',JSON.parse(outline).selector===suggestions[0].selector&&
+  JSON.parse(outline).height>0&&globalThis.__pricoveryTarget===heading);
 heading.textContent='The page recycled this heading';
 check('text picker rejects recycled text',call('labelSelection',{
   selector:suggestions[0].selector,expectedText:suggestions[0].text,role:'title',fields
+})==='');
+check('element slider refuses changed pages or recycled elements',call('outlineInspectionCandidate',{
+  selector:suggestions[0].selector,expectedText:suggestions[0].text,expectedPage:loc.href,
+  getComputedStyle:()=>({display:'block',visibility:'visible'})
 })==='');
 loc.href='https://m.youtube.com/shorts/abcdefghijk';
 globalThis.__pricoveryMedia=userPath;

@@ -173,7 +173,7 @@ final class PairUITests: XCTestCase {
         collapse.tap();XCTAssertTrue(expand.waitForExistence(timeout:5))
         let more=app.buttons["More tools"].firstMatch
         more.tap()
-        XCTAssertTrue(app.buttons["Teach source"].waitForExistence(timeout:5))
+        XCTAssertTrue(app.buttons["Open Original"].waitForExistence(timeout:5))
         XCTAssertTrue(app.buttons["Teach location"].exists)
         XCTAssertFalse(app.buttons["Full description"].exists)
         XCTAssertFalse(app.buttons["Source diagnostics"].exists)

@@ -18,6 +18,17 @@ class FeedContract(unittest.TestCase):
     def test_refill(self):
         self.assertTrue("refill.page" in model and "pageOffsets" in model)
 
+    def test_explore_refill_starts_early_and_carries_its_budget_to_scanner(self):
+        view = source.split("private struct PricoveryExplore:", 1)[1].split("private struct PricoveryElementCandidate:", 1)[0]
+        self.assertIn("exploreThreshold = 24", source)
+        self.assertIn("exploreBatch = 16", source)
+        self.assertIn("remaining <= FeedRefillWindow.exploreThreshold", model)
+        self.assertIn("batchLimit:self.exploreBrowsing ? goal : 4", model)
+        self.assertIn("min(batchLimit,goal)", source)
+        self.assertIn(".onChange(of:items.last?.id)", view)
+        self.assertIn(".onChange(of:model.refilling)", view)
+        self.assertIn("guard PricoveryLoadedSearch.Query(model.exploreQuery).terms.isEmpty", view)
+
     def test_bookmarks_and_downloads_are_separate(self):
         actions = source.split("private func bookmarkAction(")[1].split("private func overlay(")[0]
         self.assertNotIn('.confirmationDialog("Save media"', actions)
@@ -115,7 +126,7 @@ class FeedContract(unittest.TestCase):
         self.assertIn('.fullScreenCover(isPresented:$showWebsiteTools', teaching)
         self.assertIn('PricoveryBrowserView(url:entry', teaching)
         self.assertIn('initialExamples:examples,initialIgnored:ignored', teaching)
-        self.assertIn('if correction == .ad { showWebsiteTools = true }', teaching)
+        self.assertIn('if correction == .ad || originalWebsite != nil { showWebsiteTools = true }', teaching)
         self.assertNotIn("PricoveryBrowserView(", model)
 
     def test_fresh_refill_requires_validation_from_its_own_attempt(self):
