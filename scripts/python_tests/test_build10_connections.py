@@ -132,7 +132,7 @@ class Connections(unittest.TestCase):
         self.assertNotIn("visited.count < 16", swift)
 
     def test_R5_thumb_lesson_applies_to_siblings(self):
-        self.includes(feed, "teachThumbnail(clip,post:post)", "recordManualPairs([pair]", "retryListing(owner)")
+        self.includes(feed, "teachThumbnail(clip,video:copy,actual:asset.url)", "recordManualPairs([pair]", "retryListing(owner)")
         self.includes(swift, "recordVerifiedThumbnailGroup(post:post,group:group)", "proposal.subjects.count >= 2")
         self.includes(swift, "listing.continuation = plan", "var thumbnailGroup: String?", "site.hidden = value.hidden",
                       "let playlist = PricoveryProfilePolicy.playlist(entryURL(url))", '"list","playlist","playlist_id"')
