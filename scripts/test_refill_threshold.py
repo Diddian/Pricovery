@@ -56,6 +56,7 @@ for index in 2...4 {
 check("swiping back does not repeat completed rounds",!rounds.offer(a,anchor:"2",window:low,owners:owners))
 rounds.clear()
 check("manual reset starts a new round generation",rounds.offer(a,anchor:"2",window:low,owners:owners))
+rounds.consume(b)
 check("a tail queues only the owner without earlier work",rounds.offerTail("last",owners:owners) && rounds.tailPending == [b] && rounds.pending == [a,b])
 rounds.consume(b)
 check("starting the catch-up clears its queue flag",rounds.tailPending.isEmpty && rounds.pending == [a])

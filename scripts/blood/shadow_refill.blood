@@ -1,0 +1,26 @@
+// Inputs are emitted by the exact production Swift types in test_shadow_slot.py.
+
+test "one lease with browser borrowing and seven eligible sources" {
+    assert observed_borrowed_claim() == 0
+    assert observed_overlapping_claim() == 0
+    assert observed_stale_release() == 0
+    assert observed_sources_served() == 7
+}
+
+test "async source action stays on the exact selected tape" {
+    assert observed_current_selection() == 1
+    assert observed_cross_profile() == 0
+    assert observed_stale_generation() == 0
+    assert observed_different_resource() == 0
+    assert observed_returned_selection() == 0
+}
+
+test "mixed refill and append-only tail coalesce without losing owners" {
+    assert observed_early_round() == 0
+    assert observed_low_water_round() == 1
+    assert observed_round_sources() == 7
+    assert observed_tail_round() == 1
+    assert observed_append_only_sources() == 7
+    assert observed_duplicate_tail() == 0
+    assert observed_pending_after_consumption() == 0
+}

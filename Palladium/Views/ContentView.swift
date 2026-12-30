@@ -1729,6 +1729,60 @@ private enum PricoveryTeachingIdentity {
     }
 }
 
+private struct PricoveryShadowSlot {
+    struct Request: Equatable {
+        fileprivate let id = UUID()
+        fileprivate let explicit: Bool
+    }
+
+    struct Lease: Equatable {
+        fileprivate let request: Request
+    }
+
+    private var waiting: [Request] = []
+    private var active: Lease?
+    var isIdle: Bool { active == nil }
+
+    mutating func enqueue(explicit: Bool) -> Request {
+        let request = Request(explicit:explicit)
+        let index = explicit ? waiting.firstIndex(where:{ !$0.explicit }) ?? waiting.endIndex : waiting.endIndex
+        waiting.insert(request,at:index)
+        return request
+    }
+
+    mutating func claim(_ request: Request, browserBorrowed: Bool) -> Lease? {
+        guard isIdle, !browserBorrowed, waiting.first == request else { return nil }
+        waiting.removeFirst()
+        let lease = Lease(request:request)
+        active = lease
+        return lease
+    }
+
+    mutating func abandon(_ request: Request) {
+        waiting.removeAll { $0 == request }
+    }
+
+    @discardableResult
+    mutating func release(_ lease: Lease) -> Bool {
+        guard active == lease else { return false }
+        active = nil
+        return true
+    }
+}
+
+private struct PricoveryTapeSelection: Equatable {
+    let profile: UUID
+    let generation: UUID
+    let id: String
+    let resource: String
+    let revision: UInt64
+
+    func matches(profile: UUID, generation: UUID, id: String?, resource: String?, revision: UInt64) -> Bool {
+        self.profile == profile && self.generation == generation && self.id == id &&
+            self.resource == resource && self.revision == revision
+    }
+}
+
 // Source-local validated inventory is distinct from unvalidated backlog.
 private struct FeedRefillWindow: Equatable {
     // The tenth-last item has nine validated items ahead of it.
@@ -2932,6 +2986,7 @@ private final class PricoveryFeedModel: ObservableObject {
         pinned[clip.id] = nil
         playbackRoutes[clip.id] = nil
         clips[index] = child
+        selectionRevision &+= 1
         activate(clip.id)
     }
     func canCorrect(_ clip: PricoveryClip, photo: Bool) -> Bool {
@@ -3610,8 +3665,7 @@ private final class PricoveryFeedModel: ObservableObject {
     // Each cursor owns one live DOM, never the active AVPlayer. Stop once a
     // site dries up or a profile changes. No website is rendered in the pager.
     private var cursors: [URL:PortraitScanner] = [:]
-    private var shadowLease: UUID?
-    private var shadowWaiters: [UUID] = []
+    private var shadowSlot = PricoveryShadowSlot()
     private var shadowFollow: Task<Void,Never>?
     private var shadowCheckpoints: [URL:PortraitScanner.Checkpoint] = [:]
     private var focusedCheckpoints: [URL:(id:String, position:PortraitScanner.Checkpoint)] = [:]
@@ -3907,20 +3961,16 @@ private final class PricoveryFeedModel: ObservableObject {
         visitedPlaylists.removeAll()
     }
     private func acquireShadow(_ owner: URL, profile: UUID, token: UUID, explicit: Bool = false,
-                               needed: @MainActor () -> Bool = { true }) async -> UUID? {
-        let request = UUID()
-        if explicit { shadowWaiters.insert(request,at:0) }
-        else { shadowWaiters.append(request) }
-        defer { shadowWaiters.removeAll { $0 == request } }
+                               needed: @MainActor () -> Bool = { true }) async -> PricoveryShadowSlot.Lease? {
+        let request = shadowSlot.enqueue(explicit:explicit)
+        defer { shadowSlot.abandon(request) }
         while !Task.isCancelled, profileID == profile, generation == token, enabledSource(owner.absoluteString), needed() {
-            if shadowLease == nil, shadowWaiters.first == request,
-               originalWebsiteWeb == nil, interestWebsiteWeb == nil {
-                shadowLease = request
+            if let lease = shadowSlot.claim(request,browserBorrowed:originalWebsiteWeb != nil || interestWebsiteWeb != nil) {
                 for other in Array(cursors.keys) where other != owner {
                     parkShadow(other)
                     if !restored.contains(other) && !usesDirectSource(other) { queuedRestores.insert(other) }
                 }
-                return request
+                return lease
             }
             do { try await Task.sleep(nanoseconds:50_000_000) } catch { return nil }
         }
@@ -3930,13 +3980,12 @@ private final class PricoveryFeedModel: ObservableObject {
     func suspendShadow() {
         shadowFollow?.cancel()
         shadowFollow = nil
-        guard shadowLease == nil, originalWebsiteWeb == nil, interestWebsiteWeb == nil else { return }
+        guard shadowSlot.isIdle, originalWebsiteWeb == nil, interestWebsiteWeb == nil else { return }
         for owner in Array(cursors.keys) { parkShadow(owner) }
     }
 
-    private func releaseShadow(_ lease: UUID) {
-        guard shadowLease == lease else { return }
-        shadowLease = nil
+    private func releaseShadow(_ lease: PricoveryShadowSlot.Lease) {
+        guard shadowSlot.release(lease) else { return }
         let selectedIsDirect = !exploreBrowsing && selected.flatMap { directTapeProofs[$0] } != nil
         if (!enabled || selectedIsDirect), originalWebsiteWeb == nil, interestWebsiteWeb == nil {
             for owner in Array(cursors.keys) { parkShadow(owner) }
@@ -3988,7 +4037,7 @@ private final class PricoveryFeedModel: ObservableObject {
         if verified, let post = directIdentity(clip,owner:owner) {
             directTapeProofs[clip.id] = post
             shadowRequiredTapes.remove(clip.id)
-            if selected == clip.id, shadowLease == nil, originalWebsiteWeb == nil, interestWebsiteWeb == nil {
+            if selected == clip.id, shadowSlot.isIdle, originalWebsiteWeb == nil, interestWebsiteWeb == nil {
                 shadowFollow?.cancel()
                 parkShadow(owner)
             }
@@ -4420,7 +4469,10 @@ private final class PricoveryFeedModel: ObservableObject {
     @Published var images: [String: PricoveryImagePayload] = [:]
     @Published var message = ""
     @Published var loading = false
-    @Published var selected: String?
+    private var selectionRevision: UInt64 = 0
+    @Published var selected: String? {
+        didSet { if selected != oldValue { selectionRevision &+= 1 } }
+    }
     enum Correction { case thumbnail, ad }
     private(set) var correction: Correction?
     private(set) var pairingSeed: PricoveryClip?
@@ -5849,7 +5901,7 @@ private final class PricoveryFeedModel: ObservableObject {
         shadowFollow = nil
         guard !replaying, automatic, let owner = clip.accountSource.flatMap(Self.webURL) else { return }
         if directTapeProofs[clip.id] != nil {
-            if shadowLease == nil { for other in Array(cursors.keys) { parkShadow(other) } }
+            if shadowSlot.isIdle { for other in Array(cursors.keys) { parkShadow(other) } }
             return
         }
         let profile = profileID, token = generation
@@ -5862,14 +5914,25 @@ private final class PricoveryFeedModel: ObservableObject {
         }
     }
 
+    fileprivate func tapeSelection(_ clip: PricoveryClip) -> PricoveryTapeSelection {
+        .init(profile:profileID,generation:generation,id:clip.id,resource:clip.url,revision:selectionRevision)
+    }
+
+    fileprivate func ownsTapeSelection(_ selection: PricoveryTapeSelection) -> Bool {
+        selection.matches(profile:profileID,generation:generation,id:selected,
+                          resource:pages.first(where:{ $0.id == selected })?.url,revision:selectionRevision)
+    }
+
     fileprivate func alignSelectedShadow(_ clip: PricoveryClip, owner: URL) async -> WKWebView? {
         await alignShadow(clip,owner:owner,profile:profileID,token:generation,explicit:true)
     }
 
     private func alignShadow(_ clip: PricoveryClip, owner: URL, profile: UUID, token: UUID,
                              explicit: Bool = false, earlier: Bool = false) async -> WKWebView? {
+        let selection = PricoveryTapeSelection(profile:profile,generation:token,id:clip.id,
+                                                resource:clip.url,revision:selectionRevision)
         @MainActor func current() -> Bool {
-            !Task.isCancelled && self.generation == token && self.profileID == profile && self.selected == clip.id &&
+            !Task.isCancelled && self.ownsTapeSelection(selection) &&
                 self.enabled && !self.exploreBrowsing && (explicit || self.directTapeProofs[clip.id] == nil)
         }
         guard current(), let lease = await acquireShadow(owner,profile:profile,token:token,explicit:explicit,needed:current)
@@ -5957,17 +6020,21 @@ private final class PricoveryFeedModel: ObservableObject {
     }
 
     func openOriginal(_ clip: PricoveryClip, owner: URL) {
-        let account = profileID
+        let selection = tapeSelection(clip)
         Task { @MainActor in
+            guard ownsTapeSelection(selection), enabledSource(owner.absoluteString) else { return }
             let destination = shareDestination(clip)
             let exact = PricoveryInterestVisit.post(destination?.0.absoluteString,source:owner.absoluteString)
                 ?? directTapeProofs[clip.id]
             let live: WKWebView?
             if directTapeProofs[clip.id] != nil { live = nil }
-            else { live = await alignShadow(clip,owner:owner,profile:account,token:generation,explicit:true) }
-            guard profileID == account, selected == clip.id else { return }
+            else {
+                message = "Locating this tape on the website…"
+                live = await alignShadow(clip,owner:owner,profile:selection.profile,token:selection.generation,explicit:true)
+            }
+            guard ownsTapeSelection(selection), enabledSource(owner.absoluteString) else { return }
             let matching = live.flatMap { retainedOriginal(owner) === $0 ? $0 : nil }
-            if matching == nil && exact == nil { message = "Exact tape unavailable. Opening its source." }
+            message = matching == nil && exact == nil ? "Exact tape unavailable. Opening its source." : ""
             openBrowser(owner,openOriginal:true,post:exact,liveWeb:matching)
         }
     }
@@ -7834,7 +7901,10 @@ private struct PricoveryExplore: View {
                 Image(systemName:"xmark.circle.fill").frame(width:44,height:44)
             }.accessibilityLabel("Close search and clear filter")
         }
-        .padding(.leading,16).background(.regularMaterial)
+        .padding(.leading,16)
+        .modifier(PricoveryGlassChrome(shape:Capsule()))
+        .padding(.horizontal,10)
+        .padding(.vertical,4)
     }
     private func requestMore(_ items: [PricoveryClip]) {
         guard PricoveryLoadedSearch.Query(model.exploreQuery).terms.isEmpty, let tail = items.last else { return }
@@ -7883,9 +7953,10 @@ private struct PricoveryExplore: View {
             if !model.exploreSearchOpen {
                 Button { model.requestExploreSearch(); searchFocused = true } label: {
                     Image(systemName:"magnifyingglass").font(.body.weight(.semibold))
-                        .foregroundStyle(.white).frame(width:44,height:44)
-                        .background(.black.opacity(0.48),in:Circle())
-                }.accessibilityLabel("Search loaded posts").padding(10)
+                        .foregroundStyle(.primary).frame(width:44,height:44)
+                        .modifier(PricoveryGlassChrome(shape:Circle(),interactive:true))
+                        .contentShape(Circle())
+                }.buttonStyle(.plain).accessibilityLabel("Search loaded posts").padding(10)
             }
         }
         .onChange(of:model.exploreAnchor) { _,_ in requestMore(items) }
@@ -8427,14 +8498,8 @@ private struct PricoveryFeedView: View {
         }
         model.discover(address, busy: engineBusy)
     }
-    @Environment(\.accessibilityReduceTransparency) private var reducePlayerTransparency
-
-    @ViewBuilder private func playbackGlass<Content: View>(_ content: Content) -> some View {
-        if #available(iOS 26.0, *), !reducePlayerTransparency {
-            content.glassEffect(.regular.interactive(),in:.circle)
-        } else {
-            content.background(reducePlayerTransparency ? Color.black : Color.black.opacity(0.65),in:Circle())
-        }
+    private func playbackGlass<Content: View>(_ content: Content) -> some View {
+        content.modifier(PricoveryGlassChrome(shape:Circle(),interactive:true,fallback:.black))
     }
 
     @ViewBuilder private func media(_ clip: PricoveryClip) -> some View {
@@ -8547,9 +8612,11 @@ private struct PricoveryFeedView: View {
                             Image(systemName: "chevron.down").font(.system(size: 9, weight: .semibold))
                         }.font(.caption).foregroundStyle(.secondary)
                     }
+                    .padding(.horizontal,10).frame(minHeight:44).contentShape(Capsule())
                 }.tint(.primary).accessibilityLabel("Feed profile").accessibilityValue(model.activeProfile.name)
-                Spacer()
-                HStack(spacing:14) {
+                    .modifier(PricoveryGlassChrome(shape:Capsule(),interactive:true))
+                Spacer(minLength:8)
+                HStack(spacing:2) {
                     DiscoverTool(help:"Sources and priority",tip:$tip,perform:{ panel = .order }) {
                         Image(systemName:"line.3.horizontal.decrease")
                     }
@@ -8564,13 +8631,16 @@ private struct PricoveryFeedView: View {
                                         .background(.black,in:Circle()).offset(x:5,y:4)
                                 }
                     }
-                }.font(.system(size:22,weight:.medium)).foregroundStyle(.white).shadow(radius:3)
-            }.padding(.horizontal, 16).padding(.vertical, 8)
+                }.font(.system(size:22,weight:.medium)).foregroundStyle(.primary)
+                    .padding(.horizontal,4)
+                    .modifier(PricoveryGlassChrome(shape:Capsule()))
+            }.padding(.horizontal, 12).padding(.vertical, 8)
             if let site = model.reviewSites.first, model.pages.isEmpty || showAddress {
                 Button { model.openBrowser(site) } label: {
                     Label("Teach " + (site.host ?? "website"), systemImage: "scope")
-                        .font(.subheadline).padding(10)
-                }.modifier(PricoveryGlassPanel())
+                        .font(.subheadline).padding(.horizontal,12).frame(minHeight:44)
+                }.buttonStyle(.plain)
+                    .modifier(PricoveryGlassChrome(shape:RoundedRectangle(cornerRadius:18),interactive:true))
             }
             if showAddress {
             HStack {
@@ -8580,16 +8650,21 @@ private struct PricoveryFeedView: View {
                         showBrowser = true
                     }
                 }
-                label: { Image(systemName: "globe").font(.title2) }
+                label: { Image(systemName: "globe").font(.title2).frame(width:44,height:44) }
                 .accessibilityLabel("Review source media")
                 .disabled(PricoveryFeedModel.sourceInputURL(address) == nil)
                 TextField("Website or playlist URL", text: $address)
                     .textInputAutocapitalization(.never).autocorrectionDisabled().keyboardType(.URL)
                     .submitLabel(.go).onSubmit { submitSource() }
                 Button { submitSource() } label: {
-                    if model.loading { ProgressView() } else { Image(systemName: "arrow.right.circle.fill").font(.title2) }
+                    Group {
+                        if model.loading { ProgressView() }
+                        else { Image(systemName:"arrow.right.circle.fill").font(.title2) }
+                    }.frame(width:44,height:44)
                 }.accessibilityLabel("Discover media").disabled(model.loading || engineBusy)
-            }.padding(12).modifier(PricoveryGlassPanel()).padding(.horizontal, 12).padding(.bottom, 8)
+            }.padding(.horizontal,8).padding(.vertical,4)
+                .modifier(PricoveryGlassChrome(shape:RoundedRectangle(cornerRadius:18)))
+                .padding(.horizontal,12).padding(.bottom,8)
 
             }
         }
@@ -8657,12 +8732,19 @@ private struct PricoveryFeedView: View {
             interestVisit = visit
             if excludeClip { model.block(clip,domain:false) }
         } else if let owner = PricoveryFeedModel.webURL(visit.source) {
+            let selection = model.tapeSelection(clip)
             Task { @MainActor in
-                defer { if excludeClip && model.profileID == visit.profile { model.block(clip,domain:false) } }
+                guard model.ownsTapeSelection(selection), validInterestOwner(visit) else { return }
+                defer {
+                    if excludeClip && model.ownsTapeSelection(selection) && validInterestOwner(visit) {
+                        model.block(clip,domain:false)
+                    }
+                }
                 _ = await model.alignSelectedShadow(clip,owner:owner)
+                guard model.ownsTapeSelection(selection), validInterestOwner(visit) else { return }
                 guard let web = await model.verifiedOriginal(clip,owner:owner,focus:true), let page = web.url,
-                      validInterestOwner(visit), model.selected == clip.id else {
-                    if model.selected == clip.id { model.message = "The original tape is no longer in the live page." }
+                      model.ownsTapeSelection(selection), validInterestOwner(visit) else {
+                    if model.ownsTapeSelection(selection) { model.message = "The original tape is no longer in the live page." }
                     return
                 }
                 var anchored = visit
@@ -15906,12 +15988,21 @@ private struct PricoveryImageSurface: UIViewRepresentable {
 
 
 @MainActor
-private struct PricoveryGlassPanel: ViewModifier {
+private struct PricoveryGlassChrome<Surface: Shape>: ViewModifier {
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    let shape: Surface
+    var interactive = false
+    var fallback: Color? = nil
+
     func body(content: Content) -> some View {
-        if #available(iOS 26.0, *) {
-            content.glassEffect(.regular, in: .rect(cornerRadius: 18))
+        if reduceTransparency {
+            content.background(fallback ?? Color(.secondarySystemBackground),in:shape)
+        } else if #available(iOS 26.0, *) {
+            content.glassEffect(interactive ? .regular.interactive() : .regular,in:shape)
+        } else if let fallback {
+            content.background(fallback.opacity(0.65),in:shape)
         } else {
-            content.background(.thinMaterial, in: RoundedRectangle(cornerRadius: 18))
+            content.background(.regularMaterial,in:shape)
         }
     }
 }

@@ -75,11 +75,11 @@ class FeedContract(unittest.TestCase):
         self.assertIn("guard originalWebsiteWeb == nil, interestWebsiteWeb == nil", model)
 
     def test_shadow_slot_is_shared_by_feed_refill_and_user_selection(self):
-        self.assertIn("shadowLease == nil, shadowWaiters.first == request", model)
+        self.assertIn("shadowSlot.claim(request,browserBorrowed:originalWebsiteWeb != nil || interestWebsiteWeb != nil)", model)
         self.assertIn("for other in Array(cursors.keys) where other != owner", model)
         self.assertIn("if let position = cursor.checkpoint { shadowCheckpoints[owner] = position }", model)
         self.assertIn("followSelectedSource(current,earlier:earlier)", model)
-        self.assertIn("self.selected == clip.id", model.split("private func alignShadow(", 1)[1])
+        self.assertIn("self.ownsTapeSelection(selection)", model.split("private func alignShadow(", 1)[1])
         self.assertIn("await acquireShadow(owner,profile:profile,token:token", model)
         self.assertIn("let suspend = passive || value", source)
         self.assertIn("if passive { await web.setAllMediaPlaybackSuspended(true) }", source)
@@ -91,6 +91,22 @@ class FeedContract(unittest.TestCase):
         self.assertIn("recordDirectProof(clip,verified:true)", model)
         self.assertIn("let scanFirst = !directSource && threadsPost == nil", model)
         self.assertIn("if directTapeProofs[clip.id] != nil", model)
+
+    def test_async_original_checks_the_same_selection_scope(self):
+        original = model.split("    func openOriginal(", 1)[1].split("    fileprivate func sendWebsiteLike(", 1)[0]
+        self.assertIn("let selection = tapeSelection(clip)", original)
+        self.assertEqual(original.count("ownsTapeSelection(selection)"), 2)
+        self.assertIn("selection.matches(profile:profileID,generation:generation,id:selected", model)
+        self.assertIn("selectionRevision &+= 1", model)
+
+    def test_glass_is_scoped_to_navigation_and_playback(self):
+        view = source.split("private struct PricoveryFeedView:", 1)[1]
+        lower = view.split("private func overlay(", 1)[1].split("private func ", 1)[0]
+        self.assertNotIn("PricoveryGlassChrome", lower)
+        self.assertIn("PricoveryGlassChrome<Surface: Shape>", source)
+        self.assertIn("if reduceTransparency", source)
+        self.assertIn("glassEffect(interactive ? .regular.interactive()", source)
+        self.assertIn("frame(width:44,height:44)", source)
 
     def test_bookmarks_and_downloads_are_separate(self):
         actions = source.split("private func bookmarkAction(")[1].split("private func overlay(")[0]

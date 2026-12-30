@@ -8,6 +8,8 @@ on:
       - "Frameworks/**"
       - "Palladium/**"
       - "Palladium.xcodeproj/**"
+      - "ShareExtension/**"
+      - "Version.xcconfig"
       - "build_ipa.sh"
       - "scripts/**"
       - "Xcode26/**"
@@ -19,6 +21,8 @@ on:
       - "Frameworks/**"
       - "Palladium/**"
       - "Palladium.xcodeproj/**"
+      - "ShareExtension/**"
+      - "Version.xcconfig"
       - "build_ipa.sh"
       - "scripts/**"
       - "Xcode26/**"
@@ -36,13 +40,13 @@ jobs:
     - name: Validate discovery and privacy policies
       run: |
         python3 -m unittest scripts.python_tests.test_feed_contract scripts.python_tests.test_pricovery_discovery scripts.python_tests.test_staged_scripts
-        node scripts/test_portrait_scan.cjs
-        node scripts/test_reel_recovery.cjs
-        node scripts/test_roles.cjs
-        node scripts/test_source_trials.cjs
-        node scripts/test_continuation.cjs
+        for suite in scripts/test_*.cjs; do node "$suite"; done
         python3 scripts/test_short_routes.py
         python3 scripts/test_diagnostics.py
+        python3 scripts/test_refill_threshold.py
+        python3 scripts/test_context_navigation.py
+        python3 scripts/test_interest_control.py
+        python3 scripts/test_shadow_slot.py
     - name: Exercise playback with local media on iOS Simulator
       run: python3 scripts/feed_test/run.py
 
@@ -69,6 +73,7 @@ jobs:
         "$python_test_env/bin/python" -m pip install yt-dlp==2026.8.19
         PYTHONDONTWRITEBYTECODE=1 "$python_test_env/bin/python" -m unittest scripts.test_format_resolution
         PYTHONDONTWRITEBYTECODE=1 "$python_test_env/bin/python" -m unittest scripts.test_plugin_loading
+        PYTHONDONTWRITEBYTECODE=1 "$python_test_env/bin/python" -m unittest scripts.python_tests.test_threads
 
     - name: Install QuickJS-NG sources
       run: |
