@@ -1531,6 +1531,8 @@ private struct PricoveryClip: Codable, Identifiable, Hashable {
     var replayIdentity: String? = nil
     var siteLabel: String? = nil
     var cardEvidence: FeedCardEvidence? = nil
+    var labelledTitle: Bool? = nil
+    var labelledCaption: Bool? = nil
     private var displayAddresses: [String?] { [accountSource, originalPage, postLink, url] }
     var displaySiteName: String { PricoveryDisplayMetadata.label(siteLabel, addresses: displayAddresses) }
     var displayTitle: String { PricoveryDisplayMetadata.caption(title, site: displaySiteName, addresses: displayAddresses) }
@@ -3376,6 +3378,28 @@ private final class PricoveryFeedModel: ObservableObject {
     }
     private func clearWarmCache(_ owner: String) {
         var cache = warmCache(); cache[PricoveryBookmarks.fingerprint(owner)] = nil; saveWarmCache(cache)
+    }
+    fileprivate func teachingTapeStatus(_ observation: PricoveryClip, entry: URL) -> String {
+        let owner = browserOwner ?? ownerURL(entry)
+        guard let owner, owner.host == entry.host, entryURL(owner) == entry,
+              enabledSource(owner.absoluteString) else { return "No enabled matching source" }
+        // Never match on title: only a same-source exact resource or canonical post.
+        let subject = LearnedMediaIdentity.subject(observation)
+        let exact = pages.filter { item in
+            guard item.accountSource == owner.absoluteString, item.isImage == observation.isImage else { return false }
+            return item.url == observation.url || (subject != nil && LearnedMediaIdentity.subject(item) == subject)
+        }
+        guard exact.count <= 1 else { return "Ambiguous: multiple Tapes items" }
+        guard let match = exact.first else { return "Not in Tapes yet; check after refresh" }
+        if match.id == selected && clips.contains(where: { $0.id == match.id }) { return "Current Tapes item" }
+        if clips.contains(where: { $0.id == match.id }) { return "Matching item loaded in Tapes" }
+        return "Matching item queued; playback not verified"
+    }
+    fileprivate func invalidateTeachingMetadata(page: URL) {
+        let exact = ownerURL(page)
+        let owner = exact.flatMap { enabledSource($0.absoluteString) ? $0 : nil } ?? browserOwner
+        guard let owner, owner.host == page.host, enabledSource(owner.absoluteString) else { return }
+        clearWarmCache(owner.absoluteString)
     }
     private func removeWarmItem(_ clip: PricoveryClip) {
         guard let owner = clip.accountSource else { return }
@@ -5948,7 +5972,7 @@ private final class PricoveryFeedModel: ObservableObject {
         if verified != nil { cursors[snapshot.entry]?.taughtReplay = true }
         message = verified != nil || plan.cardAction(pair.poster) == .pair ?
             "Thumbnail corrected. Matching cards in this source will be checked for their full videos." :
-            "This pair is saved. In Open Original, label the thumbnail and full video in the same card to teach similar posts."
+            "This pair is saved for this item only. Open Original, label title, thumbnail and full video, then Check current post to verify matching posts."
         return true
     }
     fileprivate func isTeachingExcluded(_ clip: PricoveryClip) -> Bool { isExcluded(clip) }
@@ -6061,8 +6085,8 @@ private final class PricoveryFeedModel: ObservableObject {
               !isExcluded(observation) else { return }
         let old = clips[index]
         var updated = old
-        if old.displayTitle.isEmpty || old.title == old.url { updated.title = observation.title }
-        if old.displayCaption == nil { updated.caption = observation.caption }
+        if observation.labelledTitle == true || old.displayTitle.isEmpty || old.title == old.url { updated.title = observation.title }
+        if observation.labelledCaption == true || old.displayCaption == nil { updated.caption = observation.caption }
         if old.creator == nil { updated.creator = observation.creator }
         if old.tags?.isEmpty != false { updated.tags = observation.tags }
         if !old.isImage, observation.url == old.url, observation.mediaEvidence == true,
@@ -6320,7 +6344,7 @@ private final class PricoveryFeedModel: ObservableObject {
         let pageLink = ["watch","reel","video","videos","shorts","clip","status"].contains(parts.first?.lowercased() ?? "") && (parts.count > 1 || url.query != nil)
         let scanFirst = !directSource && threadsPost == nil && url.scheme == "https" && url.port == nil &&
             (!pageLink || listing || shortSection || Self.queryFeed(url) || SitePrivacy.rules(url, profile).media != nil ||
-             prefs.integer(forKey: key(url, "play.dom")) > 0)
+             !SitePrivacy.fields(entryURL(url),profile).isEmpty || prefs.integer(forKey: key(url, "play.dom")) > 0)
         if !playlistOnly && offset == 0 && scanFirst && !learned && !playlist {
             let found = await scanListing(url, profile: profile, signedIn: authorized, token:token, onGate: { gated = true })
             guard !Task.isCancelled, profileID == profile, generation == token else { return [] }
@@ -9907,18 +9931,36 @@ globalThis.__pricoveryFields=()=>{
     if(!byPost.has(root))byPost.set(root,new Map());
     const row=byPost.get(root);
     if(role==='tag')row.set(role,[...(row.get(role)||[]),node]);
-    else row.set(role,row.has(role)?null:node);
+    else {
+      const existing=row.get(role);
+      // Multiple alternative selectors for the same node are fine; different DOM values are ambiguous.
+      if(!row.has(role))row.set(role,node);
+      else if(existing!==node)row.set(role,null);
+    }
   }
   const role=n=>marked.get(ancestor(n,ignore))||marked.get(ancestor(n,marked))||'';
   const excluded=n=>!!ancestor(n,ignore)||['creator','title','caption','tag','binding'].includes(role(n));
-  const field=(n,key)=>byPost.get(scope(n))?.get(key)||(singlePlayer?byPost.get(document.body)?.get(key):undefined);
-  return {role,excluded,field,rails,marked,scope};
+  const rowFor=n=>{const root=scope(n);return root?byPost.get(root):(singlePlayer?byPost.get(document.body):undefined)};
+  const field=(n,key)=>rowFor(n)?.get(key);
+  const ambiguous=(n,key)=>rowFor(n)?.has(key)&&rowFor(n)?.get(key)===null;
+  return {role,excluded,field,ambiguous,rails,marked,scope};
 };
 return true;
 """#
-    static func applyFields(_ web: WKWebView, page: URL, profile: UUID) async {
+    static func labelScope(_ page: URL, entry: URL?) -> URL {
+        guard let entry, entry.host == page.host, routeName(entry) == routeName(page) else { return page }
+        return entry
+    }
+    static func appliedFields(_ page: URL, lesson: URL?, profile: UUID) -> [String:String] {
+        let exact = fields(page,profile)
+        guard let lesson, lesson != page, key(lesson,profile) == key(page,profile),
+              routeName(lesson) == routeName(page) else { return exact }
+        // Only inherit selectors for the same structural route. Current-page rules win.
+        return fields(lesson,profile).merging(exact) { _, current in current }
+    }
+    static func applyFields(_ web: WKWebView, page: URL, profile: UUID, lesson: URL? = nil) async {
         guard web.url == page, let host = page.host?.lowercased(), key(page,profile) != nil else { return }
-        let map = fields(page,profile)
+        let map = appliedFields(page,lesson:lesson,profile:profile)
         _ = await run(web,loadLayout,arguments:["origin":"https://" + host,"fields":map],as:Bool.self)
     }
     // Never replay arbitrary taps, follow anchors or click guessed page controls.
@@ -11152,11 +11194,7 @@ return true;
                         "pairIDKey":saved.continuation?.idKey ?? "",
                         "detectPosts":status == 0 && !detail && saved.media?.hasPrefix("resource:") != true],
             as: Bool.self)
-        if let lesson, key(lesson,profile) == key(current,profile), lesson != current {
-            _ = await run(web,loadLayout,arguments:["origin":"https://" + host,"fields":fields(lesson,profile)],as:Bool.self)
-        } else {
-            await applyFields(web,page:current,profile:profile)
-        }
+        await applyFields(web,page:current,profile:profile,lesson:lesson)
         let playbackPage = lesson.flatMap { key($0,profile) == key(current,profile) ? $0 : nil } ?? current
         if probe, status == 0, shouldTryPlay(playbackPage,profile), web.url == current {
             let action = await requestPlay(web,page:current,profile:profile,manual:false)
@@ -11258,8 +11296,11 @@ private final class PortraitScanner: NSObject, WKNavigationDelegate {
     if(globalThis.__pricoveryExclude?.has(u.href)){repeated.add(u.href);return;}
     if(/(^|\.)(doubleclick\.net|googlesyndication\.com|trafficjunky\.net|exoclick\.com)$/i.test(u.hostname) ||
        /\/(?:ads?|advertisements?|preroll|midroll|vast|sponsored)(?:\/|$)/i.test(u.pathname))return;
+    const prior=links.get(u.href);
+    const confirmedCover=prior?.kind==='directVideo'&&kind==='directVideo'&&prior.evidencePath==='Labelled thumbnail → observed video'&&prior.previewURLs?.includes(prior.thumbnail);
     links.set(u.href, {url:u.href,title:String(title || document.title || u.hostname).slice(0,250),
-      thumbnail:clean(thumbnail)?.href || null,kind,originalPage:kind ? page.href : u.href,
+      thumbnail:confirmedCover?prior.thumbnail:(clean(thumbnail)?.href || null),
+      ...(confirmedCover?{previewURLs:prior.previewURLs,linkedVideo:true}:{}),kind,originalPage:kind ? page.href : u.href,
       width:Number.isSafeInteger(w)?w:null,height:Number.isSafeInteger(h)?h:null,portraitHint:hint,mediaEvidence:evidence,taught,tags,siteLabel,score});
   }
   // A listing tile can advertise a different resource on hover. Resolve the
@@ -11268,6 +11309,8 @@ private final class PortraitScanner: NSObject, WKNavigationDelegate {
   const playlist=/\/(?:playlists?|sets)(?:\/|$)/i.test(page.pathname)||/[?&](?:playlist|playlist_id|list)=[^&]+/i.test(page.search);
   const preferLinks=(mode==='linked'||(playlist&&mode!=='inline'))&&!detail;
   const matcherCards=new Map();
+  const liveCheck=globalThis.__pricoveryLiveCheck===true;
+  const liveNodes=liveCheck?new Map():null;
   const isMovie=u=>/\.(mp4|mov|m4v|m3u8)$/i.test(u.pathname);
   const isWatch=u=>/\/(?:watch|videos?|reels?|play|v|view|player|shorts|clips?|movies?|view_video\.php)(?:\/|$|[-_]\w)/i.test(u.pathname);
   const urlOf=x=>x?.href||x?.getAttribute?.('data-permalink')||x?.getAttribute?.('data-href')||x?.getAttribute?.('data-full-url');
@@ -11369,9 +11412,9 @@ private final class PortraitScanner: NSObject, WKNavigationDelegate {
   const mediaCard=node=>layout?.scope?.(node)||node.closest?.('article,[data-post-id],[data-video-id],[role="article"]');
   function mediaText(node){
     const root=mediaCard(node)||(detail?document.querySelector('main'):null);
-    const title=layout?.field?.(node,'title')||root?.querySelector?.('[itemprop="headline"],[itemprop="name"],[data-title],h1,h2,h3');
-    const caption=layout?.field?.(node,'caption')||
-      root?.querySelector?.('figcaption,[itemprop="description"],[data-caption],[data-description],.description');
+    const title=layout?.ambiguous?.(node,'title')?null:(layout?.field?.(node,'title')||root?.querySelector?.('[itemprop="headline"],[itemprop="name"],[data-title],h1,h2,h3'));
+    const caption=layout?.ambiguous?.(node,'caption')?null:(layout?.field?.(node,'caption')||
+      root?.querySelector?.('figcaption,[itemprop="description"],[data-caption],[data-description],.description'));
     const value=(el,attr)=>String(el?.textContent?.trim()||el?.getAttribute?.(attr)||'');
     return {
       title:(value(title,'data-title')||root?.getAttribute?.('data-title')||'').trim().slice(0,250),
@@ -11381,12 +11424,16 @@ private final class PortraitScanner: NSObject, WKNavigationDelegate {
   }
   const normalizedText=value=>String(value||'').normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{N}]+/gu,' ').trim();
   function textKeys(node){
+    if(layout?.ambiguous?.(node,'title')||layout?.ambiguous?.(node,'binding'))return new Set();
     const {title,caption}=mediaText(node);
     const localTitle=node.getAttribute?.('title')||node.getAttribute?.('alt')||node.getAttribute?.('aria-label');
     const localDescription=node.getAttribute?.('data-description')||node.getAttribute?.('data-caption');
     const keys=[];
     const binding=normalizedText(layout?.field?.(node,'binding')?.textContent);
-    if(binding.length>=6)keys.push('label|'+binding);
+    if(binding.length>=2)keys.push('label|'+binding);
+    // Explicit, unique title evidence is not limited to Latin words or long titles.
+    const taughtTitle=normalizedText(layout?.field?.(node,'title')?.textContent);
+    if(taughtTitle.length>=2&&(node.localName==='video'||layout?.role?.(node)==='thumbnail'))keys.push('title|'+taughtTitle);
     for(const [text,min,words] of [[localTitle||title,14,3],[localDescription||caption,26,5]]){
       const key=normalizedText(text);
       if(key.length>=min&&key.split(' ').length>=words)keys.push(key);
@@ -11413,8 +11460,8 @@ private final class PortraitScanner: NSObject, WKNavigationDelegate {
         for(const key of textKeys(img))addText(photosByText,key,img);
       }
       for(const player of videos){
-        if(!mediaCard(player)||player.mediaKeys||suppressed(player))continue;
-        const url=clean(player.currentSrc||player.src)||movieHint(player);
+        if(!mediaCard(player)||player.mediaKeys||suppressed(player)||['preview','thumbnail','ad'].includes(layout?.role?.(player)))continue;
+        const url=clean(player.currentSrc||player.src)||movieHint(player)||clean(player.querySelector?.('source')?.src);
         if(!fullVideoURL(url))continue;
         for(const key of textKeys(player))addText(videosByText,key,url.href);
       }
@@ -11473,12 +11520,15 @@ private final class PortraitScanner: NSObject, WKNavigationDelegate {
     if(!item)return;
     item.evidencePath=via;
     item.cardEvidence=cardEvidence(n)??item.cardEvidence;
+    if(liveNodes)liveNodes.set(u.href,n);
     const parent=n.closest?.('article,[data-post-id],[data-video-id],figure');
     const author=parent?.querySelector?.('[rel="author"],[itemprop="author"],[data-username]')?.textContent?.trim();
     if(author && author.length<=60)item.creator=author;
     const details=mediaText(n);
     if(details.caption)item.caption=details.caption;
     if(details.title)item.title=details.title;
+    if(layout?.field?.(n,'title') && details.title)item.labelledTitle=true;
+    if(layout?.field?.(n,'caption') && details.caption)item.labelledCaption=true;
     const perma=safeLink(n.getAttribute?.('data-permalink')||parent?.querySelector?.('a[rel="bookmark"]')?.href||n.closest?.('a[href]')?.href);
     if(perma && !isMovie(perma))item.postLink=perma.href;
     const labeled=layout?.field?.(n,'tag')||[];
@@ -11501,7 +11551,7 @@ private final class PortraitScanner: NSObject, WKNavigationDelegate {
       const cover=layout.field(n,'thumbnail');
       const art=clean(cover?.currentSrc||cover?.src||cover?.getAttribute?.('data-src'));
       if(art&&!isMovie(art)){
-        item.thumbnail=art.href;
+        if(!item.previewURLs?.includes(item.thumbnail))item.thumbnail=art.href;
         if(layout.role(n)==='video' && item.kind==='directVideo' && art.href!==item.url){
           item.previewURLs=Array.from(new Set([...(item.previewURLs||[]),art.href])).slice(0,16);
         }
@@ -11596,10 +11646,11 @@ private final class PortraitScanner: NSObject, WKNavigationDelegate {
       if(!['preview','thumbnail'].includes(role)||suppressed(node))continue;
       // Preserve the full link as a candidate. The teaser itself never becomes a post.
       const res=clean(node.currentSrc||node.src||node.getAttribute?.('data-src'));
-      const full=safeLink(urlOf(layout.field(node,'permalink'))||urlOf(node.closest?.('a[href]')))||
-        (role==='thumbnail'?clean(cardEvidence(node)?.stream):null);
+      const observedVideo=role==='thumbnail'?clean(cardEvidence(node)?.stream):null;
+      const full=observedVideo||safeLink(urlOf(layout.field(node,'permalink'))||urlOf(node.closest?.('a[href]')));
       if(!full||detail)continue;
-      if(res){observed.add(res.href);links.delete(res.href)}
+      if(res&&role!=='thumbnail'){observed.add(res.href);links.delete(res.href)}
+      // A labelled thumbnail consumes this node only; real photos can reuse the same resource.
       followed.add(node);
       add(full.href,node.alt,role==='thumbnail'?res?.href:null,isMovie(full)?'directVideo':null,0,0,145,false,true,true);
       context(node,full,'Labelled thumbnail → post');
@@ -11607,6 +11658,7 @@ private final class PortraitScanner: NSObject, WKNavigationDelegate {
       if(card){
         card.linkedVideo=true;
         if(res)card.previewURLs=Array.from(new Set([...(card.previewURLs||[]),res.href])).slice(0,16);
+        if(observedVideo&&res){card.thumbnail=res.href;card.evidencePath='Labelled thumbnail → observed video'}
       }
     }
     for(const rail of layout.rails.slice(0,6)){
@@ -11931,6 +11983,39 @@ private final class PortraitScanner: NSObject, WKNavigationDelegate {
   }
   const ambiguous=item=>item.kind==="image"&&!confirmedPhotos.has(item.url);
   const needsVisualCheck=pendingVisual||items.some(x=>ambiguous(x)||x.gallery?.some(ambiguous));
+  if(liveNodes){
+    const visible=[];
+    for(const row of items){
+      const node=liveNodes.get(row.url);
+      if(!node?.isConnected||suppressed(node))continue;
+      const box=node.getBoundingClientRect?.();if(!box)continue;
+      const w=Math.min(box.right,innerWidth)-Math.max(0,box.left),h=Math.min(box.bottom,innerHeight)-Math.max(0,box.top);
+      if(w<32||h<24)continue;
+      visible.push({row,node,area:w*h,distance:Math.abs((box.top+box.bottom)/2-innerHeight/2)});
+    }
+    visible.sort((a,b)=>a.distance-b.distance||b.area-a.area);
+    const hit=visible[0];
+    if(!hit)return JSON.stringify({status:'No extracted media in view'});
+    const {row,node}=hit,detail=mediaText(node);
+    const field=(id)=>layout?.field?.(node,id);
+    const thumbnail=!!row.thumbnail||!!row.previewURLs?.length;
+    const verifiedCover=!!row.thumbnail&&row.previewURLs?.includes(row.thumbnail);
+    const conflicting=['title','caption','binding','thumbnail','permalink'].filter(k=>layout?.ambiguous?.(node,k));
+    const pair=conflicting.length?'Ambiguous labels: '+conflicting.join(', '):row.kind==='directVideo'&&verifiedCover?'Paired to observed video':row.cardEvidence?.role==='thumbnail'&&row.cardEvidence?.stream?'Video match found':
+      row.kind==='image'&&(layout?.role?.(node)==='thumbnail'||row.cardEvidence?.role==='thumbnail')?'Unpaired or ambiguous thumbnail':
+      row.linkedVideo?'Post link, video not yet verified':row.kind==='image'?'Photo candidate':'Video, no verified thumbnail';
+    // Presentation only; no DOM edits, scrolling, clicks, requests or saved rules.
+    for(const [el,color] of [[node,'#34c759'],[field('title'),'#0a84ff'],[field('caption'),'#bf5af2'],[field('thumbnail'),'#ff9f0a']]){
+      if(el?.isConnected)el.animate?.([{outline:'3px solid '+color,outlineOffset:'-3px'},{outline:'3px solid '+color,outlineOffset:'-3px'}],{duration:2200});
+    }
+    return JSON.stringify({status:pair,title:conflicting.includes('title')?'':(detail.title||row.title||''),description:conflicting.includes('caption')?null:(detail.caption||row.caption||null),
+      video:row.kind==='directVideo',thumbnail, evidence:row.evidencePath||'Extracted media',
+      titleLabel:!!field('title'),descriptionLabel:!!field('caption'),candidate:row,
+      rawRole:layout?.role?.(node)||node.localName,
+      rawVideo:node.localName==='video'||!!mediaCard(node)?.querySelector?.('video'),
+      rawThumbnail:!!field('thumbnail')||layout?.role?.(node)==='thumbnail',
+      matchedRoles:['title','caption','binding','thumbnail','permalink','creator','tag'].filter(k=>!!field(k))});
+  }
   return JSON.stringify({matcherCards:Array.from(matcherCards.values()),needsVisualCheck,pendingVisual,matched:taughtNodes.size+taughtURLs.length,adCount:adNodes.size,duplicates:repeated.size,items,directories:[...directories.values()].slice(0,4)});
 })()
 """#
@@ -14344,6 +14429,119 @@ private struct PricoveryBrowserView: View {
     @State private var picking: Bool?
     @State private var notice = ""
     @State private var showInspector = false
+    private struct LiveTeachingCheck: Decodable {
+        let status: String
+        var title: String? = nil
+        var description: String? = nil
+        var video: Bool? = nil
+        var thumbnail: Bool? = nil
+        var evidence: String? = nil
+        var titleLabel: Bool? = nil
+        var descriptionLabel: Bool? = nil
+        var candidate: PricoveryClip? = nil
+        var rawRole: String? = nil
+        var rawVideo: Bool? = nil
+        var rawThumbnail: Bool? = nil
+        var matchedRoles: [String]? = nil
+    }
+    // Samples are in-memory digests only; neither text nor viewing URLs persist.
+    private struct LiveTeachingSamples {
+        var scope = ""
+        var rules: [String:String] = [:]
+        var confirmed: Set<String> = []
+        mutating func update(scope: String, rules: [String:String]) {
+            if self.scope != scope || self.rules != rules { confirmed.removeAll(); self.scope = scope; self.rules = rules }
+        }
+        mutating func accept(_ identity: String) -> Bool {
+            guard !identity.isEmpty, confirmed.count < 3 else { return false }
+            return confirmed.insert(identity).inserted
+        }
+    }
+    @State private var liveSamples = LiveTeachingSamples()
+    @State private var displayedTeachingRules: [String:String] = [:]
+    @State private var tapeCheck = ""
+    @State private var liveCheckFeedback = ""
+    @State private var liveTeachingCheck: LiveTeachingCheck?
+    @State private var liveCheckBusy = false
+    @State private var liveCheckToken = UUID()
+    private func checkVisibleTeaching(confirm: Bool = false) {
+        guard !liveCheckBusy, let page = web.url, page == displayedURL, !web.isLoading,
+              SitePrivacy.key(page,profileID) != nil, let host = page.host else { return }
+        let expected = confirm ? liveTeachingCheck?.candidate.flatMap(LearnedMediaIdentity.subject) : nil
+        let entry = feedEntry(from:page) ?? page
+        let rules = SitePrivacy.appliedFields(page,lesson:entry,profile:profileID)
+        let priorRules = displayedTeachingRules
+        liveSamples.update(scope:entry.absoluteString,rules:rules)
+        displayedTeachingRules = rules
+        let stamp = UUID(); liveCheckToken = stamp; liveCheckBusy = true; liveTeachingCheck = nil; tapeCheck = ""; liveCheckFeedback = ""
+        Task { @MainActor in
+            defer { if liveCheckToken == stamp { liveCheckBusy = false } }
+            await SitePrivacy.applyFields(web,page:page,profile:profileID,lesson:feedEntry(from:page))
+            guard liveCheckToken == stamp, web.url == page, feedModel.profileID == profileID else { return }
+            let script = """
+            if(location.origin!==origin||location.href!==expectedPage)return '';
+            const previous=globalThis.__pricoveryLiveCheck;
+            try{globalThis.__pricoveryLiveCheck=true;return \(PortraitScanner.script.trimmingCharacters(in:.whitespacesAndNewlines));}
+            finally{globalThis.__pricoveryLiveCheck=previous;}
+            """
+            let raw = await SitePrivacy.run(web,script,arguments:["origin":"https://" + host,"expectedPage":page.absoluteString],as:String.self)
+            guard liveCheckToken == stamp, web.url == page, feedModel.profileID == profileID else { return }
+            let result = raw.flatMap { try? JSONDecoder().decode(LiveTeachingCheck.self,from:Data($0.utf8)) } ?? LiveTeachingCheck(status:"Page changed or could not be read. Check again.")
+            guard SitePrivacy.appliedFields(page,lesson:entry,profile:profileID) == rules else { liveCheckFeedback = "Labels changed; check again."; return }
+            liveTeachingCheck = result
+            if let candidate = result.candidate { tapeCheck = feedModel.teachingTapeStatus(candidate,entry:entry) }
+            if confirm {
+                guard priorRules == rules, let candidate = result.candidate, let expected,
+                      LearnedMediaIdentity.subject(candidate) == expected,
+                      result.status == "Paired to observed video", result.titleLabel == true,
+                      result.title?.isEmpty == false else {
+                    liveCheckFeedback = "Not confirmed: post or labels changed, or pairing is unresolved. Correct the labels and check again."; return
+                }
+                liveCheckFeedback = liveSamples.accept(expected) ?
+                    (liveSamples.confirmed.count == 3 ? "Third distinct post matched without changing labels. Playback still unverified." : "Sample matched. Scroll to a different post, then check again.") :
+                    "Already checked this post or three samples completed."
+            }
+        }
+    }
+    private var liveTeachingCheckView: some View {
+        VStack(alignment:.leading,spacing:4) {
+            Button("Check current post",systemImage:"scope") { checkVisibleTeaching() }
+                .disabled(liveCheckBusy || savingPick || collecting || web.isLoading)
+            if liveCheckBusy { ProgressView() }
+            DisclosureGroup("Learned positions · \(displayedTeachingRules.count)") {
+                if displayedTeachingRules.isEmpty { Text("No labels applied to this layout.") }
+                ForEach(displayedTeachingRules.keys.sorted(),id:\.self) { path in
+                    VStack(alignment:.leading,spacing:1) {
+                        Text(SitePrivacy.Role(rawValue:displayedTeachingRules[path] ?? "")?.title ?? "Label").fontWeight(.semibold)
+                        Text(path).foregroundStyle(.secondary).font(.caption2).lineLimit(2)
+                    }
+                }
+            }
+            if let result = liveTeachingCheck {
+                Text(result.status).font(.subheadline.weight(.semibold))
+                if let title = result.title { Text("Title" + (result.titleLabel == true ? " (labelled): " : ": ") + (title.isEmpty ? "None" : title)).lineLimit(2) }
+                if result.title != nil { Text("Description" + (result.descriptionLabel == true ? " (labelled): " : ": ") + (result.description ?? "None")).lineLimit(3) }
+                if let video = result.video, let thumb = result.thumbnail {
+                    Text("Video: " + (video ? "Observed" : "Not verified") + " · Thumbnail: " + (thumb ? "Observed" : "None"))
+                }
+                DisclosureGroup("1 · Website capture") {
+                    Text("Role: " + (result.rawRole ?? "None") + " · Video node: " + (result.rawVideo == true ? "Yes" : "No") + " · Thumbnail label: " + (result.rawThumbnail == true ? "Yes" : "No"))
+                    Text("Matched labels: " + ((result.matchedRoles ?? []).isEmpty ? "None" : (result.matchedRoles ?? []).joined(separator:", ")))
+                }
+                Text("2 · Extracted candidate: " + (result.evidence ?? "None")).foregroundStyle(.secondary)
+                Text("3 · Tapes: " + (tapeCheck.isEmpty ? "No matching result" : tapeCheck)).foregroundStyle(.secondary)
+                HStack {
+                    Text(liveSamples.confirmed.count == 2 ? "Next: blind third post" : "Samples: \(liveSamples.confirmed.count)/3").fontWeight(.semibold)
+                    Spacer()
+                    Button("Matches") { checkVisibleTeaching(confirm:true) }
+                        .disabled(liveCheckBusy || result.status != "Paired to observed video" || result.titleLabel != true || liveSamples.confirmed.count >= 3)
+                    Button("Needs correction") { liveCheckFeedback = "No match recorded. Use Label this layout, then check again." }
+                }
+                if !liveCheckFeedback.isEmpty { Text(liveCheckFeedback).foregroundStyle(.secondary) }
+                Text("Scroll to a different post and check again. Changing labels resets verification.").foregroundStyle(.secondary)
+            }
+        }.font(.caption).frame(maxWidth:.infinity,alignment:.leading).padding(.horizontal)
+    }
     @State private var pendingReview: (page:URL,entry:URL,rules:SitePrivacy.Rules,preferred:URL,play:Bool?)?
     private func inspectorClosed() {
         guard let next = pendingReview else { return }
@@ -14742,6 +14940,7 @@ private struct PricoveryBrowserView: View {
         _protection = State(initialValue: SitePrivacy.rules(url, profileID).enabled)
     }
     private func showHost(_ current: URL) {
+        liveCheckToken = UUID(); liveCheckBusy = false; liveTeachingCheck = nil
         if !trials.message.isEmpty, !trials.accept(current,profile:profileID) { trials.stop(clear:true) }
         labelling = nil
         visualMode = false
@@ -14839,7 +15038,7 @@ private struct PricoveryBrowserView: View {
     }
     private func forget(_ role: SitePrivacy.Role) {
         guard let page = web.url, page == displayedURL else { return }
-        let target = role == .ad || role.isText ? (feedEntry(from:page) ?? page) : page
+        let target = SitePrivacy.labelScope(page,entry:feedEntry(from:page))
         let current = SitePrivacy.fields(target,profileID)
         let next = current.filter { $0.value != role.rawValue }
         guard SitePrivacy.storeFields(next,page:target,profile:profileID) else {
@@ -14848,6 +15047,10 @@ private struct PricoveryBrowserView: View {
             return
         }
         labelled = next
+        displayedTeachingRules = SitePrivacy.appliedFields(page,lesson:feedEntry(from:page),profile:profileID)
+        liveSamples.update(scope:(feedEntry(from:page) ?? page).absoluteString,rules:displayedTeachingRules)
+        feedModel.invalidateTeachingMetadata(page: target)
+        liveCheckToken = UUID(); liveCheckBusy = false; liveTeachingCheck = nil
         notice = role.title + " labels removed for this layout."
         Task { @MainActor in
             if target == page { await SitePrivacy.applyFields(web,page:page,profile:profileID) }
@@ -14856,7 +15059,7 @@ private struct PricoveryBrowserView: View {
         }
     }
     private func saveLabel(_ field: SitePrivacy.Role, path: String, page: URL, host: String, token: UUID, text: String? = nil) async {
-        let target = field == .ad || field.isText ? (feedEntry(from:page) ?? page) : page
+        let target = SitePrivacy.labelScope(page,entry:feedEntry(from:page))
         var fields = SitePrivacy.fields(target,profileID)
         let args: [String:Any] = ["origin":"https://" + host,"expectedPage":page.absoluteString,"selector":path,"role":field.rawValue,"fields":fields,"expectedText":text ?? ""]
         let result = await SitePrivacy.run(web,SitePrivacy.labelSelection,arguments:args,as:String.self)
@@ -14874,6 +15077,10 @@ private struct PricoveryBrowserView: View {
             return
         }
         labelled = fields
+        displayedTeachingRules = SitePrivacy.appliedFields(page,lesson:feedEntry(from:page),profile:profileID)
+        liveSamples.update(scope:(feedEntry(from:page) ?? page).absoluteString,rules:displayedTeachingRules)
+        feedModel.invalidateTeachingMetadata(page: target)
+        liveCheckToken = UUID(); liveCheckBusy = false; liveTeachingCheck = nil
         clearPick()
         picking = nil
         labelling = nil
@@ -14889,6 +15096,7 @@ private struct PricoveryBrowserView: View {
         Menu {
             Section("Inspect this site") {
                 Button("Media inspector",systemImage:"waveform.path.ecg") { inspect() }
+                Button("Check current post",systemImage:"scope") { continueLabelling = true; checkVisibleTeaching() }
                 streamMenu
                 Button("Website lessons",systemImage:"square.stack.3d.up") { showLessons = true }
                 fieldMenu
@@ -15488,6 +15696,7 @@ private struct PricoveryBrowserView: View {
             else if continueLabelling {
                 VStack(spacing:6) {
                     Text(notice).font(.footnote).lineLimit(2)
+                    liveTeachingCheckView
                     HStack {
                         fieldMenu
                         Spacer()

@@ -146,3 +146,46 @@ globalThis.__pricoveryMedia=userPath;
 check('legacy image lesson cannot turn a Short with a player into a photo',!rows().some(x=>x.url.includes('avatar')));
 check('explicit photo post remains possible in a mixed feed',call('loadLayout',{origin:loc.origin,fields:{[userPath]:'photo'}})&&rows().some(x=>x.url.includes('avatar')&&x.kind==='image'));
 console.log(count+' role and inspection checks passed');
+// Build 23: explicitly taught title can join separate wrappers without whitespace.
+loc.href='https://feed.test/';
+globalThis.__pricoveryMedia='';globalThis.__pricoveryMode='auto';
+all.splice(0,all.length);for(const k of Object.keys(selectors))delete selectors[k];for(const k of Object.keys(fields))delete fields[k];
+const galleryRoot=make('main',body);
+const photoRoot=make('article',galleryRoot), videoRoot=make('article',galleryRoot);
+const pTitle=make('h2',photoRoot,{textContent:'廣東話鍵盤示範'}),vTitle=make('h2',videoRoot,{textContent:'廣東話鍵盤示範'});
+const pNode=make('img',photoRoot,{src:uri('split-cover.jpg'),naturalWidth:480,naturalHeight:720});
+const vNode=make('video',videoRoot,{currentSrc:uri('split-full.mp4'),videoWidth:540,videoHeight:920,controls:true});
+const rolePath='body>main>article>h2';selectors[rolePath]=[pTitle,vTitle];fields[rolePath]='title';
+const coverPath='body>main>article>img';selectors[coverPath]=[pNode];fields[coverPath]='thumbnail';
+const videoPath='body>main>article>video';selectors[videoPath]=[vNode];fields[videoPath]='video';
+call('loadLayout',{fields});
+let pairRows=rows(),split=pairRows.find(x=>x.url===vNode.currentSrc);
+check('short CJK explicitly taught title joins differently positioned thumbnail and video',split?.thumbnail===pNode.src&&split.previewURLs?.includes(pNode.src)&&!has(pairRows,'split-cover.jpg'));
+check('typed title survives into canonical feed row, absent description is not fabricated',split?.title===vTitle.textContent&&split.labelledTitle===true&&!split.caption);
+const view=()=>{globalThis.__pricoveryLiveCheck=true;try{return JSON.parse(call('script'))}finally{delete globalThis.__pricoveryLiveCheck}};
+let visible=view();
+check('current-post check uses scanner title, real paired cover and no description',visible.title===vTitle.textContent&&visible.description===null&&visible.video===true&&visible.thumbnail===true&&visible.status==='Paired to observed video');
+// Move current viewport to a second independent labelled post and recompute, not stale prior results.
+const otherRoot=make('article',galleryRoot),otherTitle=make('h2',otherRoot,{textContent:'第二段影片'});
+const otherVideo=make('video',otherRoot,{currentSrc:uri('next-video.mp4'),videoWidth:540,videoHeight:920,controls:true});
+selectors[rolePath].push(otherTitle);selectors[videoPath].push(otherVideo);
+const outside=()=>({left:0,top:-600,right:300,bottom:-100,width:300,height:500});
+pNode.getBoundingClientRect=outside;vNode.getBoundingClientRect=outside;
+visible=view();check('next viewport check reports newly visible post',visible.title===otherTitle.textContent&&visible.video===true&&!visible.thumbnail);
+// Repeated titles must not select one out of multiple videos. Explicit real photos remain photos even with identical title.
+otherTitle.textContent=vTitle.textContent;
+pairRows=rows();split=pairRows.find(x=>x.url===vNode.currentSrc);
+check('duplicate taught titles cannot silently associate a cover',!split?.previewURLs?.includes(pNode.src));
+selectors[coverPath]=[pNode];fields[coverPath]='photo';call('loadLayout',{fields});
+check('explicit original photo protected even with matching title',rows().some(x=>x.url===pNode.src&&x.kind==='image'));
+console.log(count+' role and inspection checks passed including live teaching');
+const aliasPath='body>main>article>h2:nth-of-type(1)';selectors[aliasPath]=[otherTitle];fields[aliasPath]='title';call('loadLayout',{fields});
+check('multiple selectors pointing at same title do not create false ambiguity',view().title===otherTitle.textContent);
+const conflictingTitle=make('h3',otherRoot,{textContent:'Different label'}),conflictPath='body>main>article>h3';selectors[conflictPath]=[conflictingTitle];fields[conflictPath]='title';call('loadLayout',{fields});
+check('distinct taught titles in one card expose ambiguity instead of guessing',view().status==='Ambiguous labels: title'&&view().title==='');
+console.log(count+' role and inspection checks passed including live teaching and label conflicts');
+// Three-layer trace uses the same canonical scanner row and reports raw evidence separately.
+otherTitle.textContent='第二段影片';fields[coverPath]='thumbnail';delete fields[conflictPath];call('loadLayout',{fields});
+visible=view();check('trace includes exact canonical scanner row, not a title-only match',visible.candidate.url===otherVideo.currentSrc&&visible.title==='第二段影片');
+check('trace distinguishes current raw video, labelled title and absent thumbnail',visible.rawRole==='video'&&visible.rawVideo===true&&visible.rawThumbnail===false&&visible.matchedRoles.includes('title'));
+console.log(count+' role and inspection checks passed including diagnostic trace');
