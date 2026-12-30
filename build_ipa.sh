@@ -19,9 +19,24 @@ else
   echo "📦 Current commit has no tag, using commit for IPA name: ${BUILD_REF}"
 fi
 
-APP_BUILD=$(sed -nE 's/^[[:space:]]*"APP_BUILD":[[:space:]]*"([0-9]+)".*/\1/p' "$PROJECT_NAME.xcodeproj/project.xcproj")
-if ! printf '%s\n' "$APP_BUILD" | grep -Eq '^[0-9]+$'; then
-  echo "Could not read the app build number from the project."
+APP_BUILD=""
+# The Xcode 26 adapter converts the original JSON project into a native pbxproj
+# and moves the original. Read whichever format is actually present and reject
+# disagreement when both are available (including Debug/Release differences).
+for project_file in "$PROJECT_NAME.xcodeproj/project.xcproj" "$PROJECT_NAME.xcodeproj/project.pbxproj"; do
+  [[ -f "$project_file" ]] || continue
+  case "$project_file" in
+    *.xcproj) candidate=$(sed -nE 's/^[[:space:]]*"APP_BUILD":[[:space:]]*"([0-9]+)".*/\1/p' "$project_file" | sort -u) ;;
+    *.pbxproj) candidate=$(sed -nE 's/^[[:space:]]*APP_BUILD[[:space:]]*=[[:space:]]*([0-9]+);[[:space:]]*$/\1/p' "$project_file" | sort -u) ;;
+  esac
+  if [[ "$candidate" != <-> || ( -n "$APP_BUILD" && "$APP_BUILD" != "$candidate" ) ]]; then
+    echo "Missing, invalid or conflicting app build number: $project_file" >&2
+    exit 1
+  fi
+  APP_BUILD="$candidate"
+done
+if [[ "$APP_BUILD" != <-> ]]; then
+  echo "Could not read the app build number from the project." >&2
   exit 1
 fi
 IPA_NAME="Pricovery-Build-${APP_BUILD}-${BUILD_REF}.ipa"
