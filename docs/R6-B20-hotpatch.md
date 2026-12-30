@@ -14,7 +14,7 @@ Card rules store structural shapes and roles. Raw stream addresses and signed qu
 
 Initial discovery aims for 12 candidates per enabled source and publishes validated items progressively. Refill starts at nine validated items ahead of the current item, the tenth-last position. Each refill requests five new candidates. Admission still requires playback or image validation. The active player has up to four adjacent upcoming items prepared, reduced to two in Low Power or Saver mode. Discovery and refill can carry a larger inventory of clips and pending candidates independently of those player objects. The three-item warm disk cache remains in use.
 
-Shorts preview can try the official watch URL for the same ID and hostname. YouTube’s official player is available as an explicit action. Neither route enables Save or Add in Tapes without a verified native preview. Device playback of the Short that failed in Build 19 still needs verification.
+Tapes and Preview resolve exact YouTube posts with yt-dlp. A Short can try the same ID and hostname through its watch URL for a compatible format. The app keeps Retry and the video picker available when native playback fails. Save and Add require a verified native preview. Device playback of the Short that failed in Build 19 still needs verification.
 
 ## Evidence and remaining gates
 

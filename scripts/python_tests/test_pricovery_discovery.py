@@ -354,6 +354,29 @@ class DiscoveryTests(unittest.TestCase):
             self.assertEqual(path.read_bytes(), b"hello")
             self.assertEqual(requests[0][1], {"Referer":"https://example.org"})
 
+    def test_youtube_restricted_formats_are_not_compatibility_errors(self):
+        from unittest.mock import patch
+
+        class FakeDL:
+            def __init__(self, _options): pass
+            def __enter__(self): return self
+            def __exit__(self, *args): return False
+            def extract_info(self, _url, download=False): return info
+
+        fake = type("FakeModule", (), {"YoutubeDL": FakeDL})
+        post = "https://m.youtube.com/shorts/abcdefgh123"
+        with patch.dict(scope, os=os, json=json, contextlib=contextlib, TailBuffer=io.StringIO,
+                        import_yt_dlp_with_plugins=lambda: fake,
+                        runtime_default_options=lambda: {}, embedded_quickjs=contextlib.nullcontext):
+            for details in ({"has_drm": True}, {"availability": "needs_auth"},
+                            {"formats": [{"has_drm": True}]}):
+                info = {"id": "abcdefgh123", **details}
+                result = json.loads(scope["pricovery_discover"](post, resolve=True))
+                self.assertEqual(result["error"], "Playback is restricted.")
+            info = {"id": "abcdefgh123", "formats": []}
+            result = json.loads(scope["pricovery_discover"](post, resolve=True))
+            self.assertEqual(result["error"], "No compatible stream.")
+
     def test_explicit_cookie_file_only(self):
         calls = []
         class FakeDL:

@@ -68,6 +68,87 @@ with tempfile.TemporaryDirectory() as temp:
     script.write_text("import Foundation\n" + profiles + source[start:end] + checks)
     subprocess.run(["swift", str(script)], check=True)
 
+# Exercise the exact production routing against synthetic resolver responses.
+assert 'Open this Short on YouTube' not in source
+assert 'await prepareYouTube(clip,post:youtube,active:active)' in source
+assert 'await model.playYouTube(page,' in source
+resolver = "func playYouTube(" + source.split("func playYouTube(", 1)[1].split("    func previewPost(", 1)[0]
+fixture = r"""
+struct PricoveryClip {
+    let url: String
+    let title: String
+    let thumbnail: String?
+    let accountSource: String
+    let linkedVideo: Bool
+    let postLink: String
+}
+struct Response {
+    var error: String? = nil
+    var candidates: [URL] = []
+}
+enum Diagnostics { static func note(_ name: String, _ value: Int) {} }
+@MainActor final class Model {
+    let profileID = UUID()
+    var responses: [Response] = []
+    var requested: [PricoveryClip] = []
+    func excluded(_ url: URL) -> Bool { false }
+    func resolve(_ clip: PricoveryClip, session: Bool?) async -> Response? {
+        requested.append(clip)
+        return responses.isEmpty ? nil : responses.removeFirst()
+    }
+    func nativeStreamURLs(_ result: Response, clip: PricoveryClip, excluding page: URL) -> [URL] {
+        result.candidates
+    }
+    PRODUCTION
+}
+@MainActor func testRoute() async {
+    let short = URL(string:"https://m.youtube.com/shorts/abcdefgh123")!
+    let watch = URL(string:"https://m.youtube.com/watch?v=abcdefgh123")!
+    let owner = URL(string:"https://m.youtube.com/shorts")!
+    let a = URL(string:"https://example.test/a.mp4")!
+    let b = URL(string:"https://example.test/b.mp4")!
+    precondition(PricoveryProfilePolicy.youtubePlaybackPost(short.absoluteString + "?si=secret") == short)
+    precondition(PricoveryProfilePolicy.youtubePlaybackPost(a.absoluteString,attributedPost:short.absoluteString) == short)
+    precondition(PricoveryProfilePolicy.youtubePlaybackPost(short.absoluteString,
+        attributedPost:"https://m.youtube.com/watch?v=abcdefgh124") == nil)
+    precondition(PricoveryProfilePolicy.youtubePlaybackPost(watch.absoluteString + "&v=abcdefgh124") == nil)
+    let model = Model()
+    var attempted: [URL] = []
+    model.responses = [.init(candidates:[a]),.init(candidates:[a,b])]
+    let recovered = await model.playYouTube(short,owner:owner,profile:model.profileID,isCurrent:{ true }) { url in
+        attempted.append(url)
+        return url == b
+    }
+    precondition(recovered && attempted == [a,b])
+    precondition(model.requested.map(\.url) == [short.absoluteString,watch.absoluteString])
+    precondition(model.requested.allSatisfy { $0.postLink == short.absoluteString && $0.accountSource == owner.absoluteString })
+    model.requested = []
+    model.responses = [.init(error:"Could not verify the selected YouTube video."),.init(candidates:[b])]
+    let refused = await model.playYouTube(short,owner:owner,profile:model.profileID,isCurrent:{ true }) { _ in
+        preconditionFailure("An identity error must never attempt a stream")
+    }
+    precondition(!refused && model.requested.count == 1)
+    model.requested = []
+    model.responses = [.init(error:"No compatible stream."),.init(candidates:[b])]
+    let alternate = await model.playYouTube(short,owner:owner,profile:model.profileID,isCurrent:{ true }) { $0 == b }
+    precondition(alternate && model.requested.count == 2)
+    model.requested = []
+    model.responses = [.init(candidates:[a]),.init(candidates:[b])]
+    var current = true
+    let cancelled = await model.playYouTube(short,owner:owner,profile:model.profileID,isCurrent:{ current }) { _ in
+        current = false
+        return false
+    }
+    precondition(!cancelled && model.requested.count == 1)
+    print("Verified exact native YouTube route, retry order, identity failure and stale selection.")
+}
+await testRoute()
+"""
+with tempfile.TemporaryDirectory() as temp:
+    script = Path(temp) / "youtube-native.swift"
+    script.write_text("import Foundation\n" + profiles + fixture.replace("PRODUCTION", resolver))
+    subprocess.run(["swift", str(script)], check=True)
+
 # Benchmark isolated production code with optimizations. No live network needed.
 with tempfile.TemporaryDirectory() as temp:
     root = Path(temp)

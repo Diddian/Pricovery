@@ -1117,6 +1117,23 @@ enum PricoveryProfilePolicy {
               let id = youtubeID(address.absoluteString), let host = address.host else { return nil }
         return URL(string:"https://" + host + "/watch?v=" + id)
     }
+    static func youtubePlaybackPost(_ media: String, attributedPost: String? = nil) -> URL? {
+        func identify(_ raw: String?) -> (URL, String)? {
+            guard let raw, let page = URL(string:raw), page.scheme == "https",
+                  page.port == nil, page.user == nil, page.password == nil, let id = youtubeID(raw) else { return nil }
+            if page.path == "/watch",
+               URLComponents(url:page,resolvingAgainstBaseURL:false)?.queryItems?.filter({ $0.name == "v" }).count != 1 {
+                return nil
+            }
+            return (page,id)
+        }
+        let direct = identify(media), attributed = identify(attributedPost)
+        if let direct, let attributed, direct.1 != attributed.1 { return nil }
+        guard let (page,id) = direct ?? attributed, let host = page.host else { return nil }
+        let canonical = shortWatchPage(page) == nil ? "/watch?v=" + id : "/shorts/" + id
+        return URL(string:"https://" + host + canonical)
+    }
+
     static func playlist(_ address: URL) -> Bool {
         let path = address.pathComponents.map { $0.lowercased() }
         if path.contains("playlist") || path.contains("playlists") || path.contains("sets") { return true }
@@ -5600,6 +5617,13 @@ private final class PricoveryFeedModel: ObservableObject {
         guard enabledSource(url.absoluteString) else { return [] }
         let learned = activeProfile.sources.contains { $0.url == url.absoluteString && $0.taughtPage != nil }
         let playlist = PricoveryProfilePolicy.playlist(entryURL(url)) || collection != nil
+        if !playlistOnly, offset == 0, !playlist,
+           let post = PricoveryProfilePolicy.youtubePlaybackPost(url.absoluteString) {
+            let isShort = PricoveryProfilePolicy.shortWatchPage(post) != nil
+            return [PricoveryClip(url:post.absoluteString,title:isShort ? "YouTube Short" : "YouTube video",
+                thumbnail:nil,accountSource:url.absoluteString,portraitHint:isShort,mediaEvidence:true,
+                linkedVideo:true,postLink:post.absoluteString,evidencePath:"YouTube post ID")]
+        }
         if !playlistOnly && offset == 0 && learned && !playlist {
             var stopped = false
             let rows = await scanListing(url,profile:profile,signedIn:isSessionEnabled(url.absoluteString),
@@ -6644,19 +6668,19 @@ private final class PricoveryFeedModel: ObservableObject {
     // Inspector and Tapes share the interpreter lock, quality preferences,
     // exclusions and profile-bound cookie handling. The input is a post,
     // never a blob URL or an expiring media segment.
-    func browserStreams(_ page: URL, profile: UUID, session: Bool? = nil,
-                        entry: URL? = nil, alternateShorts: Bool = false) async -> [URL] {
-        let short = PricoveryProfilePolicy.shortWatchPage(page)
+    func browserStreams(_ page: URL, profile: UUID, session: Bool? = nil, entry: URL? = nil) async -> [URL] {
         let owner = entry.flatMap(ownerURL) ?? ownerURL(page)
         guard profileID == profile, page.scheme == "https", let owner,
-              owner.host?.lowercased() == page.host?.lowercased() ||
-                  (short != nil && PricoveryProfilePolicy.isYouTube(owner)),
+              owner.host?.lowercased() == page.host?.lowercased(),
               !Task.isCancelled else { return [] }
-        let target = alternateShorts ? short ?? page : page
-        let clip = PricoveryClip(url:target.absoluteString,title:"",thumbnail:nil,
+        let clip = PricoveryClip(url:page.absoluteString,title:"",thumbnail:nil,
                                  accountSource:owner.absoluteString,linkedVideo:true,postLink:page.absoluteString)
-        guard !excluded(page), !excluded(target), let result = await resolve(clip,session:session),
+        guard !excluded(page), let result = await resolve(clip,session:session),
               !Task.isCancelled, profile == profileID else { return [] }
+        return nativeStreamURLs(result,clip:clip,excluding:page)
+    }
+
+    private func nativeStreamURLs(_ result: PricoveryResponse, clip: PricoveryClip, excluding page: URL) -> [URL] {
         var seen = Set<URL>()
         let streams = result.preferred(playbackQuality) + (result.streams ?? []) + [result.stream].compactMap { $0 }
         var eligible = streams.compactMap { Self.webURL($0) }.filter { url in
@@ -6667,11 +6691,34 @@ private final class PricoveryFeedModel: ObservableObject {
         if let first = eligible.first, let i = eligible.firstIndex(where:{
             ($0.pathExtension.lowercased() == "m3u8") != (first.pathExtension.lowercased() == "m3u8")
         }), i > 1 { eligible.swapAt(1,i) }
-        if short != nil {
-            if alternateShorts { eligible = Array(eligible.dropFirst()) + Array(eligible.prefix(1)) }
-            Diagnostics.note(alternateShorts ? "shorts.variants.watch" : "shorts.variants",eligible.count)
-        }
         return eligible
+    }
+
+    // Shared by Tapes and Preview. An exact Short can try its same-host watch
+    // URL if the first extraction provided formats or reported no compatible format.
+    // Other extractor errors end the attempt.
+    func playYouTube(_ post: URL, owner: URL?, profile: UUID, session: Bool? = nil,
+                     isCurrent: @MainActor () -> Bool, tryStream: @MainActor (URL) async -> Bool) async -> Bool {
+        guard profileID == profile, !Task.isCancelled, isCurrent(), !excluded(post) else { return false }
+        let source = owner ?? post
+        var attempted = Set<URL>()
+        let pages = [post] + [PricoveryProfilePolicy.shortWatchPage(post)].compactMap { $0 }
+        for page in pages {
+            guard isCurrent(), !Task.isCancelled, profileID == profile, !excluded(page) else { return false }
+            let request = PricoveryClip(url:page.absoluteString,title:"",thumbnail:nil,
+                accountSource:source.absoluteString,linkedVideo:true,postLink:post.absoluteString)
+            guard let result = await resolve(request,session:session),
+                  isCurrent(), !Task.isCancelled, profileID == profile,
+                  result.error == nil || result.error == "No compatible stream." else { return false }
+            let eligible = nativeStreamURLs(result,clip:request,excluding:page)
+            Diagnostics.note("youtube.native.variants",eligible.count)
+            for url in eligible.filter({ !attempted.contains($0) }).prefix(2) {
+                guard isCurrent(), !Task.isCancelled else { return false }
+                attempted.insert(url)
+                if await tryStream(url) { return isCurrent() && !Task.isCancelled && profileID == profile }
+            }
+        }
+        return false
     }
     func previewPost(_ post: URL, entry: URL, profile: UUID, useSession: Bool, requireExactPost: Bool = false) async -> [URL] {
         guard profileID == profile, entry.host?.lowercased() == post.host?.lowercased(),
@@ -6753,9 +6800,50 @@ private final class PricoveryFeedModel: ObservableObject {
         }
         return true
     }
+    private func prepareYouTube(_ clip: PricoveryClip, post: URL, active: Bool) async -> AVPlayer? {
+        let id = clip.id, profile = profileID, stamp = generation
+        let route = "yt-dlp YouTube"
+        @MainActor func current() -> Bool {
+            !Task.isCancelled && self.enabled && self.profileID == profile && self.generation == stamp &&
+                (!active || self.activeID == id)
+        }
+        guard current(), !isExcluded(clip) else { return nil }
+        if let warm = players[id] {
+            if playbackRoutes[id] == route, await validate(warm,clip:clip,active:active) { return warm }
+            guard current() else { return nil }
+            if players[id] === warm { players.removeValue(forKey:id)?.pause() }
+        }
+        var ready: AVPlayer?
+        _ = await playYouTube(post,owner:clip.accountSource.flatMap(Self.webURL),profile:profile,isCurrent:current) { url in
+            guard clip.allowsPlayback(url), current() else { return false }
+            let item = AVPlayerItem(url:url)
+            item.preferredForwardBufferDuration = PlaybackPolicy.bufferSeconds
+            if self.playbackQuality == "saver" { item.preferredPeakBitRate = 1_200_000 }
+            let player = AVPlayer(playerItem:item)
+            guard await self.validate(player,clip:clip,active:active), current() else {
+                player.pause()
+                return false
+            }
+            self.pinned[id] = url
+            self.playbackRoutes[id] = route
+            ready = player
+            return true
+        }
+        if active, current() { record(clip,"native",ready != nil) }
+        return current() ? ready : nil
+    }
+
     private func prepare(_ clip: PricoveryClip, active: Bool, directOnly: Bool = false) async -> AVPlayer? {
         let id = clip.id
         guard !Task.isCancelled else { return nil }
+        let youtube = PricoveryProfilePolicy.youtubePlaybackPost(clip.url,attributedPost:clip.postLink)
+        if let youtube {
+            guard !directOnly else { return nil }
+            return await prepareYouTube(clip,post:youtube,active:active)
+        }
+        let isYouTubePage = [clip.url,clip.postLink].compactMap { $0 }.compactMap(Self.webURL)
+            .contains(where:PricoveryProfilePolicy.isYouTube)
+        guard !isYouTubePage else { return nil }
         var tried = Set<URL>()
         if let warm = players[id] {
             if let asset = warm.currentItem?.asset as? AVURLAsset { tried.insert(asset.url) }
@@ -6769,7 +6857,6 @@ private final class PricoveryFeedModel: ObservableObject {
         }
         var provenance = playbackRoutes[id] ?? "Direct stream"
         var urls: [URL]
-        var canRetryShort = false
         let profile = profileID, stamp = generation
         let post = Self.webURL(clip.url)
         let origin = Self.webURL(clip.accountSource ?? clip.sourceURL)
@@ -6794,23 +6881,15 @@ private final class PricoveryFeedModel: ObservableObject {
             guard !directOnly else { return nil }
             let result = await resolve(clip)
             provenance = "yt-dlp"
-            canRetryShort = post.flatMap(PricoveryProfilePolicy.shortWatchPage) != nil &&
-                (result?.error == "No compatible stream." || result?.preferred(playbackQuality).isEmpty == false)
             urls = (result?.preferred(playbackQuality) ?? []).compactMap { Self.webURL($0) }.filter { clip.allowsPlayback($0) }
             if clip.linkedVideo == true { Diagnostics.note("preview.link.resolve",urls.count) }
         }
         guard !Task.isCancelled else { return nil }
         Diagnostics.note(active ? "variants" : "preload.variants", urls.count)
         let preferFile = score(clip, "mp4") > score(clip, "hls")
-        for pass in 0...((canReadPost || retryPost != nil || canRetryShort) ? 1 : 0) {
+        for pass in 0...((canReadPost || retryPost != nil) ? 1 : 0) {
             var variants = urls
-            if pass == 1, canRetryShort, let post {
-                guard !Task.isCancelled, profileID == profile, generation == stamp,
-                      enabled, !active || activeID == id else { return nil }
-                variants = await browserStreams(post,profile:profile,entry:origin,alternateShorts:true)
-                provenance = "YouTube watch-page stream"
-                guard !Task.isCancelled, profileID == profile, generation == stamp else { return nil }
-            } else if pass == 1, let retryPost {
+            if pass == 1, let retryPost {
                 guard !Task.isCancelled, profileID == profile, generation == stamp,
                       enabled, !active || activeID == id else { return nil }
                 let request = PricoveryClip(url:retryPost.absoluteString,title:clip.title,thumbnail:clip.thumbnail,
@@ -11419,12 +11498,26 @@ private final class PricoverySamplePlayer: ObservableObject {
     // A poster, audio-only resource, loaded manifest, advancing clock or a
     // single decoded frame alone is insufficient. Require two presentation times.
     private(set) var resolvedIdentity: String?
-    func sample(_ url: URL, post: Bool, model: PricoveryFeedModel, profile: UUID, keep: Bool, session: Bool? = nil, entry: URL? = nil, alternateShorts: Bool = false) async -> Result {
+    func sample(_ url: URL, post: Bool, model: PricoveryFeedModel, profile: UUID, keep: Bool, session: Bool? = nil, entry: URL? = nil) async -> Result {
         resolvedIdentity = nil
         let stamp = revision
+        if PricoveryProfilePolicy.isYouTube(url) {
+            guard let page = PricoveryProfilePolicy.youtubePlaybackPost(url.absoluteString) else { return .unresolved }
+            var expected = stamp
+            var result: Result = .unresolved
+            _ = await model.playYouTube(page,owner:entry,profile:profile,session:session,isCurrent:{
+                self.revision == expected && result != .cancelled
+            }) { address in
+                result = await self.check(address,seconds:keep ? 7 : 3.6,keep:keep)
+                if result != .cancelled { expected = self.revision }
+                if result == .video { self.resolvedIdentity = PricoverySourceTrial.Candidate.identity(address) }
+                return result == .video
+            }
+            return revision == expected && !Task.isCancelled && profile == model.profileID ? result : .cancelled
+        }
         let urls: [URL]
         if post {
-            urls = await model.browserStreams(url,profile:profile,session:session,entry:entry,alternateShorts:alternateShorts)
+            urls = await model.browserStreams(url,profile:profile,session:session,entry:entry)
         }
         else { urls = [url] }
         guard revision == stamp, !Task.isCancelled, model.profileID == profile else { return .cancelled }
@@ -12373,7 +12466,6 @@ private struct PricoveryFeedReview: View {
     @State private var stagedPairs: [SnapshotPair]?
     @State private var retryPairs: [SnapshotPair]?
     @State private var verifiedStreams = [String:URL]()
-    @State private var alternateShorts = false
 
     init(report:FeedSurvey,profile:UUID,useSession:Bool,replace:Bool,pairSeed:PricoveryClip? = nil,nativeOnly:Bool = false,
          siteTools: ((Set<String>) -> Void)? = nil,
@@ -12422,7 +12514,6 @@ private struct PricoveryFeedReview: View {
     private func step(_ delta: Int) {
         reset()
         usePost = false
-        alternateShorts = false
         index = (index + report.total + delta) % report.total
     }
     private func preview(_ token: UUID) async {
@@ -12443,17 +12534,21 @@ private struct PricoveryFeedReview: View {
             if payload != nil { checked = row.id; status = clip.formatName + " loaded" }
             else { status = "Image unavailable." }
         } else {
-            let session = useSession && url.host?.lowercased() == report.entry.host?.lowercased()
-            let short = PricoveryProfilePolicy.shortWatchPage(url)
-            var result = await motion.sample(url,post:clip.kind != "directVideo",model:model,profile:profile,
-                                             keep:true,session:session,entry:report.entry,alternateShorts:alternateShorts)
-            if short != nil {
+            let youtube = PricoveryProfilePolicy.youtubePlaybackPost(clip.url,attributedPost:clip.postLink)
+            let isYouTube = isYouTubePreview
+            let session = useSession && (youtube ?? url).host?.lowercased() == report.entry.host?.lowercased()
+            var result: PricoverySamplePlayer.Result = .unresolved
+            if !isYouTube || youtube != nil {
+                result = await motion.sample(youtube ?? url,post:youtube != nil || clip.kind != "directVideo",model:model,profile:profile,
+                                             keep:true,session:session,entry:report.entry)
+            }
+            if isYouTube {
                 Diagnostics.note("shorts.preview." + (result == .video ? "frames" :
                     result == .unresolved ? "noStream" : result == .timeout ? "noFrames" :
                     result == .cancelled ? "cancelled" : "playerFailed"))
             }
             guard request == token, !Task.isCancelled, profile == model.profileID else { return }
-            if result != .video && result != .cancelled, short == nil, clip.kind != "directVideo", let post, post == url {
+            if result != .video && result != .cancelled, !isYouTube, clip.kind != "directVideo", let post, post == url {
                 status = "Checking the post’s player…"
                 let options = await model.previewPost(post,entry:report.entry,profile:profile,useSession:session)
                 guard request == token, !Task.isCancelled, profile == model.profileID else { return }
@@ -12471,10 +12566,9 @@ private struct PricoveryFeedReview: View {
                 checked = row.id
             } else {
                 motion.reset()
-                if short != nil {
-                    status = result == .unresolved ? "YouTube didn’t provide a compatible stream. Try the watch-page route or open this Short on YouTube." :
-                        "The Shorts stream didn’t produce moving video. Try the watch-page route or open this Short on YouTube."
-                    if alternateShorts { status = "Neither available preview played. Open this Short on YouTube or choose another example." }
+                if isYouTube {
+                    status = result == .unresolved ? "No compatible YouTube stream. Retry or choose another video." :
+                        "This YouTube stream could not play. Retry or choose another video."
                 } else {
                     status = nativeOnly ? "This video could not play. Retry or choose another example." : "No playable full video. Open the post or try another result."
                 }
@@ -12542,21 +12636,15 @@ private struct PricoveryFeedReview: View {
             }
             if checking { ProgressView().tint(.white).allowsHitTesting(false) }
             else if checked == nil {
-                if let url = PricoveryFeedModel.webURL(chosen.url), let watch = PricoveryProfilePolicy.shortWatchPage(url) {
-                    if !alternateShorts {
-                        Button("Try watch-page stream",systemImage:"arrow.clockwise") {
-                            alternateShorts = true
-                            reset()
-                        }.buttonStyle(.borderedProminent)
-                    }
-                    Link(destination:watch) { Label("Open this Short on YouTube",systemImage:"arrow.up.right.square") }
-                } else {
-                    Button("Retry preview",systemImage:"arrow.clockwise") { reset() }.buttonStyle(.borderedProminent)
-                }
+                Button("Retry preview",systemImage:"arrow.clockwise") { reset() }.buttonStyle(.borderedProminent)
             }
         }
         .frame(height:280).clipShape(RoundedRectangle(cornerRadius:14))
         .task(id:request) { await preview(request) }
+    }
+    private var isYouTubePreview: Bool {
+        [chosen.url,chosen.postLink].compactMap { $0 }.compactMap(PricoveryFeedModel.webURL)
+            .contains(where:PricoveryProfilePolicy.isYouTube)
     }
     private var controls: some View {
         VStack(spacing:10) {
@@ -12585,14 +12673,16 @@ private struct PricoveryFeedReview: View {
             if nativeOnly {
                 Button("Find more examples") { demonstrate(nil,ignored,useSession,tryPlay,false,pairPoster) }
                     .frame(minHeight:44)
-                if let siteTools {
+                if !isYouTubePreview, let siteTools {
                     Button("Teach or troubleshoot on site") { siteTools(ignored) }.frame(minHeight:44)
                 }
             } else {
-            HStack {
-                if let post { Button("Open post") { demonstrate(post,ignored,useSession,tryPlay,replace,pairPoster) } }
-                Spacer()
-                Button("Show me on the site") { demonstrate(nil,ignored,useSession,tryPlay,replace,pairPoster) }
+            if !isYouTubePreview {
+                HStack {
+                    if let post { Button("Open post") { demonstrate(post,ignored,useSession,tryPlay,replace,pairPoster) } }
+                    Spacer()
+                    Button("Show me on the site") { demonstrate(nil,ignored,useSession,tryPlay,replace,pairPoster) }
+                }
             }
             Divider()
             Picker("Find more",selection:$direction) {

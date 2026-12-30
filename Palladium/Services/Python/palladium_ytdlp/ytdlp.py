@@ -1547,6 +1547,12 @@ def pricovery_discover(value, resolve=False, cookie_file_path="", cache_path="",
         if resolve:
             options = _discover_variants(info)
             chosen = _discover_streams(options)
+            if not chosen and expected and (
+                info.get("has_drm") or
+                info.get("availability") in ("private", "needs_auth", "subscriber_only", "premium_only") or
+                any(isinstance(item, dict) and item.get("has_drm") for item in info.get("formats") or [])
+            ):
+                return json.dumps({"error": "Playback is restricted."})
             return json.dumps({"streams": chosen, "stream": chosen[0] if chosen else None,
                                "saverStreams": _discover_streams(options,"saver"),
                                "higherStreams": _discover_streams(options,"higher"),
