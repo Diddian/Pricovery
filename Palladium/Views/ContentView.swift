@@ -2092,6 +2092,15 @@ private struct FeedCardRule: Codable, Equatable {
 private struct FeedContinuation: Codable, Equatable {
     var direction: FeedDirection = .auto
     var additionalDirections: [FeedDirection]? = nil
+    var movements: [FeedDirection] {
+        [direction] + (additionalDirections ?? []).filter { $0 != direction && $0 != .auto }
+    }
+    mutating func setMovements(_ values: [FeedDirection]) {
+        var unique: [FeedDirection] = []
+        for value in values where !unique.contains(value) && value != .auto { unique.append(value) }
+        direction = unique.first ?? .auto
+        additionalDirections = Array(unique.dropFirst())
+    }
     var route = ""
     var idKey = ""
     var thumbnailGroup: String? = nil
@@ -2632,6 +2641,7 @@ private struct ReviewedFeed {
     let image: PricoveryImagePayload?
     let replace: Bool
     var direction: FeedDirection = .auto
+    var additionalDirections: [FeedDirection]? = nil
     var confirmedThumbnailGroup: String? = nil
     var confirmedPairs: [SnapshotPair] = []
     var testedRules: SitePrivacy.Rules?
@@ -2658,13 +2668,14 @@ private struct FeedSurvey: Identifiable {
     var skipped = Set<String>()
     var sampleLimit = 120
     var direction: FeedDirection = .auto
+    var additionalDirections: [FeedDirection]? = nil
     var lastPosition: FeedPosition?
     var gestureCounts: [FeedDirection:Int] = [:]
     mutating func recordGesture(_ gesture: SitePrivacy.Demonstration?) {
         guard let gesture else { return }
         if let move = gesture.move {
             gestureCounts[move,default:0] += 1
-            if let best = gestureCounts.max(by:{ $0.value < $1.value }), best.value >= 2 { direction = best.key }
+            if additionalDirections == nil, let best = gestureCounts.max(by:{ $0.value < $1.value }), best.value >= 2 { direction = best.key }
         }
         if let cover = gesture.cover, let source = gesture.source,
            let url = PricoveryFeedModel.webURL(cover), url.scheme == "https", url.port == nil,
@@ -2678,6 +2689,7 @@ private struct FeedSurvey: Identifiable {
         guard let last = lastPosition, !gestureCounts.values.contains(where:{ $0 >= 2 }),
               mode == .manual || total > previous else { return }
         let dx = point.x - last.x, dy = point.y - last.y
+        if additionalDirections != nil { return }
         if abs(dx) >= 70 && abs(dx) > abs(dy) { direction = dx > 0 ? .right : .left }
         else if abs(dy) >= 90 && (mode == .manual || direction == .auto) { direction = dy > 0 ? .down : .up }
         else if total > previous && last.next && point.next && direction == .auto { direction = .next }
@@ -2978,6 +2990,7 @@ private final class PricoveryFeedModel: ObservableObject {
     private var pendingReorder = false
     func setDrag(_ value: Bool) {
         dragLock = value
+        armPhotoAdvance()
         if !value && pendingReorder {
             pendingReorder = false
             rankPending()
@@ -3739,6 +3752,46 @@ private final class PricoveryFeedModel: ObservableObject {
     private var audioActive = false
     fileprivate var automatic: Bool { !replaying && (prefs.object(forKey:"pricovery.continuous") as? Bool ?? true) }
     private var autoplay: Bool { prefs.object(forKey:"pricovery.autoplay") as? Bool ?? true }
+    private var photoAdvanceTask: Task<Void,Never>?
+    private var photoAdvanceToken = UUID()
+    private var photoAdvanceHeld = false
+    private var photoAdvanceEnabled: Bool { autoplay && prefs.bool(forKey:"pricovery.advance") }
+    private func armPhotoAdvance() {
+        photoAdvanceTask?.cancel()
+        photoAdvanceTask = nil
+        let stamp = UUID()
+        photoAdvanceToken = stamp
+        guard photoAdvanceEnabled, enabled, !replaying, !exploreBrowsing, !dragLock, !photoAdvanceHeld,
+              let id = activeID, id == selected, pausedID != id, failedID != id,
+              let clip = pages.first(where:{ $0.id == id }), clip.isImage, images[id] != nil else { return }
+        let receipt = tapeSelection(clip)
+        photoAdvanceTask = Task { @MainActor [weak self] in
+            defer { if self?.photoAdvanceToken == stamp { self?.photoAdvanceTask = nil } }
+            while !Task.isCancelled {
+                do { try await Task.sleep(nanoseconds:4_000_000_000) } catch { return }
+                guard let self, !Task.isCancelled, self.photoAdvanceEnabled, self.enabled, !self.replaying,
+                      !self.exploreBrowsing, !self.dragLock, !self.photoAdvanceHeld, self.activeID == id,
+                      self.pausedID != id, self.failedID != id, self.ownsTapeSelection(receipt),
+                      self.images[id] != nil else { return }
+                if let index = self.pages.firstIndex(where:{ $0.id == id }),
+                   let next = self.pages.dropFirst(index + 1).first(where:{ !self.rejected.contains($0.id) }) {
+                    self.jump(next.id)
+                    return
+                }
+                // A short queue may still be refilling; never jump backwards.
+            }
+        }
+    }
+    func holdPhotoAdvance(_ value: Bool) {
+        guard photoAdvanceHeld != value else { return }
+        photoAdvanceHeld = value
+        armPhotoAdvance()
+    }
+    func togglePhotoAdvance(_ clip: PricoveryClip) {
+        guard photoAdvanceEnabled, enabled, selected == clip.id, activeID == clip.id, clip.isImage, images[clip.id] != nil else { return }
+        pausedID = pausedID == clip.id ? nil : clip.id
+        armPhotoAdvance()
+    }
     private var playbackQuality: String {
         let saved = prefs.string(forKey:"pricovery.quality") ?? "auto"
         return saved == "auto" && ProcessInfo.processInfo.isLowPowerModeEnabled ? "saver" : saved
@@ -5653,7 +5706,7 @@ private final class PricoveryFeedModel: ObservableObject {
 
     func sourceMovements(_ source: URL) -> [FeedDirection] {
         let plan = SitePrivacy.rules(entryURL(source),profileID).continuation ?? FeedContinuation()
-        return [plan.direction] + (plan.additionalDirections ?? []).filter { $0 != plan.direction }
+        return plan.movements
     }
 
     func setSourceMovements(_ directions: [FeedDirection], for source: URL) -> Bool {
@@ -5661,8 +5714,7 @@ private final class PricoveryFeedModel: ObservableObject {
         let page = entryURL(source)
         var rules = SitePrivacy.rules(page,profileID)
         var plan = rules.continuation ?? FeedContinuation.pattern(page)
-        plan.direction = directions.first ?? .auto
-        plan.additionalDirections = Array(directions.dropFirst())
+        plan.setMovements(directions)
         rules.continuation = plan
         guard SitePrivacy.save(rules,page,profileID) else { return false }
         cursors[source]?.draftRules = nil
@@ -6063,7 +6115,7 @@ private final class PricoveryFeedModel: ObservableObject {
 
     fileprivate func sendWebsiteLike(_ clip: PricoveryClip, visit: PricoveryInterestVisit) {
         guard visit.signature != nil else {
-            message = "Like saved. Reconfirm this website’s Like button under Website feedback."
+            message = "Like saved. Hold the heart to identify this website’s Like button again."
             return
         }
         guard websiteLikes.count < 12 else { message = "Like saved. Website feedback queue is busy."; return }
@@ -6892,6 +6944,10 @@ private final class PricoveryFeedModel: ObservableObject {
         }
     }
     func stop(preservingPump: Bool = false) {
+        photoAdvanceTask?.cancel()
+        photoAdvanceTask = nil
+        photoAdvanceToken = UUID()
+        photoAdvanceHeld = false
         sampler?.cancel()
         if previewMoved, let id = scrubbingID, let start = scrubOrigin, start.isFinite {
             players[id]?.seek(to:CMTime(seconds:start,preferredTimescale:600))
@@ -6936,7 +6992,7 @@ private final class PricoveryFeedModel: ObservableObject {
             selectedByUser = id
         }
         guard let index = clips.firstIndex(where:{ $0.id == id }) else { return }
-        if activeID == id { refillListings(); return }
+        if activeID == id { refillListings(); if photoAdvanceTask == nil { armPhotoAdvance() }; return }
         if selectedByUser != id { selectedByUser = nil }
         rejected.remove(id)
         let alreadyPrepared = players[id] != nil || images[id] != nil
@@ -7005,6 +7061,7 @@ private final class PricoveryFeedModel: ObservableObject {
             Self.performanceLog.info("media preparation ms: \(ms, privacy: .public); warm: \(wasWarm, privacy: .public)")
             fillWindow(id)
             if current.isImage {
+                armPhotoAdvance()
                 do { try await Task.sleep(nanoseconds:750_000_000) } catch { return }
                 if !Task.isCancelled { markViewed(current) }
             }
@@ -8037,9 +8094,15 @@ private struct PricoveryInterestVisit: Identifiable {
     let taughtSelector: String?
     var signature: String? = nil
     var mediaResource: String? = nil
+    var sourceFallback = false
     static let unavailable = "unavailable"
     static func safeSelector(_ value: String) -> Bool {
         value.count <= 800 && value.range(of:#"^[a-z][a-z0-9-]*:nth-of-type\([1-9][0-9]*\)(?: > [a-z][a-z0-9-]*:nth-of-type\([1-9][0-9]*\))*$"#,options:.regularExpression) != nil
+    }
+    static func controlPath(_ scanned: String) -> String? {
+        guard scanned.hasPrefix("body>") else { return nil }
+        let path = "body:nth-of-type(1) > " + String(scanned.dropFirst(5)).replacingOccurrences(of:">",with:" > ")
+        return safeSelector(path) ? path : nil
     }
     static func post(_ candidate: String?, source: String) -> URL? {
         guard let candidate, let page = URL(string:candidate), let owner = URL(string:source),
@@ -8171,12 +8234,25 @@ private struct PricoveryInterestBrowser: View {
     @State private var candidates: [PricoveryElementCandidate] = []
     @State private var elementIndex = 0.0
     @State private var browsingControls = false
+    @State private var controlQuery = ""
+    @State private var manualSourceControl = false
+    private var effectiveResource: String { manualSourceControl ? "" : (visit.mediaResource ?? "") }
+    @FocusState private var controlQueryFocused: Bool
+    private var currentPage: URL? {
+        guard let page = web.url, page.scheme?.lowercased() == "https",
+              page.host?.lowercased() == visit.post.host?.lowercased(),
+              (page.port ?? 443) == (visit.post.port ?? 443), page.user == nil, page.password == nil else { return nil }
+        return visit.sourceFallback || page == visit.post ? page : nil
+    }
     private var inspectedControl: PricoveryElementCandidate? {
         let index = Int(elementIndex.rounded())
         return choosing && browsingControls && candidates.indices.contains(index) ? candidates[index] : nil
     }
     private func scanControls() {
-        guard validOwner(), web.url == visit.post, !web.isLoading else { return }
+        guard validOwner(), let page = currentPage, !web.isLoading else {
+            status = "Wait for the original website to finish loading."
+            return
+        }
         choosing = true
         browsingControls = true
         selected = nil
@@ -8188,24 +8264,29 @@ private struct PricoveryInterestBrowser: View {
         Task { @MainActor in
             let raw = await SitePrivacy.run(web,SitePrivacy.textLabelCandidates,
                 arguments:["origin":"https://" + (visit.post.host ?? ""),
-                           "scanMode":"controls"],as:String.self)
+                           "scanMode":"controls","searchText":controlQuery],as:String.self)
             guard stamp == generation else { return }
             busy = false
-            guard validOwner(), web.url == visit.post, choosing else { return }
+            guard validOwner(), currentPage == page, choosing else { return }
             candidates = raw.flatMap { try? JSONDecoder().decode([PricoveryElementCandidate].self,from:Data($0.utf8)) } ?? []
             status = candidates.isEmpty ? "No controls found here." : "Choose the website button."
         }
     }
 
     private func outlineControl(_ item: PricoveryElementCandidate) async {
-        guard validOwner(), web.url == visit.post, !busy, let host = visit.post.host else { return }
+        guard validOwner(), let page = currentPage, !busy, let host = page.host,
+              let path = PricoveryInterestVisit.controlPath(item.selector) else {
+            status = "This button cannot be identified. Try another or select visually."
+            return
+        }
         let stamp = generation
         selected = nil
-        let args = ["origin":"https://" + host,"expectedPage":visit.post.absoluteString,
+        let args = ["origin":"https://" + host,"expectedPage":page.absoluteString,
                     "selector":item.selector,"expectedText":""]
-        _ = await SitePrivacy.run(web,SitePrivacy.outlineInspectionCandidate,arguments:args,as:String.self)
-        guard generation == stamp, inspectedControl?.id == item.id, !Task.isCancelled else { return }
-        identify(selector:item.selector.replacingOccurrences(of:">",with:" > "))
+        let result = await SitePrivacy.run(web,SitePrivacy.outlineInspectionCandidate,arguments:args,as:String.self)
+        guard generation == stamp, currentPage == page, inspectedControl?.id == item.id, !Task.isCancelled else { return }
+        guard result?.isEmpty == false else { status = "The button moved. Search again."; return }
+        identify(selector:path)
     }
 
     @State private var selected: Target?
@@ -8223,7 +8304,7 @@ private struct PricoveryInterestBrowser: View {
         _web = State(initialValue:retainedWeb ?? WKWebView(frame:.zero,configuration:configuration))
     }
     private func identify(_ point: CGPoint = .zero, size: CGSize = .zero, selector: String? = nil, confirm: Bool = false) {
-        guard choosing, !busy, validOwner(), web.url == visit.post, !web.isLoading,
+        guard choosing, !busy, validOwner(), let page = currentPage, !web.isLoading,
               selector.map(PricoveryInterestVisit.safeSelector) ?? (size.width > 0 && size.height > 0) else {
             selected = nil; status = "Return to the exact original post and try again."; return
         }
@@ -8254,10 +8335,10 @@ private struct PricoveryInterestBrowser: View {
         return JSON.stringify({selector,x:r.left/innerWidth,y:r.top/innerHeight,width:r.width/innerWidth,height:r.height/innerHeight,toggled,signature});
         """
         Task { @MainActor in
-            let result = await SitePrivacy.run(web,script,arguments:["expected":visit.post.absoluteString,"resource":visit.mediaResource ?? "","px":Double(point.x/max(1,size.width)),"py":Double(point.y/max(1,size.height)),"path":selector ?? ""],as:String.self)
+            let result = await SitePrivacy.run(web,script,arguments:["expected":page.absoluteString,"resource":effectiveResource,"px":Double(point.x/max(1,size.width)),"py":Double(point.y/max(1,size.height)),"path":selector ?? ""],as:String.self)
             guard generation == token else { return }
             busy = false
-            guard validOwner(), web.url == visit.post, !web.isLoading, let result,
+            guard validOwner(), currentPage == page, !web.isLoading, let result,
                   let target = try? JSONDecoder().decode(Target.self,from:Data(result.utf8)),
                   PricoveryInterestVisit.safeSelector(target.selector) else {
                 selected = nil; status = "No visible button confirmed. Try another control or choose No such button."; return
@@ -8267,12 +8348,12 @@ private struct PricoveryInterestBrowser: View {
                       abs(previous.x-target.x)<0.02,abs(previous.y-target.y)<0.02 else {
                     selected = nil; status = "The control moved or changed. Select again."; return
                 }
-                guard previous.signature == target.signature, save(target.selector,target.signature) else { status = "Could not save this control. Retry or keep local feedback only."; return }
+                guard previous.signature == target.signature, save(target.selector,manualSourceControl ? nil : target.signature) else { status = "Could not save this control. Retry or keep local feedback only."; return }
                 choosing = false
                 selected = nil
                 confirmedControl = target
                 if target.toggled == true { status = "This website control is already selected." }
-                else if visit.intent == .interested, target.signature != nil {
+                else if visit.intent == .interested, target.signature != nil, !manualSourceControl {
                     status = "Control saved. Tap it for this post. Future Likes can also update the website."
                 } else { status = "Control saved. Tap the website button to send feedback." }
             } else {
@@ -8282,7 +8363,7 @@ private struct PricoveryInterestBrowser: View {
         }
     }
     private func finishVisit() {
-        guard !busy, validOwner(), web.url == visit.post, !web.isLoading,
+        guard !busy, validOwner(), let page = currentPage, !web.isLoading,
               let control = confirmedControl, control.toggled != nil else {
             exit("Local feedback kept. Website action unverified.")
             return
@@ -8299,9 +8380,9 @@ private struct PricoveryInterestBrowser: View {
             return controlMatches(node) && rect.width>0 && rect.height>0 && style.visibility==='visible' && style.display!=='none' &&
                 Math.abs(rect.left/innerWidth-x)<0.02 && Math.abs(rect.top/innerHeight-y)<0.02 &&
                 (node.getAttribute('aria-pressed')??node.getAttribute('aria-checked'))==='true';
-            """,arguments:["expected":visit.post.absoluteString,"resource":visit.mediaResource ?? "",
+            """,arguments:["expected":page.absoluteString,"resource":effectiveResource,
                            "path":control.selector,"x":control.x,"y":control.y],as:Bool.self)
-            guard stamp == generation, validOwner(), web.url == visit.post else { return }
+            guard stamp == generation, validOwner(), currentPage == page else { busy = false; return }
             busy = false
             exit(active == true ? "Local feedback kept. Website control shows selected." :
                 "Local feedback kept. Website action unverified.")
@@ -8314,6 +8395,18 @@ private struct PricoveryInterestBrowser: View {
                 Text(visit.intent == .interested ? "Find Like or Interested" : "Find Not interested or Don’t recommend")
                     .font(.subheadline.weight(.semibold)).padding(.horizontal)
                 Text(status).font(.footnote).foregroundStyle(.secondary).padding(.horizontal)
+                if visit.sourceFallback {
+                    Text(manualSourceControl ? "Manual source lesson: no automatic website action will be enabled." :
+                        "The exact tape was not retained. Find it on this website, or identify a source control for manual use.")
+                        .font(.caption).foregroundStyle(.secondary).padding(.horizontal)
+                    if !manualSourceControl {
+                        Button("Identify source control manually") {
+                            generation = UUID(); busy = false; selected = nil; confirmedControl = nil
+                            manualSourceControl = true; choosing = false; browsingControls = false
+                            status = "Find a real Interested or Not interested button. Confirming it will not activate it."
+                        }.disabled(busy).frame(minHeight:44)
+                    }
+                }
                 GeometryReader { proxy in
                     PricoveryInterestWebSurface(web:web,page:visit.post,retained:retained)
                         .overlay {
@@ -8333,6 +8426,17 @@ private struct PricoveryInterestBrowser: View {
                             }
                         }
                 }
+                HStack {
+                    TextField("Search button text",text:$controlQuery)
+                        .focused($controlQueryFocused).textInputAutocapitalization(.never).autocorrectionDisabled()
+                        .submitLabel(.search).onSubmit { controlQueryFocused = false; scanControls() }
+                        .onChange(of:controlQuery) { _,_ in
+                            generation = UUID(); selected = nil; candidates = []; busy = false
+                        }
+                        .disabled(busy).accessibilityIdentifier("feedback.control.query")
+                    Button("Search") { controlQueryFocused = false; scanControls() }
+                        .disabled(busy).accessibilityIdentifier("feedback.control.search")
+                }.padding(.horizontal).frame(minHeight:44)
                 if choosing {
                     if browsingControls {
                         PricoveryElementSlider(candidates:candidates,position:$elementIndex,label:"Website buttons")
@@ -8366,6 +8470,7 @@ private struct PricoveryInterestBrowser: View {
                     }
                     Spacer()
                     Button("No such button") {
+                    guard !busy, validOwner() else { return }
                     if save(PricoveryInterestVisit.unavailable,nil) {
                         exit("Local feedback kept. This source is marked as having no matching website control.")
                     } else { status = "Could not save this source’s control setting." }
@@ -8539,12 +8644,21 @@ private struct PricoveryFeedView: View {
                 .gesture(TapGesture(count:2).exclusively(before:TapGesture()).onEnded { tap in
                     switch tap {
                     case .first: like(clip,toggle:false)
-                    case .second: if clean { showFullScreen(false) }
+                    case .second: if clean { showFullScreen(false) } else { model.togglePhotoAdvance(clip) }
                     }
                 })
                 .onLongPressGesture(minimumDuration:0.32,maximumDistance:12,perform:{ peek(true,clip:clip) },onPressingChanged:{ down in
+                    if model.selected == clip.id { model.holdPhotoAdvance(down) }
                     if !down { peek(false,clip:clip) }
                 })
+                .accessibilityAction(named:Text("Pause or resume photo advance")) { model.togglePhotoAdvance(clip) }
+                .accessibilityAction(named:Text("Like")) { like(clip,toggle:false) }
+                if model.selected == clip.id && model.pausedID == clip.id && !clean {
+                    Button { model.togglePhotoAdvance(clip) } label: {
+                        playbackGlass(Image(systemName:"play.fill").font(.system(size:25,weight:.semibold))
+                            .foregroundStyle(.white).frame(width:60,height:60))
+                    }.buttonStyle(.plain).accessibilityLabel("Resume photo advance")
+                }
             } else if let player = model.players[clip.id] {
                 PricoveryPlayerSurface(player:player,tap:{ tapPlayer(clip) },
                     hold:{ down in model.hold(clip.id,down:down) },
@@ -8624,6 +8738,8 @@ private struct PricoveryFeedView: View {
                     Divider()
                     Button("Refresh feed",systemImage:"arrow.clockwise") { model.refresh(busy:engineBusy,manual:true); model.refreshPreviews() }.disabled(engineBusy)
                     Button("Sources",systemImage:"slider.horizontal.3") { panel = .order }
+                    Button("Add source",systemImage:"plus.circle") { panel = .add }
+                    Button("Search tags",systemImage:"magnifyingglass",action:onSearch)
                     Button("Queue",systemImage:"list.bullet") { panel = .media }
                     Button("Source diagnostics",systemImage:"waveform.path.ecg") { panel = .diagnostics }
                     if model.withheld > 0 { Button("Show seen posts") { model.includeSeen() } }
@@ -8637,26 +8753,14 @@ private struct PricoveryFeedView: View {
                     }
                     .padding(.horizontal,10).frame(minHeight:44).contentShape(Capsule())
                 }.tint(.primary).accessibilityLabel("Feed profile").accessibilityValue(model.activeProfile.name)
-                    .modifier(PricoveryGlassChrome(shape:Capsule(),interactive:true))
                 Spacer(minLength:8)
-                HStack(spacing:2) {
-                    DiscoverTool(help:"Sources and priority",tip:$tip,perform:{ panel = .order }) {
-                        Image(systemName:"line.3.horizontal.decrease")
-                    }
-                    DiscoverTool(help:"Search tags",tip:$tip,perform:onSearch) {
-                        Image(systemName:"magnifyingglass")
-                    }
-                    DiscoverTool(help:"Add website",tip:$tip,perform:{ panel = .add }) {
-                            Image(systemName:"globe")
-                                .overlay(alignment:.bottomTrailing) {
-                                    Image(systemName:"plus.circle.fill").font(.system(size:14,weight:.bold))
-                                        .symbolRenderingMode(.palette).foregroundStyle(.black,.white)
-                                        .background(.black,in:Circle()).offset(x:5,y:4)
-                                }
-                    }
-                }.font(.system(size:22,weight:.medium)).foregroundStyle(.primary)
-                    .padding(.horizontal,4)
-                    .modifier(PricoveryGlassChrome(shape:Capsule()))
+                if let clip = model.pages.first(where:{ $0.id == model.selected }),
+                   let owner = PricoveryFeedModel.webURL(clip.accountSource ?? clip.sourceURL) {
+                    DiscoverTool(help:"Open original site",tip:$tip,perform:{ model.openOriginal(clip,owner:owner) }) {
+                        Image(systemName:"globe").font(.system(size:22,weight:.medium))
+                            .foregroundStyle(.primary)
+                    }.modifier(PricoveryGlassChrome(shape:Circle(),interactive:true))
+                }
             }.padding(.horizontal, 12).padding(.vertical, 8)
             if let site = model.reviewSites.first, model.pages.isEmpty || showAddress {
                 Button { model.openBrowser(site) } label: {
@@ -8701,6 +8805,24 @@ private struct PricoveryFeedView: View {
                 .contentShape(Rectangle())
         }
     }
+    @ViewBuilder private func feedbackAction(_ clip: PricoveryClip, positive: Bool, liked: Bool) -> some View {
+        let title = positive ? (liked ? "Liked · Undo local like" : "Interested") : "Not interested"
+        let teach = positive ? "Identify Interested control" : "Identify Not interested control"
+        let visit = contextual ? nil : feedbackLesson(clip,intent:positive ? .interested : .notInterested,forceTeaching:true)
+        let button = Button {
+            if positive { like(clip) } else { interest(clip,positive:false) }
+        } label: {
+            Image(systemName:positive ? (liked ? "heart.fill" : "heart") : "hand.thumbsdown")
+                .font(.system(size:26,weight:.semibold)).foregroundStyle(liked ? Color.pink : Color.white)
+                .frame(width:44,height:44).shadow(color:.black.opacity(0.55),radius:4,y:1)
+                .contentShape(Rectangle())
+        }.buttonStyle(.plain).accessibilityLabel(title)
+        if let visit {
+            button.contextMenu {
+                Button(teach,systemImage:"hand.tap") { showFeedbackLesson(visit,clip:clip) }
+            }.accessibilityAction(named:Text(teach)) { showFeedbackLesson(visit,clip:clip) }
+        } else { button }
+    }
     private func syncLibrary() {
         guard !contextual else { return }
         model.library = bookmarks
@@ -8724,14 +8846,14 @@ private struct PricoveryFeedView: View {
         let adding = !positive || !isLiked(clip)
         let lesson = adding ? feedbackLesson(clip,intent:positive ? .interested : .notInterested) : nil
         guard model.feedback(clip,delta:positive ? 3 : -3,toggle:positive && toggle) else { return }
-        if let lesson, lesson.taughtSelector == nil, validInterestOwner(lesson) {
+        if let lesson, (!positive || lesson.taughtSelector == nil || lesson.signature == nil), validInterestOwner(lesson) {
             showFeedbackLesson(lesson,clip:clip,excludeClip:!positive)
             return
         }
         if !positive { model.block(clip,domain:false) }
         else if let lesson, validInterestOwner(lesson) { model.sendWebsiteLike(clip,visit:lesson) }
     }
-    private func feedbackLesson(_ clip: PricoveryClip, intent: PricoveryInterestVisit.Intent) -> PricoveryInterestVisit? {
+    private func feedbackLesson(_ clip: PricoveryClip, intent: PricoveryInterestVisit.Intent, forceTeaching: Bool = false) -> PricoveryInterestVisit? {
         guard let owner = clip.accountSource,
               let source = model.activeProfile.sources.first(where:{ $0.url == owner && $0.isEnabled }) else { return nil }
         let share = model.shareDestination(clip)
@@ -8740,41 +8862,52 @@ private struct PricoveryFeedView: View {
         let live = exact == nil ? PricoveryFeedModel.webURL(owner).map { model.retainedOriginal($0)?.url ?? model.entryURL($0) } : nil
         guard let post = exact ?? live, post.host == PricoveryFeedModel.webURL(owner)?.host else { return nil }
         let selector = source.interestControls?[intent.rawValue]
-        guard selector != PricoveryInterestVisit.unavailable else { return nil }
-        return PricoveryInterestVisit(profile:model.profileID,post:post,source:owner,intent:intent,taughtSelector:selector,
+        guard forceTeaching || selector != PricoveryInterestVisit.unavailable else { return nil }
+        return PricoveryInterestVisit(profile:model.profileID,post:post,source:owner,intent:intent,
+            taughtSelector:forceTeaching && selector == PricoveryInterestVisit.unavailable ? nil : selector,
             signature:source.interestControlSignatures?[intent.rawValue],mediaResource:live == nil ? nil : clip.url)
     }
+    @State private var feedbackVisitRequest: UUID?
     private func showFeedbackLesson(_ visit: PricoveryInterestVisit, clip: PricoveryClip, excludeClip: Bool = false) {
-        guard validInterestOwner(visit), model.selected == clip.id else { return }
-        if visit.mediaResource == nil {
-            if let owner = PricoveryFeedModel.webURL(visit.source),
-               let live = model.retainedOriginal(owner), live.url == visit.post {
-                model.interestWebsiteWeb = live
-            }
+        guard validInterestOwner(visit), model.selected == clip.id, feedbackVisitRequest == nil,
+              interestVisit == nil else { return }
+        let selection = model.tapeSelection(clip)
+        func present(_ item: PricoveryInterestVisit, web: WKWebView? = nil) {
+            guard validInterestOwner(item), model.ownsTapeSelection(selection) else { return }
+            model.interestWebsiteWeb = web
             model.setEnabled(false)
-            interestVisit = visit
+            interestVisit = item
             if excludeClip { model.block(clip,domain:false) }
+        }
+        if visit.mediaResource == nil {
+            let web = PricoveryFeedModel.webURL(visit.source).flatMap { model.retainedOriginal($0) }
+            present(visit,web:web?.url == visit.post ? web : nil)
         } else if let owner = PricoveryFeedModel.webURL(visit.source) {
-            let selection = model.tapeSelection(clip)
+            let request = UUID()
+            feedbackVisitRequest = request
+            model.message = "Opening the original website…"
+            model.holdPhotoAdvance(true)
+            model.players[clip.id]?.pause()
             Task { @MainActor in
-                guard model.ownsTapeSelection(selection), validInterestOwner(visit) else { return }
                 defer {
-                    if excludeClip && model.ownsTapeSelection(selection) && validInterestOwner(visit) {
-                        model.block(clip,domain:false)
-                    }
+                    if feedbackVisitRequest == request { feedbackVisitRequest = nil }
+                    if interestVisit == nil { model.holdPhotoAdvance(false) }
                 }
-                _ = await model.alignSelectedShadow(clip,owner:owner)
                 guard model.ownsTapeSelection(selection), validInterestOwner(visit) else { return }
-                guard let web = await model.verifiedOriginal(clip,owner:owner,focus:true), let page = web.url,
-                      model.ownsTapeSelection(selection), validInterestOwner(visit) else {
-                    if model.ownsTapeSelection(selection) { model.message = "The original tape is no longer in the live page." }
-                    return
+                // A direct tape may not keep a shadow alive. Open the source
+                // immediately if no matching live page can be verified.
+                let web = await model.verifiedOriginal(clip,owner:owner,focus:true)
+                guard feedbackVisitRequest == request, model.ownsTapeSelection(selection), validInterestOwner(visit) else { return }
+                if let web, let page = web.url {
+                    var anchored = visit
+                    anchored.post = page
+                    present(anchored,web:web)
+                } else {
+                    var fallback = visit
+                    fallback.post = model.entryURL(owner)
+                    fallback.sourceFallback = true
+                    present(fallback)
                 }
-                var anchored = visit
-                anchored.post = page
-                model.interestWebsiteWeb = web
-                model.setEnabled(false)
-                interestVisit = anchored
             }
         }
     }
@@ -8964,34 +9097,14 @@ private struct PricoveryFeedView: View {
             Divider()
             Button("Suggest less",systemImage:"hand.thumbsdown") { interest(clip,positive:false) }
             Button("Topic preferences",systemImage:"tag") { panel = .less }
-            let interested = feedbackLesson(clip,intent:.interested)
-            let notInterested = feedbackLesson(clip,intent:.notInterested)
-            if interested != nil || notInterested != nil {
-                Menu("Website feedback",systemImage:"hand.tap") {
-                    if let interested {
-                        Button(interested.taughtSelector == nil ? "Identify Interested control" : "Open Interested control") {
-                            showFeedbackLesson(interested,clip:clip)
-                        }
-                    }
-                    if let notInterested {
-                        Button(notInterested.taughtSelector == nil ? "Identify Not interested control" : "Open Not interested control") {
-                            showFeedbackLesson(notInterested,clip:clip)
-                        }
-                    }
-                }
-            }
-            if let destination = model.shareDestination(clip) {
-                ShareLink(item:destination.0) {
-                    Label(destination.1 ? "Share" : "Share source",systemImage:"square.and.arrow.up")
-                }
-            }
             if let url = PricoveryFeedModel.webURL(clip.accountSource ?? clip.sourceURL) {
-                Toggle("Hide images for this source",isOn:Binding(
-                    get:{ model.imagesHidden(for:url) },set:{ model.setImagesHidden($0,for:url) }))
-                Button("Source controls",systemImage:"slider.horizontal.3") { sourceWorkspace = url }
-                Button("Open Original",systemImage:"safari") {
-                    model.openOriginal(clip,owner:url)
+                if clip.isImage {
+                    Toggle(isOn:Binding(
+                        get:{ model.imagesHidden(for:url) },set:{ model.setImagesHidden($0,for:url) })) {
+                        Label("Hide images for this source",systemImage:"eye.slash")
+                    }
                 }
+                Button("Source controls",systemImage:"slider.horizontal.3") { sourceWorkspace = url }
             }
         } label: {
             Image(systemName:"ellipsis").font(.system(size:25,weight:.semibold)).frame(width:44,height:44)
@@ -9063,11 +9176,8 @@ private struct PricoveryFeedView: View {
                 .shadow(color: .black.opacity(0.5), radius: 3, y: 1)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 VStack(spacing: 7) {
-                    action(liked ? "heart.fill" : "heart",liked ? "Liked · Undo local like" : "Interested",
-                           accent:liked ? .pink : .white) {
-                        like(clip)
-                    }
-                    if !contextual { action("hand.thumbsdown","Not interested") { interest(clip,positive:false) } }
+                    feedbackAction(clip,positive:true,liked:liked)
+                    if !contextual { feedbackAction(clip,positive:false,liked:false) }
                     bookmarkAction(clip)
                     if let destination = model.shareDestination(clip) {
                         ShareLink(item:destination.0) {
@@ -9200,7 +9310,7 @@ private struct PricoveryFeedView: View {
             await inspectAudio(selectedAudioItem)
         }
         .onChange(of: model.loading) { _, busy in if busy { showAddress = false } }
-        .onChange(of: model.profileID) { _,_ in address = ""; interestVisit = nil; syncLibrary() }
+        .onChange(of: model.profileID) { _,_ in address = ""; feedbackVisitRequest = nil; interestVisit = nil; syncLibrary() }
         .onChange(of: model.chosen) { _,_ in syncLibrary() }
         .onChange(of: showProfiles) { _,open in if !open { syncLibrary() } }
         .onChange(of: landscape) { _, value in Diagnostics.note("landscape", value ? 1 : 0) }
@@ -9314,12 +9424,24 @@ private struct PricoveryFeedView: View {
             }
         }) {
             if let url = model.browserURL {
+                if let original = model.originalWebsite {
+                    PricoveryBrowserView(url:url,profileID:model.profileID,autoTeach:false,
+                        startingPost:original,retainedWeb:model.originalWebsiteWeb,onRetry:{
+                            let owner = model.browserOwner ?? url
+                            if let source = model.activeProfile.sources.first(where:{ $0.url == owner.absoluteString }),
+                               model.setSession(true,source:source) { model.message = "Session allowed. Retry discovery from the website." }
+                        },sessionAllowed:{ model.browserSessionAllowed($0) },onCollect:{ batch in
+                            browserBatch = batch
+                            showBrowser = false
+                        }).environmentObject(model)
+                } else {
                 PricoveryNativeTeaching(entry:url,owner:model.browserOwner ?? url,pairSeed:model.pairingSeed,
-                    correction:model.correction,originalWebsite:model.originalWebsite) { batch in
+                    correction:model.correction,originalWebsite:nil) { batch in
                     browserBatch = batch
                     showBrowser = false
                 }
                 .environmentObject(model)
+                }
             }
         }
     }
@@ -9654,17 +9776,19 @@ private enum SitePrivacy {
 if(location.origin!==origin)return '[]';
 const unsafe='input,textarea,select,form,[contenteditable="true"],[data-age-gate],[id*="captcha" i],[aria-hidden="true"],[hidden],dialog';
 const kind=typeof scanMode==='string'?scanMode:'text';
+const q=typeof searchText==='string'?searchText.trim().replace(/\s+/g,' ').toLocaleLowerCase().slice(0,240):'';
 const nodes=document.querySelectorAll(kind==='controls'?'button,[role="button"]':kind==='elements'?
   'video,img,a,button,[role="button"],article,figure,section,aside,div,p,span,h1,h2,h3,[data-ad]':
   'h1,h2,h3,h4,p,figcaption,a,li,span,div,[data-title],[data-description],[data-caption],[itemprop]');
 const rows=[], seen=new Set();
-for(const node of Array.from(nodes).slice(0,1600)){
+for(const node of Array.from(nodes).slice(0,q?8000:1600)){
   if(node.closest(unsafe)||node.matches('script,style,iframe,object'))continue;
   const semantic=node.matches('h1,h2,h3,h4,p,figcaption,a,li,[data-title],[data-caption],[data-description],[itemprop]');
   if(kind==='text'&&!semantic&&node.children.length>0&&![...node.childNodes].some(n=>n.nodeType===3&&n.textContent.trim()))continue;
   const text=(node.textContent||'').trim().replace(/\s+/g,' ').slice(0,240);
-  if(kind==='text'&&!text)continue;
+  if(kind==='text'&&(!text||(q&&!text.toLocaleLowerCase().includes(q))))continue;
   const label=kind==='text'?text:(node.getAttribute('aria-label')||node.getAttribute('title')||text||node.localName).slice(0,150);
+  if(q&&kind!=='text'&&!label.toLocaleLowerCase().includes(q)&&!text.toLocaleLowerCase().includes(q))continue;
   const box=node.getBoundingClientRect(), style=getComputedStyle(node);
   if(!box.width||!box.height||style.display==='none'||style.visibility!=='visible'||style.opacity==='0')continue;
   let element=node, parts=[];
@@ -9682,7 +9806,7 @@ for(const node of Array.from(nodes).slice(0,1600)){
   if(seen.has(selector))continue;
   seen.add(selector);
   const position=box.bottom>=0&&box.top<=innerHeight?0:1;
-  rows.push({selector,text:label,tag:node.localName,priority:position*2+(semantic?0:1)});
+  rows.push({selector,text:label,tag:node.localName,priority:(q&&text.toLocaleLowerCase()===q?0:4)+position*2+(semantic?0:1)});
   if(rows.length>=150)break;
 }
 rows.sort((a,b)=>a.priority-b.priority);
@@ -9705,13 +9829,16 @@ globalThis.__pricoveryTargetValue=node.currentSrc||node.src||node.href||'';
 return JSON.stringify({selector,tag:node.localName,x:r.left/innerWidth,y:r.top/innerHeight,width:r.width/innerWidth,height:r.height/innerHeight});
 """#
     static let labelSelection = #"""
-if(location.origin!==origin)return '';
+if(location.origin!==origin || (typeof expectedPage==='string' && location.href!==expectedPage))return '';
 const hit=globalThis.__pricoveryTarget;
 const selected=document.querySelector(selector);
 if(!selected?.isConnected||!selector.startsWith('body>'))return '';
 const fromText=typeof expectedText==='string'&&expectedText.length>0;
 if(fromText){
   if((selected.textContent||'').trim().replace(/\s+/g,' ').slice(0,240)!==expectedText)return '';
+  const box=selected.getBoundingClientRect();
+  if(!box.width||!box.height||selected.closest('[aria-hidden="true"],[hidden],dialog'))return '';
+  if(typeof getComputedStyle==='function'){const style=getComputedStyle(selected);if(style.display==='none'||style.visibility!=='visible'||style.opacity==='0')return '';}
 }else{
   if(!hit?.isConnected||!selected.contains(hit))return '';
   if(globalThis.__pricoveryTargetValue!=null && globalThis.__pricoveryTargetValue!==(hit.currentSrc||hit.src||hit.href||''))return '';
@@ -13435,6 +13562,33 @@ private final class PricoverySourceTrial: ObservableObject {
     }
 }
 
+private struct FeedDirectionChoices: View {
+    @Binding var choices: [FeedDirection]
+    var body: some View {
+        VStack(alignment:.leading,spacing:4) {
+            Text("Find more").font(.caption).foregroundStyle(.secondary)
+            ForEach(FeedDirection.allCases,id:\.self) { value in
+                Button {
+                    if value == .auto { choices = [.auto] }
+                    else {
+                        var next = choices.filter { $0 != .auto }
+                        if next.contains(value) { next.removeAll { $0 == value } }
+                        else { next.append(value) }
+                        choices = next.isEmpty ? [.auto] : next
+                    }
+                } label: {
+                    HStack {
+                        Text(value.title)
+                        Spacer()
+                        if choices.contains(value) { Image(systemName:"checkmark").accessibilityHidden(true) }
+                    }.frame(minHeight:44).contentShape(Rectangle())
+                }.buttonStyle(.plain)
+                 .accessibilityAddTraits(choices.contains(value) ? .isSelected : [])
+            }
+        }
+    }
+}
+
 // Native review owns the teaching UI. Its scanner runs behind the app and
 // never presents the source page or asks the user to clear a site prompt.
 @MainActor
@@ -13463,6 +13617,13 @@ private struct PricoveryNativeTeaching: View {
     @State private var profile: UUID?
     @State private var status = "Scan this source to find examples."
     @State private var direction: FeedDirection = .auto
+    @State private var additionalDirections: [FeedDirection] = []
+    private var movements: Binding<[FeedDirection]> {
+        Binding(get:{ [direction] + additionalDirections },set:{ values in
+            direction = values.first ?? .auto
+            additionalDirections = Array(values.dropFirst())
+        })
+    }
     @State private var sampleLimit = 30
 
     private var signedIn: Bool {
@@ -13492,11 +13653,9 @@ private struct PricoveryNativeTeaching: View {
         verified = nil
         let browser = scanner ?? PortraitScanner()
         var scanRules = SitePrivacy.rules(entry,profile)
-        if direction != .auto {
-            var plan = scanRules.continuation ?? FeedContinuation.pattern(entry)
-            plan.direction = direction
-            scanRules.continuation = plan
-        }
+        var scanPlan = scanRules.continuation ?? FeedContinuation.pattern(entry)
+        scanPlan.setMovements([direction] + additionalDirections)
+        scanRules.continuation = scanPlan
         browser.draftRules = scanRules
         let continuing = browser.canAdvance
         scanner = browser
@@ -13545,6 +13704,7 @@ private struct PricoveryNativeTeaching: View {
         report.samples = examples
         report.skipped = ignored
         report.direction = direction
+        report.additionalDirections = additionalDirections
         report.preferred = preferred.flatMap { URL(string:$0.url) }
         review = report
     }
@@ -13574,6 +13734,7 @@ private struct PricoveryNativeTeaching: View {
         var plan = rules.continuation ?? FeedContinuation.pattern(entry)
         if batch.testedRules != nil { plan.inheritPrivateMediaEvidence(existing.continuation) }
         plan.direction = batch.direction
+        if let more = batch.additionalDirections { plan.setMovements([batch.direction] + more) }
         plan.recordManualPairs(batch.confirmedPairs,entry:entry)
         if let pair = batch.confirmedPairs.first(where:{ $0.group != nil }),
            let post = pair.post, let group = pair.group {
@@ -13627,7 +13788,7 @@ private struct PricoveryNativeTeaching: View {
         proofScanner.seed(model.pages)
         var rules = SitePrivacy.rules(entry,profile)
         var plan = rules.continuation ?? FeedContinuation.pattern(entry)
-        if direction != .auto { plan.direction = direction }
+        plan.setMovements([direction] + additionalDirections)
         rules.continuation = plan
         proofScanner.draftRules = rules
         let token = UUID()
@@ -13667,7 +13828,7 @@ private struct PricoveryNativeTeaching: View {
                     if evidence.ready {
                         let batch = ReviewedFeed(rows:Array(played.dropLast()),focus:clip,ignored:[],
                             actual:asset.url,player:player.detach(),image:nil,replace:false,
-                            direction:plan.direction,testedRules:rules)
+                            direction:plan.direction,additionalDirections:plan.additionalDirections,testedRules:rules)
                         verified = BrowserFeed(page:entry,profile:profile,useSession:session,live:nil,
                                                reviewed:batch,verifiedCursor:proofScanner)
                         keep = true
@@ -13723,9 +13884,7 @@ private struct PricoveryNativeTeaching: View {
                     }.frame(minHeight:44)
                 }
                 Section("Scan settings") {
-                    Picker("Movement",selection:$direction) {
-                        ForEach(FeedDirection.allCases,id:\.self) { Text($0.title).tag($0) }
-                    }
+                    FeedDirectionChoices(choices:movements)
                     Picker("Example limit",selection:$sampleLimit) {
                         ForEach([10,30,60,120,300,600],id:\.self) { Text(String($0)).tag($0) }
                     }
@@ -13753,6 +13912,9 @@ private struct PricoveryNativeTeaching: View {
         .onAppear {
             guard profile == nil else { return }
             profile = model.profileID
+            let existing = model.sourceMovements(owner)
+            direction = existing.first ?? .auto
+            additionalDirections = Array(existing.dropFirst())
             if let pairSeed, let clip = model.pages.first(where:{ $0.id == model.selected && $0.accountSource == owner.absoluteString }),
                let current = model.pairFromFeed(clip), current.seed?.id == pairSeed.id {
                 currentCorrection = current
@@ -13763,6 +13925,7 @@ private struct PricoveryNativeTeaching: View {
         .onChange(of:model.profileID) { _,_ in stop(); dismiss() }
         .onChange(of:phase) { _,value in if value != .active { stop("Scan paused. Your examples are still here.") } }
         .onChange(of:direction) { _,_ in if verified != nil { stop("Movement changed. Check automatic loading again.") } }
+        .onChange(of:additionalDirections) { _,_ in if verified != nil { stop("Movement changed. Check automatic loading again.") } }
         .fullScreenCover(isPresented:$showWebsiteTools,onDismiss:{
             if let result = websiteResult {
                 websiteResult = nil
@@ -13781,7 +13944,12 @@ private struct PricoveryNativeTeaching: View {
                             return .init(clip:clip,page:observation.page,method:observation.method,playing:observation.playing)
                         }
                         ignored = report.skipped
-                        direction = report.direction
+                        if let more = report.additionalDirections {
+                            direction = report.direction
+                            additionalDirections = more
+                        } else if additionalDirections.isEmpty && direction == .auto {
+                            direction = report.direction
+                        }
                         if !examples.isEmpty { status = "\(usable.count) examples ready to review." }
                     },onRetry:{
                         guard let source = model.activeProfile.sources.first(where:{ $0.url == owner.absoluteString }),
@@ -13813,7 +13981,9 @@ private struct PricoveryNativeTeaching: View {
                         review = nil
                     },finish:{ _,batch,session,play,purpose in
                         save(batch,session:session,play:play,purpose:purpose)
-                    },demonstrate:{ _, skipped, _, _, _, _ in
+                    },demonstrate:{ _, skipped, _, _, _, _, moves in
+                        direction = moves.first ?? .auto
+                        additionalDirections = Array(moves.dropFirst())
                         ignored = skipped
                         review = nil
                         startScan()
@@ -13835,12 +14005,19 @@ private struct PricoveryFeedReview: View {
     let nativeOnly: Bool
     let siteTools: ((Set<String>) -> Void)?
     let finish: (FeedObservation,ReviewedFeed,Bool,Bool,ReviewedFeedPurpose) -> String?
-    let demonstrate: (URL?,Set<String>,Bool,Bool,Bool,PricoveryClip?) -> Void
+    let demonstrate: (URL?,Set<String>,Bool,Bool,Bool,PricoveryClip?,[FeedDirection]) -> Void
     @State private var index: Int
     @State private var useSession: Bool
     @State private var tryPlay: Bool
     @State private var replace: Bool
     @State private var direction: FeedDirection
+    @State private var additionalDirections: [FeedDirection]
+    private var movements: Binding<[FeedDirection]> {
+        Binding(get:{ [direction] + additionalDirections },set:{ values in
+            direction = values.first ?? .auto
+            additionalDirections = Array(values.dropFirst())
+        })
+    }
     @State private var ignored = Set<String>()
     @State private var failed = Set<String>()
     @State private var picture: PricoveryImagePayload?
@@ -13860,7 +14037,7 @@ private struct PricoveryFeedReview: View {
     init(report:FeedSurvey,profile:UUID,useSession:Bool,replace:Bool,pairSeed:PricoveryClip? = nil,nativeOnly:Bool = false,
          siteTools: ((Set<String>) -> Void)? = nil,
          finish:@escaping (FeedObservation,ReviewedFeed,Bool,Bool,ReviewedFeedPurpose)->String?,
-         demonstrate:@escaping (URL?,Set<String>,Bool,Bool,Bool,PricoveryClip?)->Void) {
+         demonstrate:@escaping (URL?,Set<String>,Bool,Bool,Bool,PricoveryClip?,[FeedDirection])->Void) {
         self.report = report
         self.profile = profile
         self.nativeOnly = nativeOnly
@@ -13873,7 +14050,8 @@ private struct PricoveryFeedReview: View {
         _replace = State(initialValue:replace)
         _pairPoster = State(initialValue:pairSeed)
         let existing = SitePrivacy.rules(report.entry,profile).continuation
-        _direction = State(initialValue:report.direction == .auto ? (existing?.direction ?? .auto) : report.direction)
+        _direction = State(initialValue:report.additionalDirections != nil ? report.direction : report.direction == .auto ? (existing?.direction ?? .auto) : report.direction)
+        _additionalDirections = State(initialValue:report.additionalDirections ?? existing?.additionalDirections ?? [])
         _tryPlay = State(initialValue:report.play ?? SitePrivacy.shouldTryPlay(report.entry,profile))
     }
     private var row: FeedObservation { report.samples[index] }
@@ -14006,7 +14184,7 @@ private struct PricoveryFeedReview: View {
             resolved = pair.actual
         }
         let feed = ReviewedFeed(rows:purpose == .add ? [] : accepted.map(\.clip),focus:focus,ignored:purpose == .add ? [] : rejected,actual:resolved,
-                                player:purpose == .teach || actual == nil ? nil : motion.detach(),image:picture,replace:purpose == .add || nativeOnly ? false : replace,direction:direction,
+                                player:purpose == .teach || actual == nil ? nil : motion.detach(),image:picture,replace:purpose == .add || nativeOnly ? false : replace,direction:direction,additionalDirections:additionalDirections,
                                 confirmedThumbnailGroup:confirmed,confirmedPairs:pairs)
         let focusRow = report.samples.first(where:{ $0.clip.id == focus.id }) ?? row
         if let error = finish(focusRow,feed,useSession,tryPlay,purpose) {
@@ -14060,8 +14238,9 @@ private struct PricoveryFeedReview: View {
                     Button(usePost ? "Original" : "Try full post") { reset(); usePost.toggle() }
                 }
             }.buttonStyle(.bordered)
+            FeedDirectionChoices(choices:movements)
             if nativeOnly {
-                Button("Find more examples") { demonstrate(nil,ignored,useSession,tryPlay,false,pairPoster) }
+                Button("Find more examples") { demonstrate(nil,ignored,useSession,tryPlay,false,pairPoster,movements.wrappedValue) }
                     .frame(minHeight:44)
                 if !isYouTubePreview, let siteTools {
                     Button("Teach or troubleshoot on site") { siteTools(ignored) }.frame(minHeight:44)
@@ -14069,15 +14248,12 @@ private struct PricoveryFeedReview: View {
             } else {
             if !isYouTubePreview {
                 HStack {
-                    if let post { Button("Open post") { demonstrate(post,ignored,useSession,tryPlay,replace,pairPoster) } }
+                    if let post { Button("Open post") { demonstrate(post,ignored,useSession,tryPlay,replace,pairPoster,movements.wrappedValue) } }
                     Spacer()
-                    Button("Show me on the site") { demonstrate(nil,ignored,useSession,tryPlay,replace,pairPoster) }
+                    Button("Show me on the site") { demonstrate(nil,ignored,useSession,tryPlay,replace,pairPoster,movements.wrappedValue) }
                 }
             }
             Divider()
-            Picker("Find more",selection:$direction) {
-                ForEach(FeedDirection.allCases,id:\.self) { Text($0.title).tag($0) }
-            }
             Toggle("Replace this source if the preview doesn’t match",isOn:$replace)
             Toggle("Use this profile’s website session",isOn:$useSession)
                 .onChange(of:useSession) { _,_ in if !chosen.isImage && chosen.kind != "directVideo" { reset() } }
@@ -14116,7 +14292,7 @@ private struct PricoveryFeedReview: View {
             if let pairs = stagedPairs { stagedPairs = nil; save(.teach,pairs:pairs) }
         }) { snapshot in
             SnapshotPairPicker(snapshot:snapshot,findMore:{
-                demonstrate(nil,ignored,useSession,tryPlay,replace,pairPoster)
+                demonstrate(nil,ignored,useSession,tryPlay,replace,pairPoster,movements.wrappedValue)
             }) { pairs in stagedPairs = pairs; return true }
         }
         .onChange(of:phase) { _,_ in reset() }
@@ -14682,10 +14858,11 @@ private struct PricoveryBrowserView: View {
     private func saveLabel(_ field: SitePrivacy.Role, path: String, page: URL, host: String, token: UUID, text: String? = nil) async {
         let target = field == .ad || field.isText ? (feedEntry(from:page) ?? page) : page
         var fields = SitePrivacy.fields(target,profileID)
-        let args: [String:Any] = ["origin":"https://" + host,"selector":path,"role":field.rawValue,"fields":fields,"expectedText":text ?? ""]
+        let args: [String:Any] = ["origin":"https://" + host,"expectedPage":page.absoluteString,"selector":path,"role":field.rawValue,"fields":fields,"expectedText":text ?? ""]
         let result = await SitePrivacy.run(web,SitePrivacy.labelSelection,arguments:args,as:String.self)
         guard token == pickToken, page == web.url, picking == true, labelling == field,
-              text != nil || path == selectedBox?.selector else { return }
+              text == nil ? path == selectedBox?.selector :
+                 (path == inspectedCandidate?.selector && text == inspectedCandidate?.text) else { return }
         guard let key = result, !key.isEmpty else {
             example = text == nil ? "Choose a matching element. Try another layer or move the slider to its parent." :
                 "That text changed. Scan the page text and choose it again."
@@ -14873,6 +15050,9 @@ private struct PricoveryBrowserView: View {
     @State private var inspectionPosition = 0.0
     @State private var scanningText = false
     @State private var showingTextCandidates = false
+    @State private var textSearchQuery = ""
+    @State private var textSearchRevision = UUID()
+    @FocusState private var textSearchFocused: Bool
 
     private var inspectedCandidate: PricoveryElementCandidate? {
         let index = Int(inspectionPosition.rounded())
@@ -14883,6 +15063,8 @@ private struct PricoveryBrowserView: View {
         guard !savingPick, let page = web.url, page == displayedURL,
               let host = page.host, !web.isLoading else { return }
         let stamp = pickToken
+        let search = UUID(), query = textSearchQuery
+        textSearchRevision = search
         showingTextCandidates = true
         scanningText = true
         textCandidates = []
@@ -14890,8 +15072,8 @@ private struct PricoveryBrowserView: View {
         choices = []
         Task { @MainActor in
             let raw = await SitePrivacy.run(web,SitePrivacy.textLabelCandidates,
-                arguments:["origin":"https://" + host,"scanMode":field?.isText == true ? "text" : "elements"],as:String.self)
-            guard stamp == pickToken, page == web.url, labelling == field, showingTextCandidates else { return }
+                arguments:["origin":"https://" + host,"scanMode":field?.isText == true ? "text" : "elements","searchText":field?.isText == true ? query : ""],as:String.self)
+            guard stamp == pickToken, search == textSearchRevision, page == web.url, labelling == field, showingTextCandidates else { return }
             textCandidates = raw.flatMap { try? JSONDecoder().decode([PricoveryElementCandidate].self,from:Data($0.utf8)) } ?? []
             scanningText = false
         }
@@ -14917,6 +15099,22 @@ private struct PricoveryBrowserView: View {
 
     private var elementBrowser: some View {
         VStack(spacing:4) {
+            if labelling?.isText == true {
+                HStack {
+                    TextField("Type visible text",text:$textSearchQuery)
+                        .focused($textSearchFocused).textInputAutocapitalization(.never).autocorrectionDisabled()
+                        .submitLabel(.search).onSubmit { textSearchFocused = false; scanLabelText(labelling) }
+                        .onChange(of:textSearchQuery) { _,_ in
+                            textSearchRevision = UUID()
+                            textCandidates = []
+                            choices = []
+                            scanningText = false
+                        }
+                        .disabled(savingPick).accessibilityIdentifier("teaching.text.query")
+                    Button("Search") { textSearchFocused = false; scanLabelText(labelling) }
+                        .disabled(savingPick).accessibilityIdentifier("teaching.text.search")
+                }.frame(minHeight:44)
+            }
             HStack {
                 Button(showingTextCandidates ? "Scan again" : "Browse elements",systemImage:"text.magnifyingglass") {
                     scanLabelText(labelling)
@@ -14936,7 +15134,7 @@ private struct PricoveryBrowserView: View {
                 }
             }
         }
-        .task(id:inspectedCandidate?.id) {
+        .task(id:(inspectedCandidate?.id ?? "") + "|" + textSearchRevision.uuidString) {
             guard let item = inspectedCandidate else { return }
             await outlineCandidate(item)
         }
@@ -14973,6 +15171,11 @@ private struct PricoveryBrowserView: View {
                         .accessibilityLabel("Element level").disabled(choices.count < 2 || savingPick)
                     Text("Parent")
                 }.font(.caption)
+            }
+            if picking == true && (labelling == .thumbnail || (labelling == nil && teachingMode == "linked")) {
+                Button("Match thumbnail and video by text",systemImage:"text.magnifyingglass") {
+                    beginPick(true,field:.binding)
+                }.font(.subheadline).disabled(savingPick)
             }
             elementBrowser
             HStack {
@@ -15013,8 +15216,12 @@ private struct PricoveryBrowserView: View {
                     }
                 }.onChange(of:geo.size) { _,_ in
                     visualBusy = false
-                    clearPick()
-                    notice = "Tap the target again."
+                    // The keyboard resizes this viewport while the user types a query.
+                    // Text confirmation uses the exact DOM identity, not stale geometry.
+                    if labelling?.isText != true || !showingTextCandidates {
+                        clearPick()
+                        notice = "Tap the target again."
+                    }
                 }
             }
         }
@@ -15047,6 +15254,9 @@ private struct PricoveryBrowserView: View {
         textCandidates = []
         scanningText = false
         showingTextCandidates = false
+        textSearchQuery = ""
+        textSearchRevision = UUID()
+        textSearchFocused = false
         pickLevel = 0
         pickToken = UUID()
         pickedPath = ""
@@ -15141,8 +15351,21 @@ private struct PricoveryBrowserView: View {
         example = count.map { $0 > 0 ? "\($0) media matches · " + box.tag : "No direct match. Try Find stream or press Play on the page." } ?? "Could not read the selection."
     }
     private func confirmPick() {
-        guard !savingPick, let media = picking, let box = selectedBox, let current = web.url,
+        guard !savingPick, let media = picking, let current = web.url,
               let host = current.host?.lowercased(), SitePrivacy.key(current,profileID) != nil else { return }
+        // Explicit typed choice must match the same visible text/selector on this
+        // exact page; a covering layer cannot invalidate its DOM identity.
+        if media, let field = labelling, field.isText, let candidate = inspectedCandidate, !scanningText {
+            guard current == displayedURL else { clearPick(); return }
+            let token = pickToken
+            savingPick = true
+            Task {
+                defer { if token == pickToken { savingPick = false } }
+                await saveLabel(field,path:candidate.selector,page:current,host:host,token:token,text:candidate.text)
+            }
+            return
+        }
+        guard let box = selectedBox else { return }
         guard current == displayedURL else {
             clearPick()
             notice = "The page changed. Tap the target again."
@@ -15388,7 +15611,7 @@ private struct PricoveryBrowserView: View {
                         Spacer()
                         Button { confirmPick() } label: { Image(systemName:"checkmark").fontWeight(.bold) }
                             .accessibilityLabel(mode ? (labelling == nil ? "Preview media location" : "Save label") : "Confirm block")
-                            .disabled(selectedBox == nil || savingPick)
+                            .disabled((selectedBox == nil && !(labelling?.isText == true && inspectedCandidate != nil && !scanningText)) || savingPick)
                     } else {
                     Button { web.goBack() } label: { Image(systemName: "chevron.left") }.accessibilityLabel("Back")
                     Spacer()
@@ -15471,9 +15694,11 @@ private struct PricoveryBrowserView: View {
                 PricoveryFeedReview(report:report,profile:profileID,useSession:teachWithSession,replace:replaceUnmatched,pairSeed:reviewPairSeed,
                     finish:{ row,batch,session,play,purpose in
                         approve(report,row:row,batch:batch,session:session,play:play,purpose:purpose)
-                    },demonstrate:{ post,ignored,session,play,replace,poster in
+                    },demonstrate:{ post,ignored,session,play,replace,poster,moves in
                         reviewPairSeed = poster
                         var continuation = report
+                        continuation.direction = moves.first ?? .auto
+                        continuation.additionalDirections = Array(moves.dropFirst())
                         continuation.skipped = ignored
                         continuation.play = play
                         survey = continuation
@@ -15575,6 +15800,7 @@ private struct PricoveryBrowserView: View {
             rules.media = tested.media
             rules.previewMode = tested.previewMode
         }
+        if let more = batch.additionalDirections { plan.setMovements([batch.direction] + more) }
         plan.recordManualPairs(batch.confirmedPairs,entry:clean)
         if distinct {
             if !manualOnly { listing.media = nil }
@@ -15654,6 +15880,7 @@ private struct PricoveryBrowserView: View {
         var rules = report.draft ?? SitePrivacy.rules(entry,profileID)
         var plan = rules.continuation ?? FeedContinuation.pattern(entry)
         plan.direction = report.direction
+        if let more = report.additionalDirections { plan.setMovements([report.direction] + more) }
         if let sample = report.samples.last(where:{ $0.playing && report.repeated($0.method) }),
            let method = sample.method, method.hasPrefix("resource:") {
             rules.media = method
@@ -15715,7 +15942,7 @@ private struct PricoveryBrowserView: View {
                     continuationStatus = "\(verified.count) new videos played · \(proof.rounds) automatic loads"
                     guard proof.ready else { continue }
                     continuationBatch = ReviewedFeed(rows:verified.dropLast().map(\.clip),focus:clip,ignored:[],
-                        actual:actual,player:player.detach(),image:nil,replace:false,direction:plan.direction,
+                        actual:actual,player:player.detach(),image:nil,replace:false,direction:plan.direction,additionalDirections:plan.additionalDirections,
                         testedRules:rules,testedAssets:Set(verified.map(\.asset)))
                     continuationCursor = browser
                     retained = true
@@ -15800,6 +16027,7 @@ private struct PricoveryBrowserView: View {
             var report = FeedSurvey(entry:entry,page:page,mode:mode,draft:draft,preferred:preferred,play:play)
             if let seed, seed.entry == entry {
                 report.direction = seed.direction
+                report.additionalDirections = seed.additionalDirections
                 report.samples = seed.samples
                 report.identities = seed.identities
                 report.positions = seed.positions
@@ -16264,17 +16492,15 @@ private struct PricoverySiteEditor: View {
                 Text("Follow post link").tag("linked")
                 Text("Inline video").tag("inline")
             }
-            Picker("Find more",selection:Binding(
-                get:{ item.continuation?.direction ?? .auto },set:{ value in
+            FeedDirectionChoices(choices:Binding(
+                get:{ item.continuation?.movements ?? [.auto] },set:{ values in
                     edit(item) {
                         var next = $0.continuation ?? FeedContinuation()
-                        next.direction = value
+                        next.setMovements(values)
                         $0.continuation = next
                     }
                 }
-            )) {
-                ForEach(FeedDirection.allCases,id:\.self) { Text($0.title).tag($0) }
-            }
+            ))
             Toggle("Try muted Play in this profile",isOn:Binding(
                 get:{ item.tryPlay },set:{ value in edit(item) { $0.tryPlay = value } }
             ))
@@ -16449,13 +16675,13 @@ struct PricoveryPreferences: View {
             }
             Section {
                 Toggle("Autoplay videos in Tapes",isOn:$autoplay)
-                Toggle("Go to the next post at video end",isOn:$advance).disabled(!autoplay)
+                Toggle("Go to the next post (photos: 4 seconds)",isOn:$advance).disabled(!autoplay)
                 Picker("Streaming quality",selection:$quality) {
                     Text("Auto").tag("auto")
                     Text("Data saver").tag("saver")
                     Text("Higher quality").tag("higher")
                 }
-                Text("Applies to newly loaded videos when the site offers alternatives. Auto favours lower data use in Low Power Mode. Videos loop unless you enable the next post.")
+                Text("Applies to newly loaded videos when the site offers alternatives. Auto favours lower data use in Low Power Mode. Videos loop unless you enable the next post. Photos advance after four seconds when enabled; tap to pause or resume.")
                     .font(.footnote).foregroundStyle(.secondary)
                 Toggle("Mute videos",isOn:$muted)
                 Toggle("Preload scrub previews",isOn:$thumbnails)
@@ -16538,14 +16764,6 @@ private struct PricoverySourceWorkspace: View {
                             .onAppear { movements = model.sourceMovements(source) }
                     } label: {
                         Label("Fetch directions",systemImage:"arrow.up.and.down.and.arrow.left.and.right")
-                    }
-                }
-                Section("Diagnostics") {
-                    LabeledContent("Source routing",value:model.sourceRouteLabel(source))
-                    if let info = model.activity[source.absoluteString] {
-                        Label(info.status,systemImage:"waveform.path.ecg")
-                        LabeledContent("Playable",value:String(info.counts[.playable,default:0]))
-                        LabeledContent("Queued",value:String(info.counts[.queued,default:0]))
                     }
                     Button("Retry this source",systemImage:"arrow.clockwise") { model.retryListing(source); dismiss() }
                 }
@@ -16769,6 +16987,9 @@ private struct DiscoverOptions: View {
         List {
             ForEach(model.activeProfile.sources) { source in
                 Section(URL(string:source.url)?.host ?? "Website") {
+                    if let sourceURL = PricoveryFeedModel.webURL(source.url) {
+                        LabeledContent("Source routing",value:model.sourceRouteLabel(sourceURL))
+                    }
                     if let info = model.activity[source.url] {
                         Text(source.isEnabled ? info.status : "Site paused")
                         let n = info.counts

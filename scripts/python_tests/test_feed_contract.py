@@ -58,11 +58,14 @@ class FeedContract(unittest.TestCase):
         gesture = view.split("private func media(", 1)[1].split("private func ", 1)[0]
         self.assertIn("case .first: like(clip,toggle:false)", gesture)
         self.assertIn("like:{ like(clip,toggle:false) }", gesture)
-        self.assertIn('action(liked ? "heart.fill" : "heart"', view)
+        self.assertIn('feedbackAction(clip,positive:true,liked:liked)', view)
+        self.assertIn('Image(systemName:positive ? (liked ? "heart.fill" : "heart") : "hand.thumbsdown")', view)
+        self.assertIn('if positive { like(clip) } else { interest(clip,positive:false) }', view)
         self.assertIn("guard contextual else { interest(clip,positive:true,toggle:toggle); return }", view)
         self.assertIn("model.feedback(clip,delta:positive ? 3 : -3,toggle:positive && toggle)", view)
         self.assertIn("lesson.taughtSelector == nil", view)
-        self.assertIn('"Open Interested control"', view)
+        self.assertIn('"Identify Interested control"', view)
+        self.assertIn("showFeedbackLesson(visit,clip:clip)", view)
 
     def test_website_like_reuses_the_live_page_or_exact_post(self):
         self.assertIn("else if let lesson, validInterestOwner(lesson) { model.sendWebsiteLike(clip,visit:lesson) }", source)

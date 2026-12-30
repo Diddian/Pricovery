@@ -24,11 +24,11 @@ class IPANameTests(unittest.TestCase):
                 if xc is not None: (project/'project.xcproj').write_text(xc)
                 if pbx is not None: (project/'project.pbxproj').write_text(pbx)
             return subprocess.run(['zsh','-ec','PROJECT_NAME=Palladium; BUILD_REF=test\n'+BLOCK+'\nprint -r -- "$IPA_NAME"'],cwd=root,text=True,capture_output=True)
-    def assert_name(self, result):
+    def assert_name(self, result, number=21):
         self.assertEqual(result.returncode, 0, result.stderr+result.stdout)
-        self.assertEqual(result.stdout.strip(), 'Pricovery-Build-21-test.ipa')
+        self.assertEqual(result.stdout.strip(), f'Pricovery-Build-{number}-test.ipa')
     def test_original(self): self.assert_name(self.run_case(xc='    "APP_BUILD": "21",\n'))
-    def test_actual_adapter(self): self.assert_name(self.run_case(adapter=True))
+    def test_actual_adapter(self): self.assert_name(self.run_case(adapter=True), number=22)
     def test_native_duplicate_configs(self): self.assert_name(self.run_case(pbx='\tAPP_BUILD = 21;\n\tAPP_BUILD = 21;\n'))
     def test_conflicting_configs(self): self.assertNotEqual(self.run_case(pbx='APP_BUILD = 21;\nAPP_BUILD = 18;\n').returncode, 0)
     def test_conflicting_formats(self): self.assertNotEqual(self.run_case(xc='"APP_BUILD": "21",\n',pbx='APP_BUILD = 18;\n').returncode, 0)

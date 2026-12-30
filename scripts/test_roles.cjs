@@ -111,10 +111,22 @@ check('labels supply an actual video title and tags',call('loadLayout',{fields})
 const visibleTextDoc={...doc,querySelectorAll:()=>[heading]};
 const suggestions=JSON.parse(call('textLabelCandidates',{document:visibleTextDoc,getComputedStyle:()=>({display:'block',visibility:'visible',opacity:'1'})}));
 check('page text chooser can read text without a visual hit',suggestions.length===1&&suggestions[0].text===heading.textContent);
+const queryRows = JSON.parse(call('textLabelCandidates',{document:visibleTextDoc,searchText:'  UNIQUE  video  ',getComputedStyle:()=>({display:'block',visibility:'visible',opacity:'1'})}));
+check('typed visible text finds an exact DOM target without a hit test',queryRows.length===1&&queryRows[0].text===heading.textContent);
+check('typed text excludes nonmatching elements',JSON.parse(call('textLabelCandidates',{document:visibleTextDoc,searchText:'unrelated',getComputedStyle:()=>({display:'block',visibility:'visible',opacity:'1'})})).length===0);
+check('typed text never selects invisible element',JSON.parse(call('textLabelCandidates',{document:visibleTextDoc,searchText:'unique',getComputedStyle:()=>({display:'none',visibility:'visible',opacity:'1'})})).length===0);
+
 selectors[suggestions[0].selector]=[heading];
 check('text picker can save video title structurally',call('labelSelection',{
   selector:suggestions[0].selector,expectedText:suggestions[0].text,role:'title',fields
 })===headingPath);
+check('typed text confirmation rejects changed same-origin page',call('labelSelection',{
+  selector:suggestions[0].selector,expectedText:suggestions[0].text,expectedPage:loc.href+'?stale=1',role:'binding',fields
+})==='');
+check('typed binding confirms actual same-page post match text without clicking overlay',call('labelSelection',{
+  selector:suggestions[0].selector,expectedText:suggestions[0].text,expectedPage:loc.href,role:'binding',fields
+})===headingPath);
+
 const outline = call('outlineInspectionCandidate',{
   selector:suggestions[0].selector,expectedText:suggestions[0].text,expectedPage:loc.href,
   getComputedStyle:()=>({display:'block',visibility:'visible'})
