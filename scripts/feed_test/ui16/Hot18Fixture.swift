@@ -20,7 +20,7 @@
             firstRoundKeys = Dictionary(uniqueKeysWithValues:owners.map { ($0,Set(ready($0).map(\.stableKey))) })
         }
         let code=url==a ? "a":"b"
-        let rows=(1...6).map { i in "<video width=\"144\" height=\"256\" data-src=\"\(local)\(i).mp4?source=\(code)&amp;batch=\(visit)\" muted></video>" }.joined()
+        let rows=(1...12).map { i in "<video width=\"144\" height=\"256\" data-src=\"\(local)\((i-1)%6+1).mp4?source=\(code)&amp;batch=\(visit)&amp;slot=\(i)\" muted></video>" }.joined()
         return "<!doctype html><meta name='viewport' content='width=device-width'><main role='feed'><article>\(rows)</article></main>"
     }
     var body:some View {
@@ -48,13 +48,13 @@
         }
         model.uiSourceLoader { web,url in web.loadHTMLString(page(url),baseURL:url) }
         model.setEnabled(true);model.refresh(busy:false,manual:true)
-        guard await wait(60,{owners.allSatisfy{ready($0).count>=5} && !model.loading}),let selected=model.selected,
-              let clip=model.clips.first(where:{$0.id==selected}),let raw=clip.accountSource,let current=URL(string:raw),ready(current).count>=5 else {fail("initial actual two sources");return}
-        if let before = firstRoundKeys, before[current,default:[]].count > 5 {
-            fail("refill started above the fifth-last threshold")
+        guard await wait(60,{owners.allSatisfy{ready($0).count>=11} && !model.loading}),let selected=model.selected,
+              let clip=model.clips.first(where:{$0.id==selected}),let raw=clip.accountSource,let current=URL(string:raw),ready(current).count>=11 else {fail("initial actual two sources");return}
+        if let before = firstRoundKeys, before[current,default:[]].count > 10 {
+            fail("refill started above the tenth-last threshold")
             return
         }
-        showFeed=true;result="READY initial two sources, each with at least five validated items"
+        showFeed=true;result="READY initial two sources, each with at least eleven validated items"
     }
     private func advance() {
         guard let current=model.pages.first(where:{$0.id==model.selected}),let raw=current.accountSource,let source=URL(string:raw) else {fail("selected source");return}
@@ -65,8 +65,8 @@
                 let expectedVisits = round + 1
                 if round > 1 || firstRoundKeys == nil {
                     let rows = ready(source)
-                    guard rows.count >= 5 else { fail("missing fifth-last playable item"); return }
-                    model.jump(rows[rows.count - 5].id)
+                    guard rows.count >= 10 else { fail("missing tenth-last playable item"); return }
+                    model.jump(rows[rows.count - 10].id)
                 }
                 let anchored = model.selected
                 guard await wait(50,{

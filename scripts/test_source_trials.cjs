@@ -296,7 +296,7 @@ const handoff=source.split('private struct BrowserFeed {')[1]?.split('\n}')[0]||
 const handoffStart=source.split('func startBrowserFeed(')[1].split('private func scanSavedFeed(')[0];
 const scanSaved=source.split('private func scanSavedFeed(')[1].split('func acceptFeedResults(')[0];
 check('Only the explicit add action imports a reviewed item without saving a lesson',handoff.includes('let page: URL')&&handoff.includes('let reviewed: ReviewedFeed')&&handoffStart.indexOf('if request.itemOnly')<handoffStart.indexOf('rememberLesson(')&&source.includes('Button("Add this post to Tapes"'));
-check('New feeds rescan immediately and follow additional pages',scanSaved.includes('await scanner.begin(')&&scanSaved.includes('await scanner.more(profile:profile,goal:4')&&scanSaved.includes('publish(request.reviewed.rows)'));
+check('New feeds rescan immediately and follow additional pages',scanSaved.includes('await scanner.begin(')&&scanSaved.includes('await scanner.more(profile:profile,goal:goal')&&scanSaved.includes('publish(request.reviewed.rows)'));
 check('A verified lesson can retain the tested cursor for the same source and session',scanSaved.includes('request.verifiedCursor.flatMap')&&scanSaved.includes('canHandOff(page,profile:profile,signedIn:authorized)')&&scanSaved.includes('reusing:cursor')&&scanSaved.includes('if cursor == nil'));
 check('Explore gets a first decoded video frame even after a placeholder was shown',source.includes('captureFirstFrame(')&&source.includes('model.earlyFrame(clip)')&&source.includes('model.players[clip.id]'));
 const library=source.split('struct PricoveryBookmarkList:')[1];

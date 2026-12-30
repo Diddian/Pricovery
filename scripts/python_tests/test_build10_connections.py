@@ -55,7 +55,7 @@ class Connections(unittest.TestCase):
 
     def test_Q6_real_buffer_signals(self):
         self.includes(section("private enum PlaybackPolicy", "private struct ShortDestination"),
-                      "ahead = 6", "bufferSeconds = 5.0", "watched >= 2.5","sustainedBufferSeconds = 30.0")
+                      "ahead = 4", "bufferSeconds = 5.0", "watched >= 2.5","sustainedBufferSeconds = 30.0")
         self.includes(feed, "loadedTimeRanges", "PlaybackPolicy.depth(", "PlaybackPolicy.watchCredit(",
                       "buffer.ready.count", "PlaybackPolicy.sustainedBufferSeconds")
 
@@ -121,7 +121,7 @@ class Connections(unittest.TestCase):
 
     def test_R5_refill_and_resume(self):
         save = section("private func scanSavedFeed(", "func acceptFeedResults(")
-        self.includes(save, "newAdmissions() < PlaybackPolicy.ahead", "armExtractor(owner)", "scanner.seed([request.reviewed.focus]")
+        self.includes(save, "newAdmissions() < FeedRefillWindow.initialGoal", "armExtractor(owner)", "scanner.seed([request.reviewed.focus]")
         self.assertNotIn("hits.count < PlaybackPolicy.ahead", save)
         self.assertLess(save.index("publish(request.reviewed.rows)"),save.index("let beforeRescan"))
         self.includes(feed,"playlistOnly:true", "extractorTurn.contains(source)", "pageOffsets[owner] = 0",
@@ -133,7 +133,7 @@ class Connections(unittest.TestCase):
 
     def test_R5_thumb_lesson_applies_to_siblings(self):
         self.includes(feed, "teachThumbnail(clip,post:post)", "upgradeCards(owner,group:group",
-                      "Self.correctedCard(candidate", "retryListing(owner)", "FeedContinuation.cardGroup(post) == group")
+                      "learnedCard(candidate", "retryListing(owner)", "FeedContinuation.cardGroup(post) == group")
         self.includes(swift, "listing.continuation = plan", "var thumbnailGroup: String?", "site.hidden = value.hidden",
                       "let playlist = PricoveryProfilePolicy.playlist(entryURL(url))", '"list","playlist","playlist_id"')
 
@@ -278,5 +278,5 @@ class Connections(unittest.TestCase):
     def test_L4_upgrade(self):
         self.includes(swift, "var enabled: Bool? = nil", "enabled ?? true", "pricovery.profiles.v1", "Self.fingerprint(clip.id)")
         self.includes(settings,"settingsRow(title:\"Console\"")
-        self.assertIn('"APP_BUILD": "19"',(root/"Palladium.xcodeproj/project.xcproj").read_text())
-        self.assertIn("APP_BUILD = 19;",(root/"Xcode26/project.pbxproj").read_text())
+        self.assertIn('"APP_BUILD": "20"',(root/"Palladium.xcodeproj/project.xcproj").read_text())
+        self.assertIn("APP_BUILD = 20;",(root/"Xcode26/project.pbxproj").read_text())

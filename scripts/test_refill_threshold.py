@@ -1,4 +1,4 @@
-"""Actual Swift source-local fifth-last policy, same fixture red on B17."""
+"""Actual Swift source-local tenth-last policy, same fixture red on B17."""
 import pathlib,subprocess,sys,tempfile
 s=pathlib.Path(sys.argv[1] if len(sys.argv)>1 else 'Palladium/Views/ContentView.swift').read_text()
 if 'private func playableCandidate(' not in s or 'sourcePositions[owner]' not in s:
@@ -22,26 +22,29 @@ func decision(_ owner:String)->Bool {let w=window(owner);return w.needsRefill &&
 '''
 fixture='''
 func c(_ n:Int,_ source:String="A",isImage:Bool=false,linked:Bool=false)->PricoveryClip {.init(id:source+String(n),accountSource:source,isImage:isImage,linkedVideo:linked,postLink:linked ? "post":nil,mediaEvidence:!linked)}
-var m=Model();m.clips=(1...6).flatMap{[c($0),c($0,"B")]};m.selected="A1";m.sourcePositions=["A":"A1"];m.validatedIDs=Set(m.clips.map(\\.id));m.players=Dictionary(uniqueKeysWithValues:m.clips.map{($0.id,1)})
+var m=Model();m.clips=(1...11).flatMap{[c($0),c($0,"B")]};m.selected="A1";m.sourcePositions=["A":"A1"];m.validatedIDs=Set(m.clips.map(\\.id));m.players=Dictionary(uniqueKeysWithValues:m.clips.map{($0.id,1)})
 var failures=0,checks=0
 func check(_ name:String,_ passed:Bool){checks+=1;print((passed ? "PASS ":"FAIL ")+name);if !passed{failures+=1}}
-check("six ready, current first, five upcoming: no trigger",!m.decision("A"))
-m.selected="A2";m.sourcePositions["A"]="A2";check("fifth-last source item triggers with four ahead",m.decision("A"))
-check("other unvisited source has six playable",m.window("B").playable==6 && !m.decision("B"))
-m.selected="B2";m.sourcePositions["B"]="B2";check("mixed source uses separate last position, not global index",m.window("A").playable==4 && m.window("B").playable==4)
-m.players.removeAll();check("validated cold clips remain playable inventory, not actual warm buffer",m.window("A").playable==4 && m.globalReadyAhead()==0)
-m.pending=(7...11).map{c($0)};check("pending candidates not playable",m.window("A").playable==4 && m.window("A").awaitingValidation==5)
-m.rejected.insert("A3");m.observed.insert("A4");check("rejected and previously seen omitted",m.window("A").playable==2)
-m.pending += [c(99,isImage:true,linked:true)];m.images["A99"]=1;check("linked thumbnail not playable",m.window("A").playable==2)
-m.pending += [c(100,isImage:true)];m.images["A100"]=1;check("genuine photo playable",m.window("A").playable==3)
+check("eleven ready, current first, ten upcoming: no trigger",!m.decision("A"))
+m.selected="A2";m.sourcePositions["A"]="A2";check("tenth-last source item triggers with nine ahead",m.decision("A"))
+check("other unvisited source has eleven playable",m.window("B").playable==11 && !m.decision("B"))
+m.selected="B2";m.sourcePositions["B"]="B2";check("mixed source uses separate last position, not global index",m.window("A").playable==9 && m.window("B").playable==9)
+m.players.removeAll();check("validated cold clips remain playable inventory, not actual warm buffer",m.window("A").playable==9 && m.globalReadyAhead()==0)
+m.pending=(12...16).map{c($0)};check("pending candidates not playable",m.window("A").playable==9 && m.window("A").awaitingValidation==5)
+m.rejected.insert("A3");m.observed.insert("A4");check("rejected and previously seen omitted",m.window("A").playable==7)
+m.pending += [c(99,isImage:true,linked:true)];m.images["A99"]=1;check("linked thumbnail not playable",m.window("A").playable==7)
+m.pending += [c(100,isImage:true)];m.images["A100"]=1;check("genuine photo playable",m.window("A").playable==8)
 m.pending=(101...112).map{c($0)};check("bounded validation backlog",!m.decision("A"))
 private var rounds = FeedRefillRounds()
 let a = URL(string:"https://first.fixture.test/feed")!
 let b = URL(string:"https://other.fixture.test/feed")!
 let owners = [a,b]
-let above = FeedRefillWindow(playable:5)
-let low = FeedRefillWindow(playable:4,awaitingValidation:12)
-check("five ahead does not trigger a mixed refresh",!rounds.offer(a,anchor:"1",window:above,owners:owners))
+let above = FeedRefillWindow(playable:10)
+let low = FeedRefillWindow(playable:9,awaitingValidation:5)
+check("ten ahead does not trigger a mixed refresh",!rounds.offer(a,anchor:"1",window:above,owners:owners))
+check("one initial scan targets twelve, held apart from five-per-refill",FeedRefillWindow.initialGoal == 12 && FeedRefillWindow.refillBatch == 5)
+check("five in-flight candidates coalesce",low.validationBacklog)
+check("four in-flight candidates leave room",!FeedRefillWindow(playable:9,awaitingValidation:4).validationBacklog)
 for index in 2...4 {
  let anchor=String(index)
  check("each low-water position schedules both owners",rounds.offer(a,anchor:anchor,window:low,owners:owners))

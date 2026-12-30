@@ -15,7 +15,7 @@ checks={
  'repeat and undo': 'pairs.append(' in picker and 'ForEach(pairs)' in picker and 'Button("Undo"' in picker,
  'validated direct or known-post playback with no visible browser': 'preview.sample(target,post:candidate.actual == nil' in picker and 'preview.sample(post,post:true' in picker and 'result == .video' in picker and 'FeedPairPolicy.match' in picker and 'openBrowser(' not in picker,
  'safe no-pair existing lesson': 'allowWithoutPairs:canSave' in teach and 'pairs.isEmpty && (snapshot.isCorrection || !snapshot.allowWithoutPairs)' in picker,
- 'persist only evidenced relationship': 'if let (post,group) = verified' in corr and 'plan.explicitThumbnailPair = true' in corr and 'new-post matching not proven' in corr,
+ 'persist only evidenced relationship': 'if let (post,group) = verified' in corr and 'plan.explicitThumbnailPair = true' in corr and 'label the thumbnail and full video in the same card' in corr,
  'all confirmed examples excluded from feed': 'for pair in batch.confirmedPairs' in s,
  'deferred media teardown, generation scoped': '500_000_000' in activate and 'self.generation == stamp' in activate and 'self.pruneFiles(keeping:retain)' in activate,
  'warm transition preserves old player pause': 'stop(preservingPump: preservingPump || alreadyPrepared)' in activate and 'index - 1' in activate and 'if key == activeID || !enabled { player.pause()' in s,

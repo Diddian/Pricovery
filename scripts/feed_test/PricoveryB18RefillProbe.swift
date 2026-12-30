@@ -25,11 +25,11 @@
         model.setEnabled(true)
         let scanner=await model.fixtureInitialFive(owner,profile:profile,html:html)
         await expect("exact five real AVPlayer-admitted videos before retained cursor",seconds:45){
-            model.clips.filter{ $0.accountSource==owner.absoluteString && model.players[$0.id] != nil }.count==5
+            model.clips.filter{ $0.accountSource==owner.absoluteString && model.isPlayableInFeed($0) }.count==5
             && model.pages.filter{$0.accountSource==owner.absoluteString}.count==5
         }
         model.fixtureAttach(owner,scanner:scanner)
-        await expect("initial fifth-last item with four validated upcoming triggers refill",seconds:20){
+        await expect("short source starts within the ten-item boundary with four validated upcoming",seconds:20){
             (model.activity[owner.absoluteString]?.refillAttempts ?? 0)>=1 &&
                 Diagnostics.events.contains{$0.0.hasSuffix(".refill.running") && $0.1==4}
         }

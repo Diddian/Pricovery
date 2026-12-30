@@ -14,7 +14,7 @@ import CryptoKit
 enum PricoveryBookmarks {
     static func fingerprint(_ s:String)->String { Data(SHA256.hash(data:Data(s.utf8))).base64EncodedString() }
 }
-private struct PricoveryClip { let url:String; var postLink:String?=nil; var thumbnail:String?=nil; var isImage=false; var gallery:[PricoveryClip]?=nil }
+private struct PricoveryClip { let url:String; var postLink:String?=nil; var thumbnail:String?=nil; var isImage=false; var gallery:[PricoveryClip]?=nil; var cardEvidence:FeedCardEvidence?=nil }
 private struct SnapshotPair { let poster:PricoveryClip; let video:PricoveryClip }
 enum PricoveryProfilePolicy {
     static func playlist(_ u:URL)->Bool { false }
@@ -32,6 +32,40 @@ let host="pair-fixture-"+UUID().uuidString.lowercased()+".test"
 let one=URL(string:"https://"+host+"/feed?category=one")!
 let two=URL(string:"https://"+host+"/feed?category=two")!
 let tagged=URL(string:one.absoluteString+"&utm_source=ignored")!
+do {
+let videoShape = "article|img>a|attribute"
+func cover(_ i:Int, shape:String = videoShape) -> PricoveryClip {
+    let path = "https://objects.test/media/asset-\(i * 13).mp4?token=synthetic"
+    return .init(url:"https://images.test/\(i * 29).jpg",postLink:"https://fixture.test/post/\(i)",
+        isImage:true,cardEvidence:.init(shape:shape,role:.thumbnail,stream:path))
+}
+var correction = FeedContinuation()
+precondition(correction.recordCard(cover(1),action:.pair))
+let sample = (1...12).map { cover($0) }
+let decodedRules = try JSONDecoder().decode(FeedContinuation.self,from:JSONEncoder().encode(correction))
+let current = sample.compactMap(decodedRules.observedPair)
+precondition(Set(current).count == 12)
+precondition(zip(sample,current).allSatisfy { $0.cardEvidence?.stream == $1.absoluteString })
+precondition(decodedRules.observedPair(cover(44))?.absoluteString == cover(44).cardEvidence?.stream)
+precondition(decodedRules.observedPair(cover(45,shape:"post|img|attribute")) == nil)
+let photo = PricoveryClip(url:"https://images.test/photo.jpg",isImage:true,
+                          cardEvidence:.init(shape:"article|img|photo",role:.photo,stream:nil))
+let ad = PricoveryClip(url:"https://images.test/promo.jpg",isImage:true,
+                       cardEvidence:.init(shape:"article|img>a|ad",role:.ad,stream:nil))
+precondition(decodedRules.observedPair(photo) == nil)
+precondition(correction.recordAd(ad) && correction.excludedAd(ad) && !correction.excludedAd(photo))
+precondition(correction.recordPhoto(photo,resource:photo.url) && !correction.suppressedPoster(photo))
+precondition(correction.hidePhoto(cover(2)) && correction.suppressedPoster(cover(7)) && !correction.suppressedPoster(photo))
+let correctionSettings = SitePrivacy.Rules(continuation:decodedRules)
+precondition(SitePrivacy.save(correctionSettings,one,p))
+precondition(SitePrivacy.rules(one,p).continuation?.observedPair(cover(44)) != nil)
+precondition(SitePrivacy.rules(two,p).continuation?.observedPair(cover(44)) == nil)
+precondition(SitePrivacy.rules(one,q).continuation?.observedPair(cover(44)) == nil)
+SitePrivacy.clearScopedPair(one,p)
+print("PASS 12 independent streams, a later card, photo and ad controls, listing and profile boundaries")
+
+}
+
 func cleanup(){
     for k in UserDefaults.standard.dictionaryRepresentation().keys where k.contains(host) ||
         k.hasPrefix("pricovery.pair.method.v1."+p.uuidString+".") || k.hasPrefix("pricovery.pair.method.v1."+q.uuidString+".") {

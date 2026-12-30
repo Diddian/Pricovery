@@ -18,7 +18,7 @@ precondition(PlaybackPolicy.depth(position: 0, ranges: [(1,8)]) == 0)
 precondition(!PlaybackPolicy.buffered(4.99, remaining: 25))
 precondition(PlaybackPolicy.buffered(2, remaining: 2))
 precondition(PlaybackPolicy.buffered(5, remaining: .infinity))
-precondition(Array(PlaybackPolicy.upcoming(index: 0, count: 10)) == [1,2,3,4,5,6])
+precondition(Array(PlaybackPolicy.upcoming(index: 0, count: 10)) == [1,2,3,4])
 precondition(Array(PlaybackPolicy.upcoming(index: 3, count: 6)) == [4,5])
 precondition(PlaybackPolicy.upcoming(index: 2, count: 3).isEmpty)
 precondition(PlaybackPolicy.bufferSeconds == 5)
@@ -37,7 +37,7 @@ print("Verified 2.5-second sustained playback threshold and paused/stalled exclu
 precondition(PlaybackPolicy.edge(x: 24, width: 390))
 precondition(PlaybackPolicy.edge(x: 360, width: 390))
 precondition(!PlaybackPolicy.edge(x: 200, width: 390))
-print("Verified six-item lookahead, feed boundaries, five-second buffer target and both hold zones.")
+print("Verified four-item lookahead, feed boundaries, five-second buffer target and both hold zones.")
 for (host, path) in [("youtube.com", "/shorts"), ("www.instagram.com", "/reels"), ("facebook.com", "/reel"), ("www.tiktok.com", "/foryou"), ("snapchat.com", "/spotlight")] {
     let choice = ShortDestination.match(URL(string: "https://" + host + "/")!)
     precondition(URL(string: choice!.address)!.path.trimmingCharacters(in: CharacterSet(charactersIn: "/")) == String(path.dropFirst()))
@@ -49,6 +49,15 @@ print("Verified 5 short feeds and 5 direct link / host exclusions.")
 let mobile = URL(string: "https://m.Youtube.Com/shorts")!
 let swiped = URL(string: "https://m.youtube.com/shorts/abcdefgh123?token=redacted")!
 precondition(PricoveryProfilePolicy.feedEntry(start: mobile, current: swiped)?.absoluteString == "https://m.youtube.com/shorts")
+let canonicalWatch = PricoveryProfilePolicy.shortWatchPage(swiped)!
+precondition(canonicalWatch.absoluteString == "https://m.youtube.com/watch?v=abcdefgh123")
+precondition(PricoveryProfilePolicy.youtubeID(canonicalWatch.absoluteString) == PricoveryProfilePolicy.youtubeID(swiped.absoluteString))
+for raw in ["https://m.youtube.com/shorts", "https://m.youtube.com:411/shorts/abcdefgh123",
+            "https://example.test/shorts/abcdefgh123", "https://m.youtube.com/shorts/short",
+            "https://user@m.youtube.com/shorts/abcdefgh123"] {
+    precondition(PricoveryProfilePolicy.shortWatchPage(URL(string:raw)!) == nil)
+}
+print("Verified exact same-origin Shorts watch fallback, stripped query tokens, and invalid exclusions.")
 let playlist = URL(string: "https://Example.test/playlist?list=ABC&token=redacted")!
 let child = URL(string: "https://example.test/video/42")!
 precondition(PricoveryProfilePolicy.feedEntry(start: playlist, current: child)?.absoluteString == "https://example.test/playlist?list=ABC")
@@ -65,7 +74,8 @@ with tempfile.TemporaryDirectory() as temp:
     script = root / "main.swift"
     executable = root / "rank"
     clips = source[source.index("private enum PricoveryDisplayMetadata"):source.index("private struct PricoveryImagePayload")]
+    evidence = source[source.index("private struct FeedCardEvidence:"):source.index("private struct FeedCardRule:")]
     bench = Path("scripts/feed_test/RankingBenchmark.swift").read_text()
-    script.write_text("import Foundation\n" + profiles + clips + bench)
+    script.write_text("import Foundation\n" + profiles + evidence + clips + bench)
     subprocess.run(["swiftc", "-O", str(script), "-o", str(executable)], check=True)
     subprocess.run([str(executable)], check=True)
