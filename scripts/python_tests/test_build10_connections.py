@@ -150,7 +150,11 @@ class Connections(unittest.TestCase):
         for key in ["SitePrivacy.save(", "onCollect(", ".rememberLesson(", "setTryPlay("]:
             self.assertNotIn(key,scan)
         self.assertEqual(browser.count("onCollect("),1)
-        self.assertEqual(browser.count("approved = BrowserFeed("),1)
+        self.assertEqual(browser.count("approved = BrowserFeed("),2)
+        add = browser.split("if purpose == .add {",1)[1].split("let original",1)[0].split("return nil",1)[0]
+        self.includes(add, "itemOnly:true")
+        self.assertNotIn("SitePrivacy.save(",add)
+        self.assertNotIn("rememberLesson(",add)
         self.includes(browser,"report.id == survey?.id", "onDismiss:leaveReview", "if let batch = approved",
                       "Follow my taps and swipes", "Playing now", "web.goBack()", "report.entry", "Date.distantFuture")
         self.assertNotIn("requestFeedScan(",browser)
@@ -159,8 +163,10 @@ class Connections(unittest.TestCase):
 
     def test_review_handoff(self):
         install = section("func installReviewed(", "func startBrowserFeed(")
-        self.includes(install, "clip.accountSource == origin", "batch.replace && !matched", "item.galleryID = current.id",
-                      "return first == second", "player.currentItem?.status == .readyToPlay",
+        preflight = section("func canInstallReviewed(", "func installReviewed(")
+        self.includes(preflight, "player.currentItem?.status == .readyToPlay", "item.allowsPlayback(actual)", "batch.image != nil")
+        self.includes(install, "canInstallReviewed(batch,owner:owner)", "clip.accountSource == origin", "batch.replace && !matched", "item.galleryID = current.id",
+                      "return first == second",
                       "players[item.id] = player", "stableIDs.remove(", "pending.removeAll", "jump(item.id)", "batch.ignored")
         start = section("func startBrowserFeed(", "func setEnabled(")
         self.assertLess(start.index("installReviewed("), start.index("await self.scanSavedFeed"))
@@ -211,7 +217,7 @@ class Connections(unittest.TestCase):
 
     def test_M6_details(self):
         # Details are now inline, using the same normalized source metadata.
-        self.includes(tapes, "expandedDescriptionID", "Expand description", "Collapse description", "Original site",
+        self.includes(tapes, "expandedDescriptionID", "Expand description", "Collapse description", "Teach source",
                       "clip.displayCaption", "clip.displayTitle", "clip.creator", "model.routeSummary(clip)", "clip.displayTopics")
         self.includes(swift, "var displayCaption: String?", "PricoveryDisplayMetadata.caption")
         self.assertNotIn("panel = .details", tapes)
@@ -272,5 +278,5 @@ class Connections(unittest.TestCase):
     def test_L4_upgrade(self):
         self.includes(swift, "var enabled: Bool? = nil", "enabled ?? true", "pricovery.profiles.v1", "Self.fingerprint(clip.id)")
         self.includes(settings,"settingsRow(title:\"Console\"")
-        self.assertIn('"APP_BUILD": "18"',(root/"Palladium.xcodeproj/project.xcproj").read_text())
-        self.assertIn("APP_BUILD = 11;",(root/"Xcode26/project.pbxproj").read_text())
+        self.assertIn('"APP_BUILD": "19"',(root/"Palladium.xcodeproj/project.xcproj").read_text())
+        self.assertIn("APP_BUILD = 19;",(root/"Xcode26/project.pbxproj").read_text())

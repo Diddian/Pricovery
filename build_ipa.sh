@@ -19,7 +19,12 @@ else
   echo "📦 Current commit has no tag, using commit for IPA name: ${BUILD_REF}"
 fi
 
-IPA_NAME="Pricovery-Build-11-${BUILD_REF}.ipa"
+APP_BUILD=$(sed -nE 's/^[[:space:]]*"APP_BUILD":[[:space:]]*"([0-9]+)".*/\1/p' "$PROJECT_NAME.xcodeproj/project.xcproj")
+if ! printf '%s\n' "$APP_BUILD" | grep -Eq '^[0-9]+$'; then
+  echo "Could not read the app build number from the project."
+  exit 1
+fi
+IPA_NAME="Pricovery-Build-${APP_BUILD}-${BUILD_REF}.ipa"
 echo "📦 IPA will be named: ${IPA_NAME}"
 
 # -----------------------------

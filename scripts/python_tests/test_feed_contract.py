@@ -98,6 +98,24 @@ class FeedContract(unittest.TestCase):
         self.assertIn('if let lesson = correction',source)
         self.assertIn('Button("This is a thumbnail"',source.split('private func entry(_ item:')[1])
 
+    def test_website_tools_require_explicit_teaching_actions(self):
+        teaching = source.split("private struct PricoveryNativeTeaching:", 1)[1].split("private struct PricoveryFeedReview:", 1)[0]
+        self.assertIn('Button(gatedSource ? "Troubleshoot on site" : "Teach or troubleshoot on site")', teaching)
+        self.assertIn('.fullScreenCover(isPresented:$showWebsiteTools', teaching)
+        self.assertIn('PricoveryBrowserView(url:entry', teaching)
+        self.assertIn('initialExamples:examples,initialIgnored:ignored', teaching)
+        self.assertIn('if correction == .ad { showWebsiteTools = true }', teaching)
+        self.assertNotIn("PricoveryBrowserView(", model)
+
+    def test_fresh_refill_requires_validation_from_its_own_attempt(self):
+        admission = model.split("private func admitValidated(", 1)[1].split("private func sampleBuffer(", 1)[0]
+        append = model.split("func append(_ items:", 1)[1].split("func installReviewed", 1)[0]
+        self.assertIn("guard players[clip.id] != nil || images[clip.id] != nil", admission)
+        self.assertIn("queuedRefillAttempt.removeValue(forKey:clip.id)", admission)
+        self.assertIn("freshRefillAttempt[owner] == attempt", admission)
+        self.assertIn("freshRefillAttempt[owner] == refillAttempt", append)
+        self.assertIn("queuedRefillAttempt[clip.id] = refillAttempt", append)
+
     def test_parallel_ready_path_guardrails(self):
         body=model.split('private func startAlternate(')[1].split('private func yieldSlowCandidate')[0]
         for required in ('!self.dragLock','self.scrubbingID == nil','self.generation == token','self.profileID == owner',

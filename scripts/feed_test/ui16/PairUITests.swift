@@ -14,7 +14,7 @@ final class PairUITests: XCTestCase {
         capture(app,"B15 direct commit")
     }
     func testTeachPairsAndUndo() {
-        let app=XCUIApplication();app.launch();let teach=app.buttons["Teach Site"]
+        let app=XCUIApplication();app.launch();let teach=app.buttons["Pair thumbnail"]
         XCTAssertTrue(teach.waitForExistence(timeout:30))
         expectation(for:NSPredicate(format:"enabled == true"),evaluatedWith:teach);waitForExpectations(timeout:25)
         teach.tap()
@@ -167,7 +167,7 @@ final class PairUITests: XCTestCase {
         collapse.tap();XCTAssertTrue(expand.waitForExistence(timeout:5))
         let more=app.buttons["More tools"].firstMatch
         more.tap()
-        XCTAssertTrue(app.buttons["Original site"].waitForExistence(timeout:5))
+        XCTAssertTrue(app.buttons["Teach source"].waitForExistence(timeout:5))
         XCTAssertTrue(app.buttons["Teach location"].exists)
         XCTAssertFalse(app.buttons["Full description"].exists)
         XCTAssertFalse(app.buttons["Source diagnostics"].exists)

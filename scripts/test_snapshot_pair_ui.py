@@ -8,12 +8,12 @@ teach=section('private struct PricoveryFeedReview:','private struct PricoveryBro
 corr=section('func pairFromFeed(','func openBrowser(')
 activate=section('func activate(_ id:','private func prepareImage')
 checks={
- 'two stage Teach and confirm': 'Button("Teach Site") { openPairStage() }' in teach and '.sheet(item:$stage,onDismiss:' in teach and 'save(.teach,pairs:pairs)' in teach,
+ 'two stage Teach and confirm': 'Button("Pair thumbnail") { openPairStage() }' in teach and '.sheet(item:$stage,onDismiss:' in teach and 'save(.teach,pairs:pairs)' in teach,
  'reuse current fetched snapshot': 'report.samples.filter' in teach and 'PairSnapshot.make' in teach and 'model.downloadURL' in teach,
- 'same picker for corrections': s.count('SnapshotPairPicker(snapshot:snapshot)')==2 and 'func correctSnapshotPair' in corr,
+ 'same picker for corrections': s.count('SnapshotPairPicker(snapshot:snapshot,findMore:')==2 and 'func correctSnapshotPair' in corr,
  'correction does not browse or fetch listing': 'pages.filter { $0.accountSource == owner }' in corr and not any(x in corr for x in ['openBrowser(', 'web.load(', 'discover(', 'refresh(']) and 'verifiedURL:pair.actual' in corr,
  'repeat and undo': 'pairs.append(' in picker and 'ForEach(pairs)' in picker and 'Button("Undo"' in picker,
- 'real direct playback only, no reload': 'preview.sample(actual,post:false' in picker and 'result == .video' in picker and 'FeedPairPolicy.match' in picker,
+ 'validated direct or known-post playback with no visible browser': 'preview.sample(target,post:candidate.actual == nil' in picker and 'preview.sample(post,post:true' in picker and 'result == .video' in picker and 'FeedPairPolicy.match' in picker and 'openBrowser(' not in picker,
  'safe no-pair existing lesson': 'allowWithoutPairs:canSave' in teach and 'pairs.isEmpty && (snapshot.isCorrection || !snapshot.allowWithoutPairs)' in picker,
  'persist only evidenced relationship': 'if let (post,group) = verified' in corr and 'plan.explicitThumbnailPair = true' in corr and 'new-post matching not proven' in corr,
  'all confirmed examples excluded from feed': 'for pair in batch.confirmedPairs' in s,
