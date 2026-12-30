@@ -1800,6 +1800,7 @@ private struct FeedRefillWindow: Equatable {
     var awaitingValidation = 0
     var omitted = 0
     var needsRefill: Bool { playable <= Self.threshold }
+    var needsCursorContinuation: Bool { playable + awaitingValidation < Self.initialGoal }
     var validationBacklog: Bool {
         awaitingValidation >= Self.backlogLimit || playable + awaitingValidation >= Self.threshold + Self.refillBatch
     }
@@ -4083,11 +4084,17 @@ private final class PricoveryFeedModel: ObservableObject {
         for owner in Array(cursors.keys) { parkShadow(owner) }
     }
 
+    private func needsCursorContinuation(_ owner: URL) -> Bool {
+        guard enabled, automatic, enabledSource(owner.absoluteString), cursors[owner]?.canAdvance == true else { return false }
+        let window = refillWindows()[owner.absoluteString,default:FeedRefillWindow()]
+        return window.needsCursorContinuation && !window.validationBacklog
+    }
+
     private func releaseShadow(_ lease: PricoveryShadowSlot.Lease) {
         guard shadowSlot.release(lease) else { return }
         let selectedIsDirect = !exploreBrowsing && selected.flatMap { directTapeProofs[$0] } != nil
         if (!enabled || selectedIsDirect), originalWebsiteWeb == nil, interestWebsiteWeb == nil {
-            for owner in Array(cursors.keys) { parkShadow(owner) }
+            for owner in Array(cursors.keys) where !needsCursorContinuation(owner) { parkShadow(owner) }
         }
     }
 
@@ -4138,7 +4145,7 @@ private final class PricoveryFeedModel: ObservableObject {
             shadowRequiredTapes.remove(clip.id)
             if selected == clip.id, shadowSlot.isIdle, originalWebsiteWeb == nil, interestWebsiteWeb == nil {
                 shadowFollow?.cancel()
-                parkShadow(owner)
+                if !needsCursorContinuation(owner) { parkShadow(owner) }
             }
         }
         else {
@@ -4183,7 +4190,8 @@ private final class PricoveryFeedModel: ObservableObject {
                 guard let self, self.profileID == profile, self.generation == token, self.enabledSource(url.absoluteString) else { return }
                 self.acceptFeedResults(rows,owner:url,fixThumbnail:nil)
             }
-            let remaining = await scanner.more(profile:profile,goal:FeedRefillWindow.initialGoal - first.count,maxPasses:4,onGate:{ gated = true; onGate() })
+            let goal = FeedRefillWindow.initialGoal - first.count
+            let remaining = await scanner.more(profile:profile,goal:goal,maxPasses:8,batchLimit:goal,onGate:{ gated = true; onGate() })
             result += remaining
             scanner.onFresh = nil
         }
@@ -4267,8 +4275,8 @@ private final class PricoveryFeedModel: ObservableObject {
         // Publish each source's results before the remaining sources finish.
         for _ in 0..<2 {
             guard valid(), !gated, scanner.canAdvance, admitted() < goal else { break }
-            let limit = exploreBrowsing ? FeedRefillWindow.exploreBatch : 4
-            let next = await scanner.more(profile:profile,goal:goal-admitted(),maxPasses:8,batchLimit:limit,onGate:{ gated = true })
+            let remaining = goal - admitted()
+            let next = await scanner.more(profile:profile,goal:remaining,maxPasses:8,batchLimit:remaining,onGate:{ gated = true })
             guard valid() else { return false }
             publish(next)
         }
@@ -4364,11 +4372,11 @@ private final class PricoveryFeedModel: ObservableObject {
             let reload = restarts.first { !loading && refills[$0] == nil && enabledSource($0.absoluteString) }
                 ?? owners.first { !loading && autoRefresh.pending.contains($0) && refills[$0]==nil }
             let cursor = cursorOrder.first { url in
-                !exploreBrowsing && refills[url] == nil && cursors[url]?.canAdvance == true && enabledSource(url.absoluteString)
+                refills[url] == nil && cursors[url]?.canAdvance == true && enabledSource(url.absoluteString)
                     && needsRefill(url)
             }
             let page = pageOffsets.filter {
-                guard !exploreBrowsing, !loading, refills[$0.key] == nil else { return false }
+                guard !loading, refills[$0.key] == nil else { return false }
                 let source = $0.key
                 return enabledSource(source.absoluteString)
                     && needsRefill(source)
@@ -4461,7 +4469,7 @@ private final class PricoveryFeedModel: ObservableObject {
                 }
                 defer { scanner.onFresh = previous }
                 let goal = self.exploreBrowsing ? FeedRefillWindow.exploreBatch : FeedRefillWindow.refillBatch
-                let rows = await scanner.more(profile:profile,goal:goal,batchLimit:self.exploreBrowsing ? goal : 4,onGate:{ gated = true })
+                let rows = await scanner.more(profile:profile,goal:goal,batchLimit:goal,onGate:{ gated = true })
                 self.releaseShadow(lease)
                 batch = rows.filter { !early.contains($0.id+"|"+$0.stableKey) }
                 if freshRound, rows.isEmpty, early.isEmpty, !gated,
@@ -4577,6 +4585,8 @@ private final class PricoveryFeedModel: ObservableObject {
     private(set) var pairingSeed: PricoveryClip?
     @Published var browserURL: URL?
     private(set) var originalWebsite: URL?
+    private(set) var verifyOpenedLesson = false
+    private var pendingPairVerification: (owner:URL,profile:UUID,generation:UUID)?
     private(set) var originalWebsiteWeb: WKWebView?
     fileprivate var interestWebsiteWeb: WKWebView?
     @Published private(set) var reviewSites: [URL] = []
@@ -5970,15 +5980,22 @@ private final class PricoveryFeedModel: ObservableObject {
         stableIDs.insert(replacement.stableKey); seenIDs.insert(replacement.url)
         reconcileCorrection(snapshot.entry,plan:plan,skip:replacement.id)
         if verified != nil { cursors[snapshot.entry]?.taughtReplay = true }
-        message = verified != nil || plan.cardAction(pair.poster) == .pair ?
-            "Thumbnail corrected. Matching cards in this source will be checked for their full videos." :
-            "This pair is saved for this item only. Open Original, label title, thumbnail and full video, then Check current post to verify matching posts."
+        pendingPairVerification = (snapshot.entry,profileID,generation)
+        message = "This pair is saved. Verify another post in the same source before treating the lesson as learned."
         return true
     }
     fileprivate func isTeachingExcluded(_ clip: PricoveryClip) -> Bool { isExcluded(clip) }
     fileprivate func teachingSourcePaused(_ owner: URL) -> Bool { !enabledSource(owner.absoluteString) }
+    func openPendingPairVerification() {
+        guard let next = pendingPairVerification else { return }
+        pendingPairVerification = nil
+        guard next.profile == profileID, next.generation == generation, enabledSource(next.owner.absoluteString) else { return }
+        openBrowser(next.owner,openOriginal:true,verifyLesson:true)
+    }
+
     func openBrowser(_ url: URL, correction: Correction? = nil, pair: PricoveryClip? = nil,
-                     openOriginal: Bool = false, post: URL? = nil, liveWeb: WKWebView? = nil) {
+                     openOriginal: Bool = false, post: URL? = nil, liveWeb: WKWebView? = nil, verifyLesson: Bool = false) {
+        verifyOpenedLesson = verifyLesson
         originalWebsite = nil
         originalWebsiteWeb = liveWeb
         if openOriginal {
@@ -5999,7 +6016,7 @@ private final class PricoveryFeedModel: ObservableObject {
         shadowFollow = nil
         guard !replaying, automatic, let owner = clip.accountSource.flatMap(Self.webURL) else { return }
         if directTapeProofs[clip.id] != nil {
-            if shadowSlot.isIdle { for other in Array(cursors.keys) { parkShadow(other) } }
+            if shadowSlot.isIdle { for other in Array(cursors.keys) where !needsCursorContinuation(other) { parkShadow(other) } }
             return
         }
         let profile = profileID, token = generation
@@ -6840,10 +6857,11 @@ private final class PricoveryFeedModel: ObservableObject {
         for _ in 0..<(request.demonstrationKeys == nil ? 2 : 3) {
             guard valid(), !gated, scanner.canAdvance, newAdmissions() < FeedRefillWindow.initialGoal else { break }
             let goal = min(FeedRefillWindow.refillBatch,FeedRefillWindow.initialGoal - newAdmissions())
-            let next = await scanner.more(profile:profile,goal:goal,onGate:{ gated = true })
+            let next = await scanner.more(profile:profile,goal:goal,batchLimit:goal,onGate:{ gated = true })
             guard valid() else { return }
             publish(next)
-            if next.isEmpty && request.demonstrationKeys == nil { break }
+            // A moving lazy-loaded page can yield no fresh admission on one read.
+            // Continue only within the existing bounded loop and live-cursor guard.
         }
         guard valid() else { return }
         Diagnostics.note("feed.scan.unique",hits.count)
@@ -9136,6 +9154,33 @@ private struct PricoveryFeedView: View {
         }.accessibilityLabel("More tools")
     }
 
+    private func descriptionContent(_ clip: PricoveryClip, title: String, caption: String, expanded: Bool) -> some View {
+        let first = title.isEmpty ? caption : title
+        return VStack(alignment:.leading,spacing:7) {
+            Button {
+                withAnimation(reduceMotion ? nil : .easeInOut(duration:0.2)) {
+                    expandedDescriptionID = expanded ? nil : clip.id
+                }
+            } label: {
+                VStack(alignment:.leading,spacing:7) {
+                    Text(first).font(.body.weight(.medium)).lineLimit(expanded ? nil : 3)
+                    if expanded && !title.isEmpty && !caption.isEmpty && caption != title {
+                        Text(caption).font(.body)
+                    }
+                }.frame(maxWidth:.infinity,alignment:.leading).contentShape(Rectangle())
+            }.buttonStyle(.plain)
+                .accessibilityLabel(expanded ? "Collapse description" : "Expand description")
+                .accessibilityValue(first)
+            if expanded {
+                if let creator = clip.creator { Text("Creator: " + creator).font(.footnote) }
+                if !clip.displayTopics.isEmpty {
+                    Text(clip.displayTopics.map { "#" + $0 }.joined(separator:"  ")).font(.footnote)
+                }
+                Text(model.routeSummary(clip)).font(.caption).foregroundStyle(.white.opacity(0.8))
+            }
+        }.frame(maxWidth:.infinity,alignment:.leading)
+    }
+
     @State private var expandedDescriptionID: String?
     private func overlay(_ clip: PricoveryClip, bottom: CGFloat, height: CGFloat) -> some View {
         let liked = isLiked(clip)
@@ -9163,30 +9208,17 @@ private struct PricoveryFeedView: View {
                     let caption = clip.displayCaption ?? ""
                     let firstLine = title.isEmpty ? caption : title
                     if !firstLine.isEmpty {
-                        Button {
-                            withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.2)) {
-                                expandedDescriptionID = expanded ? nil : clip.id
-                            }
-                        } label: {
-                            HStack(alignment: .top, spacing: 6) {
-                                Text(expanded ? "Collapse description" : firstLine).font(.body.weight(.medium)).lineLimit(expanded ? 1 : 3)
-                                Image(systemName: expanded ? "chevron.down" : "chevron.up")
-                                    .font(.caption.weight(.semibold))
-                            }.frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
-                        }.buttonStyle(.plain)
-                            .accessibilityLabel(expanded ? "Collapse description" : "Expand description")
-                            .accessibilityValue(firstLine)
-                    }
-                    if expanded {
-                        ScrollView {
-                            VStack(alignment: .leading, spacing: 7) {
-                                if !title.isEmpty { Text(title).font(.body.weight(.medium)) }
-                                if !caption.isEmpty && caption != title { Text(caption).font(.body) }
-                                if let creator = clip.creator { Text("Creator: " + creator).font(.footnote) }
-                                if !clip.displayTopics.isEmpty { Text(clip.displayTopics.map { "#" + $0 }.joined(separator: "  ")).font(.footnote) }
-                                Text(model.routeSummary(clip)).font(.caption).foregroundStyle(.white.opacity(0.8))
-                            }.frame(maxWidth: .infinity, alignment: .leading).textSelection(.enabled)
-                        }.frame(maxHeight: min(230, max(90, height * 0.38)))
+                        if expanded {
+                            ViewThatFits(in:.vertical) {
+                                descriptionContent(clip,title:title,caption:caption,expanded:true)
+                                    .fixedSize(horizontal:false,vertical:true)
+                                ScrollView {
+                                    descriptionContent(clip,title:title,caption:caption,expanded:true)
+                                }
+                            }.frame(maxHeight:max(44,height - bottom - 160),alignment:.bottomLeading)
+                        } else {
+                            descriptionContent(clip,title:title,caption:caption,expanded:false)
+                        }
                     }
                     let tags = clip.displayTopics
                     if !expanded && !tags.isEmpty {
@@ -9416,6 +9448,10 @@ private struct PricoveryFeedView: View {
             if let id = resumePairID, model.selected == id,
                let player = model.players[id], model.pausedID != id { player.play() }
             resumePairID = nil
+            Task { @MainActor in
+                await Task.yield()
+                model.openPendingPairVerification()
+            }
         }) { snapshot in
             SnapshotPairPicker(snapshot:snapshot,findMore:{
                 model.openBrowser(snapshot.entry,correction:.thumbnail,pair:snapshot.seed)
@@ -9446,11 +9482,15 @@ private struct PricoveryFeedView: View {
                 model.setEnabled(visible && !engineBusy && phase == .active && !showProfiles && panel == nil)
                 model.startBrowserFeed(batch)
             }
+            Task { @MainActor in
+                await Task.yield()
+                model.openPendingPairVerification()
+            }
         }) {
             if let url = model.browserURL {
                 if let original = model.originalWebsite {
                     PricoveryBrowserView(url:url,profileID:model.profileID,autoTeach:false,
-                        startingPost:original,retainedWeb:model.originalWebsiteWeb,onRetry:{
+                        startingPost:original,retainedWeb:model.originalWebsiteWeb,verifyCorrection:model.verifyOpenedLesson,onRetry:{
                             let owner = model.browserOwner ?? url
                             if let source = model.activeProfile.sources.first(where:{ $0.url == owner.absoluteString }),
                                model.setSession(true,source:source) { model.message = "Session allowed. Retry discovery from the website." }
@@ -9904,12 +9944,13 @@ if(!defs.length)return true;
 const page=location.href;
 globalThis.__pricoveryFields=()=>{
   if(location.href!==page||location.origin!==origin)return null;
-  const marked=new Map(),posts=new Set(),rails=[],ignore=new Set(),byPost=new Map();
+  const marked=new Map(),posts=new Set(),rails=[],ignore=new Set(),byPost=new Map(),learned=[];
   const guard='input,textarea,select,form,[contenteditable="true"],[data-age-gate],[id*="captcha" i]';
   for(const [path,role] of defs){
     if(!/^body(?:>[a-z][a-z0-9-]*(?::nth-of-type\([1-9][0-9]*\))?){1,30}$/.test(path))continue;
     const nodes=document.querySelectorAll(path);
     if(!nodes.length||nodes.length>60)continue;
+    learned.push({path,role,nodes:[...nodes].filter(n=>!n.closest?.(guard))});
     for(const n of nodes){
       if(n.closest?.(guard))continue;
       if(role==='post')posts.add(n);
@@ -9922,7 +9963,60 @@ globalThis.__pricoveryFields=()=>{
     for(let i=0;n && i<32;n=n.parentElement,i++)if(set.has(n))return n;
     return null;
   }
-  const scope=n=>ancestor(n,posts)||n?.closest?.('article,[data-post-id],[data-video-id],[role="article"]');
+  const inferred=new Set();
+  const textRoles=new Set(['title','caption','binding','creator','tag']);
+  const protectedMedia=n=>n.mediaKeys||n.closest?.(guard)||['preview','ad','avatar','controls'].includes(marked.get(ancestor(n,marked)))||ancestor(n,ignore);
+  function ownedMedia(root){
+    if(!root||root.closest?.(guard)||/^(body|html|main|nav|header|footer|aside|form)$/i.test(root.localName))return null;
+    const videos=[...root.querySelectorAll('video')].filter(n=>!protectedMedia(n));
+    if(videos.length===1)return videos[0];
+    if(videos.length)return null;
+    const photos=[...root.querySelectorAll('img')].filter(n=>!protectedMedia(n)&&!['thumbnail','preview'].includes(marked.get(ancestor(n,marked)))&&(n.naturalWidth||n.clientWidth||0)>=120&&(n.naturalHeight||n.clientHeight||0)>=120);
+    return photos.length===1?photos[0]:null;
+  }
+  const explicitScope=n=>ancestor(n,posts)||n?.closest?.('article,[data-post-id],[data-video-id],[role="article"]');
+  function rootAt(node,steps){for(let i=0;node&&i<steps;i++)node=node.parentElement;return node}
+  // Infer one repeating card boundary only from two same-role observed sibling samples.
+  for(let i=0;i<learned.length;i++)for(let j=i+1;j<learned.length;j++){
+    const a=learned[i],b=learned[j];
+    if(a.role!==b.role||!textRoles.has(a.role)||a.nodes.length!==1||b.nodes.length!==1)continue;
+    const pa=a.path.split('>'),pb=b.path.split('>');
+    if(pa.length!==pb.length)continue;
+    const diff=pa.map((part,k)=>part===pb[k]?-1:k).filter(k=>k>=0);
+    if(diff.length!==1)continue;
+    const k=diff[0],ma=pa[k].match(/^([a-z][a-z0-9-]*):nth-of-type\([1-9][0-9]*\)$/),mb=pb[k].match(/^([a-z][a-z0-9-]*):nth-of-type\([1-9][0-9]*\)$/);
+    if(!ma||!mb||ma[1]!==mb[1]||k<2||k===pa.length-1)continue;
+    const steps=pa.length-1-k,ra=rootAt(a.nodes[0],steps),rb=rootAt(b.nodes[0],steps);
+    if(!ra||!rb||ra===rb||ra.parentElement!==rb.parentElement||ra.contains(rb)||rb.contains(ra))continue;
+    const va=ownedMedia(ra),vb=ownedMedia(rb);
+    if(!va||!vb||va===vb)continue;
+    const path=pa.map((part,index)=>index===k?ma[1]:part).join('>'),peers=[...document.querySelectorAll(path)];
+    if(peers.length<2||peers.length>60||!peers.includes(a.nodes[0])||!peers.includes(b.nodes[0]))continue;
+    const valid=[],roots=new Set(),media=new Set();let overlap=false;
+    for(const node of peers){
+      const root=rootAt(node,steps),asset=ownedMedia(root);
+      if(!root||root.parentElement!==ra.parentElement||!asset||node.closest?.(guard))continue;
+      if(roots.has(root)||media.has(asset)){overlap=true;break;}
+      roots.add(root);media.add(asset);valid.push({node,root});
+    }
+    if(overlap||!roots.has(ra)||!roots.has(rb))continue;
+    for(const {node,root} of valid){
+      if(!explicitScope(node))inferred.add(root);
+      if(!marked.has(node))marked.set(node,a.role);
+    }
+  }
+  // Exact labels in div-only feeds use a bounded nearest single-media owner.
+  // Never cross main/body or infer a relationship across several players.
+  for(const [node,role] of marked){
+    if(!textRoles.has(role)||explicitScope(node)||ancestor(node,inferred))continue;
+    for(let root=node.parentElement,depth=0;root&&depth<6;root=root.parentElement,depth++){
+      if(/^(body|html|main|nav|header|footer|aside|form)$/i.test(root.localName)||root.closest?.(guard))break;
+      const asset=ownedMedia(root);
+      if(asset){if(!explicitScope(asset)&&!ancestor(asset,inferred))inferred.add(root);break;}
+      if(root.querySelectorAll('video').length>1)break;
+    }
+  }
+  const scope=n=>explicitScope(n)||ancestor(n,inferred);
   const singlePlayer=document.querySelectorAll('video').length===1;
   for(const [node,role] of marked){
     if(!['creator','title','caption','tag','binding','thumbnail','permalink'].includes(role))continue;
@@ -11520,7 +11614,7 @@ private final class PortraitScanner: NSObject, WKNavigationDelegate {
     if(!item)return;
     item.evidencePath=via;
     item.cardEvidence=cardEvidence(n)??item.cardEvidence;
-    if(liveNodes)liveNodes.set(u.href,n);
+    if(liveNodes&&(n.localName==='video'||liveNodes.get(u.href)?.localName!=='video'))liveNodes.set(u.href,n);
     const parent=n.closest?.('article,[data-post-id],[data-video-id],figure');
     const author=parent?.querySelector?.('[rel="author"],[itemprop="author"],[data-username]')?.textContent?.trim();
     if(author && author.length<=60)item.creator=author;
@@ -11991,9 +12085,14 @@ private final class PortraitScanner: NSObject, WKNavigationDelegate {
       const box=node.getBoundingClientRect?.();if(!box)continue;
       const w=Math.min(box.right,innerWidth)-Math.max(0,box.left),h=Math.min(box.bottom,innerHeight)-Math.max(0,box.top);
       if(w<32||h<24)continue;
-      visible.push({row,node,area:w*h,distance:Math.abs((box.top+box.bottom)/2-innerHeight/2)});
+      const center=box.top<=innerHeight/2&&box.bottom>=innerHeight/2;
+      const isPlayer=node.localName==='video'&&row.kind==='directVideo'&&!node.mediaKeys&&!['preview','thumbnail','ad'].includes(layout?.role?.(node));
+      const player=isPlayer&&center&&w*h>=12000&&(node.paused===false||Number(node.readyState)>=2);
+      visible.push({row,node,area:w*h,distance:Math.abs((box.top+box.bottom)/2-innerHeight/2),center,player,isPlayer});
     }
-    visible.sort((a,b)=>a.distance-b.distance||b.area-a.area);
+    // Real visible active/ready player beats an overlaid cover at the center.
+    // A player at the edge cannot steal a centered photo post.
+    visible.sort((a,b)=>Number(b.player)-Number(a.player)||Number(b.center)-Number(a.center)||a.distance-b.distance||Number(b.isPlayer)-Number(a.isPlayer)||b.area-a.area);
     const hit=visible[0];
     if(!hit)return JSON.stringify({status:'No extracted media in view'});
     const {row,node}=hit,detail=mediaText(node);
@@ -13751,7 +13850,7 @@ private struct PricoveryNativeTeaching: View {
             defer { if request == token { work = nil } }
             var gated = false
             var rows = continuing
-                ? await browser.more(profile:account,goal:FeedRefillWindow.initialGoal,onGate:{ gated = true })
+                ? await browser.more(profile:account,goal:FeedRefillWindow.initialGoal,batchLimit:FeedRefillWindow.initialGoal,onGate:{ gated = true })
                 : await browser.begin(entry,profile:account,signedIn:session,onGate:{ gated = true })
             guard request == token, !Task.isCancelled, account == model.profileID,
                   session == signedIn else { browser.close(); return }
@@ -14503,6 +14602,30 @@ private struct PricoveryBrowserView: View {
             }
         }
     }
+    @State private var checkedThumbnail: UIImage?
+    @State private var checkedThumbnailDone = false
+
+    private var teachingThumbnailPreview: some View {
+        VStack(alignment:.leading,spacing:3) {
+            if let checkedThumbnail {
+                Image(uiImage:checkedThumbnail).resizable().scaledToFit().frame(width:68,height:88)
+                    .accessibilityLabel("Fetched thumbnail")
+            } else if checkedThumbnailDone {
+                Text("Thumbnail not fetched").font(.caption2).foregroundStyle(.secondary)
+            } else { ProgressView().frame(width:68,height:44) }
+        }.task(id:liveTeachingCheck?.candidate?.thumbnail) {
+            checkedThumbnail = nil
+            checkedThumbnailDone = false
+            guard let raw = liveTeachingCheck?.candidate?.thumbnail,
+                  PricoveryFeedModel.webURL(raw) != nil else { checkedThumbnailDone = true; return }
+            let photo = PricoveryClip(url:raw,title:"",thumbnail:nil,kind:"image")
+            let result = await feedModel.thumbnail(photo,allowVideoFrame:false)
+            guard !Task.isCancelled,liveTeachingCheck?.candidate?.thumbnail == raw else { return }
+            checkedThumbnail = result
+            checkedThumbnailDone = true
+        }
+    }
+
     private var liveTeachingCheckView: some View {
         VStack(alignment:.leading,spacing:4) {
             Button("Check current post",systemImage:"scope") { checkVisibleTeaching() }
@@ -14519,6 +14642,7 @@ private struct PricoveryBrowserView: View {
             }
             if let result = liveTeachingCheck {
                 Text(result.status).font(.subheadline.weight(.semibold))
+                if result.candidate != nil { teachingThumbnailPreview }
                 if let title = result.title { Text("Title" + (result.titleLabel == true ? " (labelled): " : ": ") + (title.isEmpty ? "None" : title)).lineLimit(2) }
                 if result.title != nil { Text("Description" + (result.descriptionLabel == true ? " (labelled): " : ": ") + (result.description ?? "None")).lineLimit(3) }
                 if let video = result.video, let thumb = result.thumbnail {
@@ -14635,6 +14759,8 @@ private struct PricoveryBrowserView: View {
     }
     @State private var previewRow: SitePrivacy.Evidence?
     @State private var continueLabelling = false
+    @State private var verifyCorrection = false
+    @State private var autoCheckedCorrection = false
     @State private var labelling: SitePrivacy.Role?
     @State private var labelled: [String:String] = [:]
     @State private var inspectorBusy = false
@@ -14915,10 +15041,12 @@ private struct PricoveryBrowserView: View {
     @State private var previewMode = "auto"
     @State private var teachingMode = "auto"
     init(url: URL, profileID: UUID, correction: PricoveryFeedModel.Correction? = nil, pairSeed: PricoveryClip? = nil, autoTeach: Bool = false,
-         startingPost: URL? = nil, retainedWeb: WKWebView? = nil, initialExamples: [FeedObservation] = [], initialIgnored: Set<String> = [],
+         startingPost: URL? = nil, retainedWeb: WKWebView? = nil, verifyCorrection: Bool = false, initialExamples: [FeedObservation] = [], initialIgnored: Set<String> = [],
          onDraft: ((FeedSurvey) -> Void)? = nil, onRetry: @escaping () -> Void,
          sessionAllowed: @escaping (URL) -> Bool, onCollect: @escaping (BrowserFeed) -> Void) {
         _correction = State(initialValue:correction)
+        _verifyCorrection = State(initialValue:verifyCorrection)
+        _continueLabelling = State(initialValue:verifyCorrection)
         self.sessionAllowed = sessionAllowed
         self.pairSeed = pairSeed
         self.autoTeach = autoTeach
@@ -14954,7 +15082,7 @@ private struct PricoveryBrowserView: View {
         if current != openedPost { openedPost = nil; parentListing = nil }
         let rules = SitePrivacy.rules(current, profileID)
         if current != displayedURL {
-            continueLabelling = false
+            if !verifyCorrection { continueLabelling = false }
             evidence = []
             inspectVersion = UUID()
             showInspector = false
@@ -14969,6 +15097,19 @@ private struct PricoveryBrowserView: View {
         if !collecting && !showReview { survey = nil }
         clearPick()
         picking = nil
+        if verifyCorrection && !autoCheckedCorrection {
+            continueLabelling = true
+            notice = "Verify a new post. If its thumbnail or title is wrong, label this layout."
+            Task { @MainActor in
+                for _ in 0..<20 where web.isLoading {
+                    do { try await Task.sleep(nanoseconds:150_000_000) } catch { return }
+                }
+                guard verifyCorrection,!autoCheckedCorrection,!web.isLoading,web.url == current,
+                      feedModel.profileID == profileID else { return }
+                autoCheckedCorrection = true
+                checkVisibleTeaching()
+            }
+        }
         guard autoTeach, !offeredTeaching, !collecting,
               let original = PricoveryProfilePolicy.listingURL(url),
               PricoveryProfilePolicy.listingURL(current) == original else { return }
@@ -15706,7 +15847,7 @@ private struct PricoveryBrowserView: View {
                         fieldMenu
                         Spacer()
                         streamMenu
-                        Button("Done") { continueLabelling = false; notice = "" }
+                        Button("Done") { verifyCorrection = false; continueLabelling = false; notice = "" }
                     }
                 }.padding(.horizontal)
             }

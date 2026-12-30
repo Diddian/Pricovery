@@ -23,7 +23,8 @@ class FeedContract(unittest.TestCase):
         self.assertIn("exploreThreshold = 24", source)
         self.assertIn("exploreBatch = 16", source)
         self.assertIn("remaining <= FeedRefillWindow.exploreThreshold", model)
-        self.assertIn("batchLimit:self.exploreBrowsing ? goal : 4", model)
+        self.assertIn("batchLimit:goal", model)
+        self.assertIn("batchLimit:remaining", model)
         self.assertIn("min(batchLimit,goal)", source)
         self.assertIn(".onChange(of:items.last?.id)", view)
         self.assertIn(".onChange(of:model.refilling)", view)
@@ -195,8 +196,8 @@ class FeedContract(unittest.TestCase):
     def test_teaching_has_a_card_and_queue_entry_point(self):
         for phrase in ('Menu("Correct this media"', 'Button("This is an ad"', 'Button("This is a thumbnail"',
                        'Button("Teach full links"', 'Button("Teach an ad layer"', 'model.teach(clip,as:.thumbnail)', 'model.teach(clip,as:.ad)'):
-            self.assertIn(phrase,source.split('private func more(_ clip:')[1].split('private func overlay(')[0])
-        menu=source.split('private func more(_ clip:')[1].split('private func overlay(')[0]
+            self.assertIn(phrase,source.split('private func more(_ clip:')[1].split('private func descriptionContent(')[0])
+        menu=source.split('private func more(_ clip:')[1].split('private func descriptionContent(')[0]
         self.assertNotIn('model.routeSummary(clip)',menu)
         self.assertNotIn('Section("Teach this website")',menu)
         self.assertIn('if let lesson = correction',source)

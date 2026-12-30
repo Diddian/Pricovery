@@ -189,3 +189,35 @@ otherTitle.textContent='第二段影片';fields[coverPath]='thumbnail';delete fi
 visible=view();check('trace includes exact canonical scanner row, not a title-only match',visible.candidate.url===otherVideo.currentSrc&&visible.title==='第二段影片');
 check('trace distinguishes current raw video, labelled title and absent thumbnail',visible.rawRole==='video'&&visible.rawVideo===true&&visible.rawThumbnail===false&&visible.matchedRoles.includes('title'));
 console.log(count+' role and inspection checks passed including diagnostic trace');
+// B23 device screenshot: a div-only feed, absolute selectors changing only the
+// repeated div index; an image overlays an actual playing video.
+all.splice(0,all.length);for(const k of Object.keys(selectors))delete selectors[k];for(const k of Object.keys(fields))delete fields[k];
+const b24main=make('main',body),outer=make('div',b24main),b24list=make('div',outer);
+const prefix='body>main:nth-of-type(1)>div:nth-of-type(1)>div:nth-of-type(2)>div';
+function b24Card(i,video=true){
+ const root=make('div',b24list),label=make('p',root,{textContent:'貼文 '+i});
+ const image=make('img',root,{src:uri('b24-cover'+i+'.jpg'),naturalWidth:480,naturalHeight:720,
+   getBoundingClientRect:()=>({left:0,top:100,right:400,bottom:700,width:400,height:600})});
+ const player=video?make('video',root,{currentSrc:uri('b24-video'+i+'.mp4'),controls:true,videoWidth:540,videoHeight:920,paused:false,readyState:4,
+   getBoundingClientRect:()=>({left:0,top:80,right:380,bottom:650,width:380,height:570})}):null;
+ selectors[prefix+':nth-of-type('+i+')>p:nth-of-type(1)']=[label];return {root,label,image,player};
+}
+const b24cards=[b24Card(1),b24Card(2),b24Card(3),b24Card(4),b24Card(5,false)];
+const groupPath=prefix+'>p:nth-of-type(1)';selectors[groupPath]=b24cards.map(x=>x.label);
+fields[prefix+':nth-of-type(1)>p:nth-of-type(1)']='caption';
+fields[prefix+':nth-of-type(2)>p:nth-of-type(1)']='title';
+fields[prefix+':nth-of-type(3)>p:nth-of-type(1)']='title';
+call('loadLayout',{fields});
+const b24Layout=globalThis.__pricoveryFields();
+check('screenshot absolute labels attach to their real div-only post/player',b24Layout.field(b24cards[1].player,'title')===b24cards[1].label&&b24Layout.field(b24cards[2].player,'title')===b24cards[2].label);
+check('repeat evidence generalizes title on unseen sibling without overwriting existing caption',b24Layout.field(b24cards[3].player,'title')===b24cards[3].label&&b24Layout.field(b24cards[0].player,'caption')===b24cards[0].label&&!b24Layout.field(b24cards[0].player,'title'));
+let b24Rows=rows();check('production canonical feed carries learned title on unseen post',b24Rows.some(x=>x.url===b24cards[3].player.currentSrc&&x.title===b24cards[3].label.textContent&&x.labelledTitle));
+for(const c of b24cards){c.image.getBoundingClientRect=outside;if(c.player)c.player.getBoundingClientRect=outside;}
+const active=b24cards[3];active.image.getBoundingClientRect=()=>({left:0,top:100,right:400,bottom:700,width:400,height:600});active.player.getBoundingClientRect=()=>({left:0,top:80,right:380,bottom:650,width:380,height:570});
+let b24check=view();check('Check current post chooses actual visible active video, not centered cover',b24check.video===true&&b24check.candidate.url===active.player.currentSrc&&b24check.title===active.label.textContent&&b24check.matchedRoles.includes('title'));
+active.image.getBoundingClientRect=outside;active.player.getBoundingClientRect=()=>({left:0,top:0,right:380,bottom:180,width:380,height:180});b24cards[4].image.getBoundingClientRect=()=>({left:0,top:100,right:400,bottom:700,width:400,height:600});
+b24check=view();check('off-center video cannot steal a real visible photo post',!b24check.video&&b24check.candidate.url===b24cards[4].image.src);
+const textOnly=make('div',b24list),detached=make('p',textOnly,{textContent:'Not a post'});selectors[groupPath].push(detached);
+const multi=make('div',b24list),multiLabel=make('p',multi,{textContent:'Ambiguous'});make('video',multi,{currentSrc:uri('multi1.mp4')});make('video',multi,{currentSrc:uri('multi2.mp4')});selectors[groupPath].push(multiLabel);
+const inferred=globalThis.__pricoveryFields();check('text-only and multi-player siblings cannot receive invented post roles',!inferred.scope(detached)&&!inferred.scope(multiLabel)&&!inferred.role(detached)&&!inferred.role(multiLabel));
+console.log(count+' role and inspection checks passed including device boundary reproduction');
