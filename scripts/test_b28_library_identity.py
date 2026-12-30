@@ -9,7 +9,9 @@ entry=storage[storage.index('    struct Entry:'):storage.index('    struct Playl
 # Hash replaced with lossless identity in fixture (not production). Real stableKey extracted.
 clip=s[s.index('    var stableKey: String {'):s.index('    func allowsPlayback(')]
 recover=s[s.index('    static func refreshedResource('):s.index('    func retrySavedResource(')]
-identity=storage[storage.index('    nonisolated static func postIdentity('):storage.index('    nonisolated static func sourceTitle(') if 'nonisolated static func sourceTitle(' in storage else storage.index('    private func makeEntry(')] if 'static func postIdentity(' in storage else ''
+start = '    fileprivate nonisolated static func postIdentity(' if '    fileprivate nonisolated static func postIdentity(' in storage else '    nonisolated static func postIdentity('
+end = '    fileprivate nonisolated static func sourceTitle(' if '    fileprivate nonisolated static func sourceTitle(' in storage else '    nonisolated static func sourceTitle('
+identity=storage[storage.index(start):storage.index(end) if end in storage else storage.index('    private func makeEntry(')] if 'static func postIdentity(' in storage else ''
 pre='''import Foundation
 struct PricoveryProfilePolicy { static func youtubeID(_ text:String)->String? {nil} }
 struct PricoveryClip {var url:String; var title:String; var thumbnail:String?; var kind:String?=nil; var accountSource:String?=nil; var postLink:String?=nil; var originalPage:String?=nil; var galleryID:String?=nil; var child:Int?=nil; var gallery:[PricoveryClip]?=nil;var id:String {galleryID ?? url}; var isImage:Bool {kind=="image"}}
