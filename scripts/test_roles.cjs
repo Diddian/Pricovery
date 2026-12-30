@@ -65,7 +65,7 @@ check('reject an image as a full video',call('labelSelection',{...roleArgs,role:
 globalThis.__pricoveryTargetValue='earlier';
 check('refuse a stale label',call('labelSelection',roleArgs)==='');
 check('load a page map',call('loadLayout',{fields}));
-const feed=rows();
+globalThis.__pricoveryConditionalRelated=true;const feed=rows();
 for(const [i,n] of [[1,a],[2,b]]){
   const x=feed.find(e=>e.url===n.v.currentSrc);
   check('exact video with its own creator, caption, poster and link '+i,x&&x.creator==='@astro_'+i&&
@@ -74,8 +74,12 @@ for(const [i,n] of [[1,a],[2,b]]){
 check('single verified player takes the place of its own thumbnail link',feed.filter(x=>x.postLink===a.perma.href||x.url===a.perma.href).length===1);
 check('never treat a role as proof that everything else is content',!feed.some(x=>/avatar|poster|tiny|paid|button/.test(x.url)));
 check('genuine unrelated photo kept',has(feed,'scenery.jpg'));
-check('related links separate from gallery',has(feed,'alpha')&&has(feed,'beta')&&!has(feed,'logout')&&!has(feed,'foreign'));
-check('horizontal discovery only on a labelled strip',call('advanceScript')&&rail.scrollLeft>0);
+check('normal queue excludes labelled related links',!has(feed,'alpha')&&!has(feed,'beta'));
+globalThis.__pricoveryRelatedRequest=true;const similar=rows();globalThis.__pricoveryRelatedRequest=false;
+check('related branch discovers safe links only',has(similar,'alpha')&&has(similar,'beta')&&!has(similar,'logout')&&!has(similar,'foreign'));
+call('advanceScript');check('normal refill leaves related strip still',rail.scrollLeft===0);
+check('explicit related advance moves taught strip',call('advanceScript',{relatedOnly:true})&&rail.scrollLeft>0);
+globalThis.__pricoveryConditionalRelated=false;check('single direction or ordinary source keeps existing related discovery',has(rows(),'alpha'));
 const list=JSON.parse(call('inventory')), v=list.find(x=>x.role==='video'), ad=list.find(x=>x.role==='ad');
 check('covered player visible in inspector',v?.covered&&v.playing&&v.canUse);
 check('ad cannot be taught',ad&&!ad.canUse);

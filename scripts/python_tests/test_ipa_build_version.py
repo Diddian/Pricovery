@@ -28,7 +28,7 @@ class IPANameTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr+result.stdout)
         self.assertEqual(result.stdout.strip(), f'Pricovery-Build-{number}-test.ipa')
     def test_original(self): self.assert_name(self.run_case(xc='    "APP_BUILD": "21",\n'))
-    def test_actual_adapter(self): self.assert_name(self.run_case(adapter=True), number=25)
+    def test_actual_adapter(self): self.assert_name(self.run_case(adapter=True), number=26)
     def test_native_duplicate_configs(self): self.assert_name(self.run_case(pbx='\tAPP_BUILD = 21;\n\tAPP_BUILD = 21;\n'))
     def test_conflicting_configs(self): self.assertNotEqual(self.run_case(pbx='APP_BUILD = 21;\nAPP_BUILD = 18;\n').returncode, 0)
     def test_conflicting_formats(self): self.assertNotEqual(self.run_case(xc='"APP_BUILD": "21",\n',pbx='APP_BUILD = 18;\n').returncode, 0)

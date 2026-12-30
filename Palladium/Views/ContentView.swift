@@ -1896,6 +1896,7 @@ private enum FeedEvent: String {
     case observedMedia, demonstrationSkipped, pairedPosterSkipped, nextControl, horizontalMove, advanceAttempt, noSafeAdvance, validated, freshPlayable
     case imageAuth, imageSize, imageType, imageDecode, previewed, continued, extractorPage, extractorEnd, extractorError
     case queued, playable, excluded, rejected, noMatch, exhausted, stalled, retry, limit, navigationFailed, readFailed, prompt, disabled, capacity, duplicateBatch, missingSource
+    case relatedScan, relatedUnavailable, relatedEmpty, relatedQueued
 }
 private struct SourceActivity {
     let number: Int
@@ -1951,6 +1952,10 @@ private struct SourceActivity {
         case .extractorEnd: return "No further playlist pages."
         case .extractorError: return "The extractor could not read this source."
         case .previewed: return "Checking for posts beyond the examples."
+        case .relatedScan: return "Like: checking this post’s taught right branch."
+        case .relatedUnavailable: return "Like saved; exact original post or safe right movement unavailable."
+        case .relatedEmpty: return "Right branch moved but found no new related videos."
+        case .relatedQueued: return "Related videos queued first; validating before replacing upcoming order."
         default: return "Waiting for a scan."
         }
     }
@@ -2116,6 +2121,7 @@ private struct FeedContinuation: Codable, Equatable {
     var movements: [FeedDirection] {
         [direction] + (additionalDirections ?? []).filter { $0 != direction && $0 != .auto }
     }
+    var hasRelatedRight: Bool { movements.contains(.right) && movements.contains(where:{ $0 != .right && $0 != .auto }) }
     mutating func setMovements(_ values: [FeedDirection]) {
         var unique: [FeedDirection] = []
         for value in values where !unique.contains(value) && value != .auto { unique.append(value) }
@@ -4506,7 +4512,7 @@ private final class PricoveryFeedModel: ObservableObject {
         return pages.dropFirst(index + 1).filter { playableCandidate($0) && validatedIDs.contains($0.id) }.count
     }
     private func refillListings() {
-        guard originalWebsiteWeb == nil, interestWebsiteWeb == nil else { return }
+        guard originalWebsiteWeb == nil, interestWebsiteWeb == nil, relatedScanWork == nil else { return }
         let windows = refillWindows()
         let owners = activeProfile.sources.filter(\.isEnabled).compactMap { Self.webURL($0.url) }
         func window(_ url: URL) -> FeedRefillWindow { windows[url.absoluteString,default:FeedRefillWindow()] }
@@ -4870,6 +4876,8 @@ private final class PricoveryFeedModel: ObservableObject {
         lastExploreRefillAnchor = nil
         websiteLikeWork?.cancel()
         websiteLikeWork = nil
+        relatedScanWork?.cancel(); relatedScanWork = nil
+        relatedScanToken = UUID(); relatedPriority.removeAll(); relatedAnchor = nil
         websiteLikes.removeAll()
         directTapeProofs.removeAll()
         shadowRequiredTapes.removeAll()
@@ -5135,7 +5143,7 @@ private final class PricoveryFeedModel: ObservableObject {
             return false
         }
         profiles = updated
-        if value > 0 { cachePoster(clip) }
+        if value > 0 { cachePoster(clip); fetchLikedRelated(clip) }
         reactions[clip.id] = value == 0 ? nil : value
         rankPending()
         message = value == 0 ? "Feedback removed" : value > 0 ? "More like this" : "Less like this"
@@ -5311,12 +5319,54 @@ private final class PricoveryFeedModel: ObservableObject {
     @Published private var pending: [PricoveryClip] = []
     private var seenIDs = Set<String>()
     private var learnedThisSession = Set<String>()
+    private var relatedScanWork: Task<Void,Never>?
+    private var relatedScanToken = UUID()
+    private var relatedPriority = Set<String>()
+    private var relatedAnchor: String?
+    private func fetchLikedRelated(_ clip: PricoveryClip) {
+        guard let owner = clip.accountSource.flatMap(Self.webURL), enabledSource(owner.absoluteString),
+              SitePrivacy.rules(entryURL(owner),profileID).continuation?.hasRelatedRight == true else { return }
+        relatedScanWork?.cancel()
+        let token = UUID(), account = profileID, stamp = generation
+        relatedScanToken = token; relatedAnchor = clip.id; relatedPriority.removeAll()
+        report(owner,.relatedScan)
+        relatedScanWork = Task { @MainActor [weak self] in
+            guard let self else { return }
+            defer { if self.relatedScanToken == token { self.relatedScanWork = nil; self.refillListings() } }
+            guard !Task.isCancelled, self.profileID == account, self.generation == stamp,
+                  let web = await self.verifiedOriginal(clip,owner:owner), web.superview == nil else {
+                if self.relatedScanToken == token { self.report(owner,.relatedUnavailable) }
+                return
+            }
+            guard self.relatedScanToken == token, self.selected == clip.id else { return }
+            let rows = await PortraitScanner.likedRightBranch(web,profile:account,entry:self.entryURL(owner))
+            guard !Task.isCancelled, self.relatedScanToken == token, self.generation == stamp,
+                  self.profileID == account, self.selected == clip.id, self.enabledSource(owner.absoluteString) else { return }
+            guard let rows else { self.report(owner,.relatedUnavailable); return }
+            // Preserve the current post, history and fallback queue. Validated related posts
+            // take priority immediately after the liked post, not after the old backlog.
+            let videos = rows.filter { !$0.isImage && $0.stableKey != clip.stableKey }.prefix(5).map { row -> PricoveryClip in
+                var item = row; item.accountSource = owner.absoluteString; return item
+            }
+            self.relatedPriority = Set(videos.map(\.stableKey))
+            guard !videos.isEmpty else { self.report(owner,.relatedEmpty); return }
+            self.append(videos)
+            self.rankPending()
+            if !self.dragLock, self.scrubbingID == nil, let index = self.clips.firstIndex(where:{ $0.id == clip.id }) {
+                let tail = Array(self.clips.dropFirst(index+1))
+                self.clips = Array(self.clips.prefix(index+1)) + tail.filter{ self.relatedPriority.contains($0.stableKey) } + tail.filter{ !self.relatedPriority.contains($0.stableKey) }
+            }
+            self.report(owner,.relatedQueued,videos.count)
+        }
+    }
     private func rankPending() {
         guard pending.count > 1 else { return }
         // Keep the candidate currently under validation in place.
         guard !dragLock, scrubbingID == nil else { pendingReorder = true; return }
         let head = pending[0]
-        pending = [head] + mixed(order(Array(pending.dropFirst())), held:head)
+        let tail = Array(pending.dropFirst())
+        let priority = tail.filter { relatedPriority.contains($0.stableKey) }
+        pending = [head] + priority + mixed(order(tail.filter { !relatedPriority.contains($0.stableKey) }), held:head)
     }
     private var pageOffsets: [URL: Int] = [:]
     private var extractorTurn = Set<URL>()
@@ -5414,7 +5464,13 @@ private final class PricoveryFeedModel: ObservableObject {
         guard players[clip.id] != nil || images[clip.id] != nil else { return }
         validatedIDs.insert(clip.id)
         reportClip(clip,.validated)
-        clips.append(clip)
+        if relatedPriority.contains(clip.stableKey), !dragLock, scrubbingID == nil,
+           let relatedAnchor, let index = clips.firstIndex(where:{ $0.id == relatedAnchor }),
+           selected == relatedAnchor || clips.dropFirst(index+1).contains(where:{ $0.id == selected && relatedPriority.contains($0.stableKey) }) {
+            var next = index+1
+            while next < clips.count && relatedPriority.contains(clips[next].stableKey) { next += 1 }
+            clips.insert(clip,at:next)
+        } else { clips.append(clip) }
         reportClip(clip,.playable)
         if let source = clip.accountSource, let count = activity[source]?.counts[.playable] {
             Diagnostics.note("discovery.validated.inventory",count)
@@ -9381,7 +9437,11 @@ private struct PricoveryFeedView: View {
                 .allowsHitTesting(false)
             HStack(alignment: .bottom, spacing: 12) {
                 VStack(alignment: .leading, spacing: 9) {
-                    HStack(spacing:6) {
+                    let title = clip.displayTitle == "/" ? "" : clip.displayTitle
+                    let caption = clip.displayCaption ?? ""
+                    let firstLine = title.isEmpty ? caption : title
+                    let header = Group {
+                        HStack(spacing:6) {
                         Text(host)
                             .font(.subheadline.bold()).lineLimit(1)
                         if clip.isImage || hasConfirmedNoAudio(clip) {
@@ -9392,21 +9452,23 @@ private struct PricoveryFeedView: View {
                             Text("\((clip.child ?? 0) + 1)/\(gallery.count)").font(.caption.monospacedDigit())
                         }
                     }
-                    let title = clip.displayTitle == "/" ? "" : clip.displayTitle
-                    let caption = clip.displayCaption ?? ""
-                    let firstLine = title.isEmpty ? caption : title
-                    if !firstLine.isEmpty {
-                        if expanded {
-                            ViewThatFits(in:.vertical) {
+                    }
+                    if expanded && !firstLine.isEmpty {
+                        ViewThatFits(in:.vertical) {
+                            VStack(alignment:.leading,spacing:9) {
+                                header
                                 descriptionContent(clip,title:title,caption:caption,expanded:true)
-                                    .fixedSize(horizontal:false,vertical:true)
-                                ScrollView {
+                            }.fixedSize(horizontal:false,vertical:true)
+                            ScrollView {
+                                VStack(alignment:.leading,spacing:9) {
+                                    header
                                     descriptionContent(clip,title:title,caption:caption,expanded:true)
                                 }
-                            }.frame(maxHeight:max(44,height - bottom - 160),alignment:.bottomLeading)
-                        } else {
-                            descriptionContent(clip,title:title,caption:caption,expanded:false)
-                        }
+                            }.defaultScrollAnchor(.top)
+                        }.frame(maxHeight:max(44,height - bottom - 160),alignment:.bottomLeading)
+                    } else {
+                        header
+                        if !firstLine.isEmpty { descriptionContent(clip,title:title,caption:caption,expanded:false) }
                     }
                     let tags = clip.displayTopics
                     if !expanded && !tags.isEmpty {
@@ -10184,7 +10246,7 @@ globalThis.__pricoveryFields=()=>{
     for(let i=0;n && i<32;n=n.parentElement,i++)if(set.has(n))return n;
     return null;
   }
-  const inferred=new Set();
+  const inferred=new Set(), virtualFamilies=new Map();
   const textRoles=new Set(['title','caption','binding','creator','tag']);
   const protectedMedia=n=>n.mediaKeys||n.closest?.(guard)||['preview','ad','avatar','controls'].includes(marked.get(ancestor(n,marked)))||ancestor(n,ignore);
   function ownedMedia(root){
@@ -10210,8 +10272,19 @@ globalThis.__pricoveryFields=()=>{
     const steps=pa.length-1-k,ra=rootAt(a.nodes[0],steps),rb=rootAt(b.nodes[0],steps);
     if(!ra||!rb||ra===rb||ra.parentElement!==rb.parentElement||ra.contains(rb)||rb.contains(ra))continue;
     const va=ownedMedia(ra),vb=ownedMedia(rb);
-    if(!va||!vb||va===vb)continue;
     const path=pa.map((part,index)=>index===k?ma[1]:part).join('>'),peers=[...document.querySelectorAll(path)];
+    // Some reels feeds recycle a few sibling text slots around one separate player.
+    // Learn their structure without assuming slot 1, 2 or 3 is always current.
+    if(!va&&!vb&&a.role==='title'&&(!explicitScope(ra)||explicitScope(ra)===ra)&&(!explicitScope(rb)||explicitScope(rb)===rb)){
+      const members=learned.filter(x=>x.role==='title'&&x.nodes.length===1&&x.path.split('>').length===pa.length&&x.path.split('>').every((part,index)=>index===k?part.replace(/:nth-of-type\([1-9][0-9]*\)$/,'')===ma[1]:part===pa[index])).map(x=>x.nodes[0])
+        .map(node=>({node,root:rootAt(node,steps)}))
+        .filter(x=>x.root&&x.root.parentElement===ra.parentElement&&!ownedMedia(x.root)&&(!explicitScope(x.root)||explicitScope(x.root)===x.root));
+      const roots=new Map(members.map(x=>[x.root,x.node]));
+      if(roots.size>=2&&roots.size<=12&&roots.has(ra)&&roots.has(rb)){
+        virtualFamilies.set(path,{roots,steps});
+      }
+    }
+    if(!va||!vb||va===vb)continue;
     if(peers.length<2||peers.length>60||!peers.includes(a.nodes[0])||!peers.includes(b.nodes[0]))continue;
     const valid=[],roots=new Set(),media=new Set();let overlap=false;
     for(const node of peers){
@@ -10237,11 +10310,52 @@ globalThis.__pricoveryFields=()=>{
       if(root.querySelectorAll('video').length>1)break;
     }
   }
-  const scope=n=>explicitScope(n)||ancestor(n,inferred);
-  const singlePlayer=document.querySelectorAll('video').length===1;
+  const baseScope=n=>explicitScope(n)||ancestor(n,inferred);
+  const players=[...document.querySelectorAll('video')];
+  const singlePlayer=players.length===1, player=singlePlayer?players[0]:null;
+  const virtualRoots=new Set();
+  let activeVirtualRoot=null;
+  function visibleRatio(node){
+    if(!node?.isConnected||node.closest?.('[hidden],[aria-hidden="true"],[inert]')||node.closest?.(guard))return 0;
+    const r=node.getBoundingClientRect?.();
+    if(!r||r.width<=0||r.height<=0)return 0;
+    if(typeof getComputedStyle==='function'){
+      const st=getComputedStyle(node);if(st.display==='none'||st.visibility==='hidden'||Number(st.opacity)===0)return 0;
+    }
+    const w=Math.max(0,Math.min(innerWidth,r.right)-Math.max(0,r.left));
+    const h=Math.max(0,Math.min(innerHeight,r.bottom)-Math.max(0,r.top));
+    return w*h/(r.width*r.height);
+  }
+  function explicitActive(root){
+    const current=root.getAttribute?.('aria-current');
+    return !!(current&&current!=='false')||root.getAttribute?.('aria-selected')==='true'||
+      root.getAttribute?.('data-active')==='true'||root.getAttribute?.('data-state')==='active'||
+      root.getAttribute?.('data-state')==='current';
+  }
+  function identity(root){return root?.getAttribute?.('data-post-id')||root?.getAttribute?.('data-video-id')||null;}
+  const bindPlayer=!!player&&!protectedMedia(player)&&(!baseScope(player)||baseScope(player)===player)&&visibleRatio(player)>0.25;
+  if(virtualFamilies.size===1){
+    const [familyPath,family]=[...virtualFamilies.entries()][0], members=[...family.roots.entries()];
+    if(members.every(([root])=>!player||!root.contains(player))){
+      for(const [root] of members)virtualRoots.add(root);
+      const visible=members.filter(([root,node])=>visibleRatio(root)>0.05&&visibleRatio(node)>0.2&&
+        (!identity(player)||!identity(root)||identity(player)===identity(root)));
+      const matching=visible.filter(([root])=>identity(player)&&identity(root)===identity(player));
+      const active=visible.filter(([root])=>explicitActive(root));
+      // Require a uniquely identified or visible active slot. Never guess among equally visible titles.
+      if(matching.length===1)activeVirtualRoot=matching[0][0];
+      else if(matching.length===0&&active.length===1)activeVirtualRoot=active[0][0];
+      else if(matching.length===0&&active.length===0&&visible.length===1)activeVirtualRoot=visible[0][0];
+      if(activeVirtualRoot){
+        // Re-evaluate the exact DOM every read; do not cache titles or slot indexes across swipes.
+        for(const [root,node] of members)if(!marked.has(node)){marked.set(node,'title');inferredPaths.set(node,familyPath);}
+      }
+    }
+  }
+  const scope=n=>(bindPlayer&&n===player?activeVirtualRoot:null)||baseScope(n)||ancestor(n,virtualRoots);
   for(const [node,role] of marked){
     if(!['creator','title','caption','tag','binding','thumbnail','permalink'].includes(role))continue;
-    const root=scope(node)||(singlePlayer?document.body:null);
+    const root=scope(node)||(singlePlayer&&!virtualRoots.size?document.body:null);
     if(!root)continue;
     if(!byPost.has(root))byPost.set(root,new Map());
     const row=byPost.get(root);
@@ -10255,7 +10369,7 @@ globalThis.__pricoveryFields=()=>{
   }
   const role=n=>marked.get(ancestor(n,ignore))||marked.get(ancestor(n,marked))||'';
   const excluded=n=>!!ancestor(n,ignore)||['creator','title','caption','tag','binding'].includes(role(n));
-  const rowFor=n=>{const root=scope(n);return root?byPost.get(root):(singlePlayer?byPost.get(document.body):undefined)};
+  const rowFor=n=>{const root=scope(n);return root?byPost.get(root):(singlePlayer&&!virtualRoots.size?byPost.get(document.body):undefined)};
   const field=(n,key)=>rowFor(n)?.get(key);
   const ambiguous=(n,key)=>rowFor(n)?.has(key)&&rowFor(n)?.get(key)===null;
   function exactPath(node){
@@ -10284,7 +10398,7 @@ globalThis.__pricoveryFields=()=>{
       const conflict=current&&ambiguous(active,key);
       const raw=inView?String(n.textContent||'').trim().replace(/\s+/g,' ').slice(0,240):'';
       const target=inView?exactPath(n):'';
-      const status=!n?'No match':!inView?'Off-screen or hidden':!raw?'No visible text':conflict?'Ambiguous current-post label':current?'Current post':activeRoot?'Visible, other post':'Visible, post not identified';
+      const status=!n?'No match':!inView?'Off-screen or hidden':!raw?'No visible text':conflict?'Ambiguous current-post label':current?'Current post':root&&root===activeVirtualRoot?'Active slide · media not linked':activeRoot?'Visible, other post':'Visible, post not identified';
       rows.push({path,role:key,text:raw,selector:target,tag:n?.localName||'',status,visible:inView,current,inferred});
     }
     for(const [path,key] of defs){
@@ -11603,6 +11717,7 @@ globalThis.__pricoveryAdaptive=null;
 globalThis.__pricoveryFields=null;
 globalThis.__pricoveryMedia=media;
 globalThis.__pricoveryMode=typeof previewMode==="string"?previewMode:"auto";
+globalThis.__pricoveryConditionalRelated=typeof conditionalRelated==="boolean"&&conditionalRelated;
 globalThis.__pricoveryPair=typeof pairRoute==="string"&&pairRoute?{route:pairRoute,idKey:typeof pairIDKey==="string"?pairIDKey:""}:null;
 globalThis.__pricoveryDetail=typeof detail!=="undefined"&&detail===true;
 if(typeof detectPosts!=='undefined'&&detectPosts&&/^https:\/\/(?:m\.|www\.)?youtube\.com\/(?:shorts|watch)(?:[/?#]|$)/i.test(location.href||''))return true;
@@ -11732,6 +11847,7 @@ return true;
         let findPosts = await run(web, applyRules,
             arguments: ["origin":"https://" + host, "hidden":saved.enabled ? saved.hidden : [], "media":saved.media ?? "",
                         "previewMode":saved.previewMode ?? "auto","detail":detail,
+                        "conditionalRelated":(draft?.continuation ?? saved.continuation)?.hasRelatedRight == true,
                         "pairRoute":pairedReplay && !detail && saved.continuation?.explicitThumbnailPair == true ? saved.continuation?.route ?? "" : "",
                         "pairIDKey":saved.continuation?.idKey ?? "",
                         "detectPosts":status == 0 && !detail && saved.media?.hasPrefix("resource:") != true],
@@ -11804,12 +11920,13 @@ private final class PortraitScanner: NSObject, WKNavigationDelegate {
   const adSelector='[data-ad-slot],[data-ad-unit],[data-sponsored="true"],[aria-label="Sponsored" i],[aria-label="Advertisement" i],.ad-container,.ad-slot,.sponsored,ins.adsbygoogle,[data-pricovery-hidden]';
   // These caches belong to one synchronous read. Virtualized slots may change on the next read.
   const layout=globalThis.__pricoveryFields?.();
+  const relatedScan=globalThis.__pricoveryRelatedRequest===true, conditionalRelated=globalThis.__pricoveryConditionalRelated===true;
   const adNodes=new Set(),repeated=new Set(),checked=new Set();
   const suppressed=e=>{
     if(!e)return false;
     if(checked.has(e))return adNodes.has(e);
     checked.add(e);
-    if(!e.closest?.(adSelector)&&!layout?.excluded(e))return false;
+    if(!e.closest?.(adSelector)&&!layout?.excluded(e)&&!(conditionalRelated&&!relatedScan&&layout?.rails.some(rail=>rail.contains(e))))return false;
     adNodes.add(e);
     return true;
   };
@@ -12229,7 +12346,7 @@ private final class PortraitScanner: NSObject, WKNavigationDelegate {
         if(observedVideo&&res){card.thumbnail=res.href;card.evidencePath='Labelled thumbnail → observed video'}
       }
     }
-    for(const rail of layout.rails.slice(0,6)){
+    if(relatedScan||!conditionalRelated)for(const rail of layout.rails.slice(0,6)){
       if(suppressed(rail))continue;
       for(const a of Array.from(rail.querySelectorAll('a[href]')).slice(0,24)){
         if(suppressed(a)||a.hasAttribute?.('download')||a.closest?.('form,button,[role="button"]'))continue;
@@ -12613,9 +12730,14 @@ private final class PortraitScanner: NSObject, WKNavigationDelegate {
         }
         return result
     }
-    static func read(_ web: WKWebView) async -> Result? {
+    static func read(_ web: WKWebView, includeRelated: Bool = false) async -> Result? {
         do {
-            guard let json = await SitePrivacy.run(web, script, as: String.self), !Task.isCancelled else { return nil }
+            let code = includeRelated ? """
+            const previous=globalThis.__pricoveryRelatedRequest;
+            try{globalThis.__pricoveryRelatedRequest=true;return \(script);}
+            finally{globalThis.__pricoveryRelatedRequest=previous;}
+            """ : script
+            guard let json = await SitePrivacy.run(web, code, as: String.self), !Task.isCancelled else { return nil }
             var parsed = try JSONDecoder().decode(Result.self, from: Data(json.utf8))
             if let cards = parsed.matcherCards, !cards.isEmpty, let page = web.url, page.scheme == "https" {
                 let matches = await PythonFlowRunner.pricoveryRecognize(page:page.absoluteString,links:cards.map(\.url))
@@ -12849,6 +12971,42 @@ return done();
               !Task.isCancelled, sameListing(address,web.url,detail:false) else { return nil }
         return try? JSONDecoder().decode(FeedPosition.self,from:Data(raw.utf8))
     }
+    static func likedRightBranch(_ web: WKWebView, profile: UUID, entry: URL) async -> [PricoveryClip]? {
+        guard let page = web.url, page.host == entry.host, !web.isLoading,
+              web.superview == nil, !Task.isCancelled else { return nil }
+        let backing = renderListing(web)
+        defer { if let backing { web.removeFromSuperview(); backing.removeFromSuperview() } }
+        let status = await SitePrivacy.checkPrompts(web,page:page,enabled:false,scanning:false)
+        guard (status == 0 || status == 4), page == web.url else { return nil }
+        await SitePrivacy.applyFields(web,page:page,profile:profile,lesson:entry)
+        guard let before = await read(web), page == web.url, !Task.isCancelled else { return nil }
+        let script = "return " + advanceScript.trimmingCharacters(in:.whitespacesAndNewlines)
+        let labelledMoved = await SitePrivacy.run(web,script,arguments:["reverseStep":false,"relatedOnly":true],as:Bool.self) == true
+        var plan = SitePrivacy.rules(entry,profile).continuation ?? FeedContinuation()
+        plan.direction = .right
+        if !labelledMoved {
+            guard await position(web,action:"move",plan:plan)?.moved == true else { return nil }
+        }
+        try? await Task.sleep(nanoseconds:500_000_000)
+        guard !Task.isCancelled, page == web.url, let after = await read(web,includeRelated:true) else { return nil }
+        let old = Set(before.items.map(\.stableKey))
+        if labelledMoved {
+            let raw = await SitePrivacy.run(web,"""
+            const layout=globalThis.__pricoveryFields?.();
+            const urls=new Set();
+            for(const rail of layout?.rails||[]){for(const node of rail.querySelectorAll('a[href],video,source')){
+              const r=node.getBoundingClientRect?.(), box=rail.getBoundingClientRect?.();
+              if(!r||!box||r.right<=box.left||r.left>=box.right||r.bottom<=box.top||r.top>=box.bottom)continue;
+              for(const value of [node.href,node.currentSrc,node.src])if(value)urls.add(value.split('#')[0]);
+            }}
+            return JSON.stringify([...urls].slice(0,80));
+            """,as:String.self)
+            guard page == web.url, let raw, let values = try? JSONDecoder().decode([String].self,from:Data(raw.utf8)) else { return nil }
+            let urls=Set(values)
+            return after.items.filter { !$0.isImage && (urls.contains($0.url) || $0.postLink.map(urls.contains) == true) }
+        }
+        return after.items.filter { !$0.isImage && !old.contains($0.stableKey) }
+    }
     static func advance(_ web: WKWebView, plan: FeedContinuation) async -> Bool {
         await advanceAction(web,plan:plan) != nil
     }
@@ -12877,7 +13035,7 @@ return done();
   const backward=typeof reverseStep==='boolean'&&reverseStep;
   // Only an explicitly labelled related row can move horizontally. Never swipe a gallery.
   const layout=globalThis.__pricoveryFields?.();
-  if(layout)for(const rail of layout.rails.slice(0,6)){
+  if(((typeof relatedOnly==='boolean'&&relatedOnly)||globalThis.__pricoveryConditionalRelated!==true)&&layout)for(const rail of layout.rails.slice(0,6)){
     if(!rail.clientWidth||rail.scrollWidth<=rail.clientWidth+1||layout.excluded(rail)||
        rail.closest?.('form,dialog,[aria-modal="true"],[data-pricovery-hidden],[data-sponsored]'))continue;
     const spent=globalThis.__pricoveryRailMoves??=new WeakMap();
@@ -12887,6 +13045,7 @@ return done();
     rail.scrollBy({left:(backward?-1:1)*(rtl?-1:1)*Math.floor(rail.clientWidth*.85),behavior:'instant'});
     if(was!==rail.scrollLeft){spent.set(rail,Math.max(0,(spent.get(rail)||0)+(backward?-1:1)));return true;}
   }
+  if(typeof relatedOnly==='boolean'&&relatedOnly)return false;
   const point=document.elementFromPoint(innerWidth/2,innerHeight/2);
   const skip='[data-ad-slot],[data-ad-unit],[data-sponsored="true"],[aria-label="Sponsored" i],[aria-label="Advertisement" i],.ad-container,.ad-slot,.sponsored,ins.adsbygoogle,[data-pricovery-hidden],dialog,[aria-modal="true"]';
   const selector=globalThis.__pricoveryMedia;
@@ -13358,6 +13517,9 @@ return JSON.stringify([location.href,root?.scrollLeft,root?.scrollTop,playable,l
             ?? entry.map { FeedContinuation.pattern($0) } ?? FeedContinuation()
         if plan.direction == .auto, let motion = DiscoveryMemory.load(profile).preferredDirection,
            let direction = FeedDirection(rawValue:motion) { plan.direction = direction }
+        if passive && !requireAdvance && plan.hasRelatedRight {
+            plan.setMovements(plan.movements.filter { $0 != .right })
+        }
         let directions = [plan.direction] + (plan.additionalDirections ?? []).filter { $0 != plan.direction }
         var attemptsByDirection: [FeedDirection:Int] = [:]
         var exhaustedDirections = Set<FeedDirection>()
@@ -15268,24 +15430,36 @@ private struct PricoveryBrowserView: View {
             Button("Check current post",systemImage:"scope") { checkVisibleTeaching() }
                 .disabled(liveCheckBusy || savingPick || collecting || web.isLoading)
             if liveCheckBusy { ProgressView() }
-            DisclosureGroup("Learned positions · \(displayedTeachingRules.count)") {
-                if displayedTeachingRules.isEmpty { Text("No labels applied to this layout.") }
-                ForEach(displayedTeachingRules.keys.sorted(),id:\.self) { path in
-                    VStack(alignment:.leading,spacing:1) {
-                        Text(SitePrivacy.Role(rawValue:displayedTeachingRules[path] ?? "")?.title ?? "Label").fontWeight(.semibold)
-                        Text(path).foregroundStyle(.secondary).font(.caption2).lineLimit(2)
-                    }
-                }
-            }
             if let result = liveTeachingCheck {
                 Text(result.status).font(.subheadline.weight(.semibold))
-                liveTextEvidence(result)
-                if result.candidate != nil { teachingThumbnailPreview }
-                if let title = result.title { Text("Title" + (result.titleLabel == true ? " (labelled): " : ": ") + (title.isEmpty ? "None" : title)).lineLimit(2) }
-                if result.title != nil { Text("Description" + (result.descriptionLabel == true ? " (labelled): " : ": ") + (result.description ?? "None")).lineLimit(3) }
+                if let title = result.title, result.titleLabel == true, !title.isEmpty {
+                    Text(title).font(.body.weight(.medium)).lineLimit(2)
+                } else if let row = result.textAudit?.first(where:{ $0.role == "title" && $0.visible && !$0.text.isEmpty && ($0.current || $0.status.hasPrefix("Active slide")) }) {
+                    Text(row.text).font(.body.weight(.medium)).lineLimit(2)
+                    Text(row.current ? "Current title" : "Text found; media link unverified").foregroundStyle(.secondary)
+                } else {
+                    Text("No verified current title").foregroundStyle(.secondary)
+                }
+                if let caption = result.description, !caption.isEmpty { Text(caption).lineLimit(2) }
                 if let video = result.video, let thumb = result.thumbnail {
                     Text("Video: " + (video ? "Observed" : "Not verified") + " · Thumbnail: " + (thumb ? "Observed" : "None"))
                 }
+                Picker("Verify role",selection:$verificationRole) {
+                    ForEach([SitePrivacy.Role.title,.caption,.binding,.photo,.video,.thumbnail,.ad],id:\.rawValue) { Text($0.title).tag($0) }
+                }.pickerStyle(.menu)
+                    .onChange(of:verificationRole) { _,_ in liveSamples.confirmed.removeAll(); liveCheckFeedback = "Check this role separately." }
+                if result.description == nil { Button("Description absent (optional)") { liveCheckFeedback = "No description observed; absence acknowledged. No label learned." } }
+                HStack {
+                    Text(liveSamples.confirmed.count == 2 ? "Next: blind third post" : "Samples: \(liveSamples.confirmed.count)/3").fontWeight(.semibold)
+                    Spacer()
+                    Button("Matches") { checkVisibleTeaching(confirm:true) }
+                        .disabled(liveCheckBusy || result.verification(verificationRole) == nil || liveSamples.confirmed.count >= 3)
+                    Button("Needs correction") { liveCheckFeedback = "No match recorded. Use Label this layout, then check again." }
+                }
+                if !liveCheckFeedback.isEmpty { Text(liveCheckFeedback).foregroundStyle(.secondary) }
+                DisclosureGroup("Capture details") {
+                    liveTextEvidence(result)
+                    if result.candidate != nil { teachingThumbnailPreview }
                 DisclosureGroup("1 · Website capture") {
                     let role = result.rawRole ?? "None"
                     let video = result.rawVideo == true ? "Yes" : "No"
@@ -15300,22 +15474,19 @@ private struct PricoveryBrowserView: View {
                 }
                 Text("2 · Extracted candidate: " + (result.evidence ?? "None")).foregroundStyle(.secondary)
                 Text("3 · Tapes: " + (tapeCheck.isEmpty ? "No matching result" : tapeCheck)).foregroundStyle(.secondary)
-                Picker("Verify role",selection:$verificationRole) {
-                    ForEach([SitePrivacy.Role.title,.caption,.binding,.photo,.video,.thumbnail,.ad],id:\.rawValue) { Text($0.title).tag($0) }
-                }.pickerStyle(.menu)
-                    .onChange(of:verificationRole) { _,_ in liveSamples.confirmed.removeAll(); liveCheckFeedback = "Check this role separately." }
-                if result.description == nil { Button("Description absent (optional)") { liveCheckFeedback = "No description observed; absence acknowledged. No label learned." } }
-                HStack {
-                    Text(liveSamples.confirmed.count == 2 ? "Next: blind third post" : "Samples: \(liveSamples.confirmed.count)/3").fontWeight(.semibold)
-                    Spacer()
-                    Button("Matches") { checkVisibleTeaching(confirm:true) }
-                        .disabled(liveCheckBusy || result.verification(verificationRole) == nil || liveSamples.confirmed.count >= 3)
-                    Button("Needs correction") { liveCheckFeedback = "No match recorded. Use Label this layout, then check again." }
-                }
-                if !liveCheckFeedback.isEmpty { Text(liveCheckFeedback).foregroundStyle(.secondary) }
-                Text("Scroll to a different post and check again. Changing labels resets verification.").foregroundStyle(.secondary)
+                }.font(.caption)
+                Text("Swipe to another post, then check.").foregroundStyle(.secondary)
             }
-        }.font(.caption).frame(maxWidth:.infinity,alignment:.leading).padding(.horizontal)
+            DisclosureGroup("Learned positions · \(displayedTeachingRules.count)") {
+                if displayedTeachingRules.isEmpty { Text("No labels applied to this layout.") }
+                ForEach(displayedTeachingRules.keys.sorted(),id:\.self) { path in
+                    VStack(alignment:.leading,spacing:1) {
+                        Text(SitePrivacy.Role(rawValue:displayedTeachingRules[path] ?? "")?.title ?? "Label").fontWeight(.semibold)
+                        Text(path).foregroundStyle(.secondary).font(.caption2).lineLimit(2)
+                    }
+                }
+            }
+        }.font(.caption).frame(maxWidth:.infinity,alignment:.leading)
     }
     @State private var pendingReview: (page:URL,entry:URL,rules:SitePrivacy.Rules,preferred:URL,play:Bool?)?
     private func inspectorClosed() {
@@ -16528,11 +16699,11 @@ private struct PricoveryBrowserView: View {
             else if continueLabelling {
                 VStack(spacing:6) {
                     Text(notice).font(.footnote).lineLimit(2)
-                    liveTeachingCheckView
+                    ScrollView { liveTeachingCheckView }
+                        .frame(maxHeight: 290)
                     HStack {
                         fieldMenu
                         Spacer()
-                        streamMenu
                         Button("Done") { verifyCorrection = false; continueLabelling = false; notice = "" }
                     }
                 }.padding(.horizontal)
