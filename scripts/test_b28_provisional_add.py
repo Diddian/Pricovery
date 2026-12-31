@@ -79,6 +79,7 @@ final class Harness {
  func excluded(_ url:URL)->Bool{false}
  func imagesHidden(for owner:URL)->Bool{hideImages}
  func entryURL(_ owner:URL)->URL{owner}
+ func applyingSavedPostText(to item:PricoveryClip,owner:URL)->PricoveryClip{item}
  func stop(){stops+=1}
  func jump(_ id:String){selected=id}
  func block(_ clip:PricoveryClip,domain:Bool){blocks+=1}

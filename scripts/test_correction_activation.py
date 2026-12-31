@@ -5,6 +5,7 @@ source=Path(sys.argv[1] if len(sys.argv)>1 else 'Palladium/Views/ContentView.swi
 plan=source[source.index('private enum FeedDirection:'):source.index('private struct FeedPosition:')]
 pair=source[source.index('@MainActor\nprivate enum FeedPairPolicy'):source.index('private struct SnapshotVideo:')].replace('@MainActor\n','')
 manual=source[source.index('private extension FeedContinuation {\n    @MainActor mutating func recordManualPairs'):source.index('private enum ReviewedFeedPurpose:')].replace('@MainActor ','')
+batch=source[source.index('    func correctSnapshotPairs('):source.index('    fileprivate func isTeachingExcluded')]
 header=r'''
 import Foundation
 #if canImport(CryptoKit)
@@ -23,8 +24,13 @@ private enum PricoveryBookmarks {
  #endif
  }
 }
-private struct PricoveryClip { let url:String; var title="";var caption:String?=nil;var labelledTitle:Bool?=nil;var labelledCaption:Bool?=nil; var postLink:String?=nil; var accountSource:String?=nil; var thumbnail:String?=nil; var isImage=false; var gallery:[PricoveryClip]?=nil; var cardEvidence:FeedCardEvidence?=nil; var linkedVideo:Bool?=nil; func allowsPlayback(_ u:URL)->Bool { true } }
-private struct SnapshotPair { let poster:PricoveryClip; let video:PricoveryClip; let actual:URL; let post:URL?; let group:String? }
+private struct PricoveryClip: Equatable { let url:String; var title="";var caption:String?=nil;var labelledTitle:Bool?=nil;var labelledCaption:Bool?=nil; var postLink:String?=nil; var accountSource:String?=nil; var thumbnail:String?=nil; var isImage=false; var gallery:[PricoveryClip]?=nil; var cardEvidence:FeedCardEvidence?=nil; var linkedVideo:Bool?=nil
+ var galleryID:String?, replayIdentity:String?, siteLabel:String?, previewURLs:[String]?, evidencePath:String?
+ var child:Int?
+ var id:String { galleryID ?? url }
+ var stableKey:String { postLink ?? url }
+ func allowsPlayback(_ u:URL)->Bool { true } }
+private struct SnapshotPair { let poster:PricoveryClip; let video:PricoveryClip; let actual:URL; let post:URL?; let group:String?; var verifiedPlayer:Player?=nil }
 private enum PricoveryProfilePolicy {
  static func playlist(_ u:URL)->Bool { false }
  static func youtubeID(_ s:String)->String? { nil }
@@ -32,6 +38,37 @@ private enum PricoveryProfilePolicy {
  static func listingURL(_ u:URL)->URL? { u }
 }
 '''
+batch_stubs=r'''
+private final class Player { func pause() {} }
+private struct SnapshotVideo { let clip:PricoveryClip; let actual:URL? }
+private struct PairSnapshot {
+ let profile:UUID; let feedGeneration:UUID; let correctionID:String?; let entry:URL
+ let seed:PricoveryClip?; var sourceEpoch:UUID?=nil
+ func contains(_ poster:PricoveryClip,_ video:SnapshotVideo) -> Bool { poster.isImage && !video.clip.isImage }
+}
+private enum SitePrivacy {
+ struct Rules { var continuation:FeedContinuation? }
+ static var saved=Rules()
+ static var failWrite=false
+ static var writes=0
+ static func rules(_ url:URL,_ profile:UUID) -> Rules { saved }
+ static func writeLesson<T>(_ pages:[URL],profile:UUID,_ commit:() -> T?) -> T? { failWrite ? nil : commit() }
+ static func save(_ rules:Rules,_ entry:URL,_ profile:UUID) -> Bool { saved=rules; writes+=1; return true }
+}
+private final class Cursor { var taughtReplay=false }
+private final class Library { func markCorrectedAssetStale(_ clip:PricoveryClip,profile:UUID) {} }
+private final class Fixture {
+ let profileID=UUID(), generation=UUID()
+ var message="",selected:String?,clips=[PricoveryClip](),pending=[PricoveryClip]()
+ var players=[String:Player](),images=[String:String](),cursors=[URL:Cursor]()
+ var stableIDs=Set<String>(),seenIDs=Set<String>(), library:Library?=nil
+ func sourceMutationIsCurrent(_ owner:URL,epoch:UUID?) -> Bool { epoch == nil }
+ func excluded(_ url:URL) -> Bool { false }
+ func entryURL(_ owner:URL) -> URL { owner }
+ func applyingSavedPostText(to item:PricoveryClip,owner:URL) -> PricoveryClip { item }
+ func replaceMedia(at index:Int,with replacement:PricoveryClip,verifiedURL:URL,verifiedPlayer:Player?) { clips[index]=replacement }
+ func reconcileCorrection(_ owner:URL,plan:FeedContinuation,skipping:Set<String>) {}
+''' + batch + "\n}\n"
 tests=r'''
 @main struct Check {
  static func main() throws {
@@ -74,12 +111,33 @@ tests=r'''
   var exact=FeedContinuation();exact.recordManualPairs([mismatch],entry:owner)
   precondition(exact.suppressedPoster(mismatch.poster) && exact.thumbnailGroup==nil)
   print("PASS same numeric ID in different generic routes cannot auto-pair; exact manual pair retained")
+  let model=Fixture()
+  model.selected=cover(1).id
+  model.clips=[cover(1),pair(1).video,cover(2),pair(2).video]
+  let snapshot=PairSnapshot(profile:model.profileID,feedGeneration:model.generation,
+                            correctionID:cover(1).id,entry:owner,seed:cover(1))
+  let original=model.clips
+  var foreign=pair(2).video
+  foreign.accountSource="https://another.test/feed"
+  let wrong=SnapshotPair(poster:cover(2),video:foreign,actual:pair(2).actual,post:pair(2).post,group:pair(2).group)
+  precondition(!model.correctSnapshotPairs(snapshot,[pair(1),wrong]))
+  precondition(model.clips==original && SitePrivacy.writes==0)
+  SitePrivacy.failWrite=true
+  precondition(!model.correctSnapshotPairs(snapshot,[pair(1),pair(2)]))
+  precondition(model.clips==original && SitePrivacy.writes==0)
+  SitePrivacy.failWrite=false
+  precondition(model.correctSnapshotPairs(snapshot,[pair(1),pair(2)]))
+  precondition(SitePrivacy.writes==1 && model.clips.map(\.id)==[cover(1).id,cover(2).id])
+  precondition(model.clips.allSatisfy { !$0.isImage } && model.selected==cover(1).id)
+  precondition(SitePrivacy.saved.continuation?.suppressedPoster(cover(1))==true)
+  precondition(SitePrivacy.saved.continuation?.suppressedPoster(cover(2))==true)
+  print("PASS actual two-pair correction validates the batch, preserves slots, and rolls back on save or owner failure")
   plan.clearPrivateMediaEvidence();precondition(!plan.hasPrivateMediaEvidence)
   print("PASS staged private evidence clears with exact evidence")
  }
 }
 '''
 with tempfile.TemporaryDirectory() as d:
- p=Path(d)/'check.swift';p.write_text(header+plan+pair+manual+tests)
+ p=Path(d)/'check.swift';p.write_text(header+plan+pair+manual+batch_stubs+tests)
  swift=os.environ.get('SWIFTC','swiftc');cmd=[swift,'-module-cache-path',str(Path(d)/'cache'),'-parse-as-library',str(p),'-o',str(Path(d)/'check')]
  subprocess.run(cmd,check=True);subprocess.run([str(Path(d)/'check')],check=True)

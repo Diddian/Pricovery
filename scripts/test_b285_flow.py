@@ -101,5 +101,6 @@ substitution = section("    private var freshIdentity:", "    private var contro
 assert "guard !usePost, canSave" in substitution
 assert "freshMatches[row.id] = nil" in section("Button(ignored.contains(row.id)", "FeedDirectionChoices(choices:movements)")
 live_trial = section("    private func previewCurrentTrial()", "    private var browserContent")
-assert "LiveTeachingCheck.self" in live_trial and "PricoveryTeachingMetadata.matches(previous,clip,entry:entry)" in live_trial
+assert "readTeachingCheck(page,entry:entry)" in live_trial and "PricoveryTeachingMetadata.matches(previous,clip,entry:entry)" in live_trial
+assert "LiveTeachingCheck.self" in section("private func readTeachingCheck(", "private func readyTeachingPage(")
 print("PASS alternate preview cannot confirm its cover; current-post trial rereads media on an unchanged URL")

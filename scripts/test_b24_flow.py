@@ -10,7 +10,7 @@ saved=section('private func scanSavedFeed(', 'func acceptFeedResults(')
 scheduler=section('private func refillListings()', 'private func queueTailRefill(')
 parking=section('private func releaseShadow(', 'private func parkShadow(')
 desc=section('private func descriptionContent(', 'private var pager:')
-pair=section('func correctSnapshotPair(', 'fileprivate func isTeachingExcluded(')
+pair=section('func correctSnapshotPairs(', 'fileprivate func isTeachingExcluded(')
 checks={
  'initial scan matches requested batch budget':'batchLimit:goal' in initial,
  'taught arrival matches remaining intake budget':'batchLimit:remaining' in arrival,
@@ -19,9 +19,9 @@ checks={
  'explore allows regular eligible cursor continuation':'!exploreBrowsing && refills[url]' not in scheduler and 'needsRefill(url)' in scheduler,
  'direct video retains needed continuation':'where !needsCursorContinuation(owner)' in parking,
  'inline description natural height':'ViewThatFits(in:.vertical)' in desc and 'chevron.up' not in desc and 'Text(expanded ? "Collapse description"' not in desc,
- 'pair success opens verification source after dismissal':'pendingPairVerification = (snapshot.entry,profileID,generation)' in pair and source.count('model.openPendingPairVerification()') == 2,
+ 'pair success stays in Tapes until verification is requested':'Verify more examples from Source Control.' in pair and 'openPendingPairVerification' not in source,
  'thumbnail preview must not invent a video frame':'feedModel.thumbnail(photo,allowVideoFrame:false)' in source and 'Thumbnail not fetched' in source,
- 'new verification mode uses real source and current scanner':'openBrowser(next.owner,openOriginal:true,verifyLesson:true)' in source and 'verifyCorrection:model.verifyOpenedLesson' in source,
+ 'explicit verification opens the original source or reads its visible page':'openBrowser(url,openOriginal:startBrowserTeaching)' in source and 'readTeachingCheck(page,entry:entry)' in source,
 }
 for name,passed in checks.items():print(('PASS ' if passed else 'FAIL ')+name)
 print(f"{sum(checks.values())}/{len(checks)} B24 workflow connections");sys.exit(not all(checks.values()))

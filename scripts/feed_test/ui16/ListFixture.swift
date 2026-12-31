@@ -11,7 +11,7 @@
     @State private var survivor: UUID?
     @State private var reload = false
     @State private var browse: URL?
-    @State private var shortURL: URL?
+    @State private var teach: URL?
     private var state: String {
         guard let target, let survivor else { return "Seeding lists" }
         if !model.profiles.contains(where:{ $0.id == target }) {
@@ -38,10 +38,10 @@
         VStack(spacing:0) {
             Text(state).font(.caption2).lineLimit(2).accessibilityIdentifier("lists.state")
             TabView(selection:$section) {
-                PricoveryProfileSheet(model:model).tabItem { Label("Fixture Profiles",systemImage:"person.crop.circle") }.tag(Section.profiles)
+                PricoveryProfileSheet(model:model,reload:$reload,browse:$browse,teach:$teach,closePanel:{},teachSaved:{ teach = $0 }).tabItem { Label("Fixture Profiles",systemImage:"person.crop.circle") }.tag(Section.profiles)
                 NavigationStack { PricoveryBookmarkList(onPlayLiked:{_,_ in},position:$libraryPosition).navigationTitle("Fixture History") }
                     .tabItem { Label("Fixture History",systemImage:"clock") }.tag(Section.history)
-                DiscoverOptions(model:model,panel:.order,reload:$reload,browse:$browse,shortURL:$shortURL)
+                DiscoverOptions(model:model,panel:.order,reload:$reload,browse:$browse,teach:$teach,teachSaved:{ teach = $0 })
                     .tabItem { Label("Fixture Sources",systemImage:"globe") }.tag(Section.sources)
             }
         }.environmentObject(model).environmentObject(ledger)

@@ -35,7 +35,7 @@ final class PairUITests: XCTestCase {
         XCTAssertFalse(app.buttons.matching(NSPredicate(format:"label CONTAINS 'Undo'")).firstMatch.exists,"Preview alone must not stage a pair")
         add.tap()
         XCTAssertTrue(app.buttons.matching(NSPredicate(format:"label CONTAINS 'Undo'")).firstMatch.waitForExistence(timeout:15))
-        XCTAssertTrue(status.label.contains("Exact pair added"))
+        XCTAssertTrue(status.label.contains("Pair added"))
         capture(app,"B17 verified manual different-URL pair")
         app.buttons["pair.photo.1"].tap();app.buttons["pair.video.0"].tap()
         XCTAssertTrue(add.waitForExistence(timeout:15))
@@ -70,6 +70,32 @@ final class PairUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["PASS detached exact pair refresh"].waitForExistence(timeout:35))
         capture(app,"Exact paired thumbnail suppressed, fresh video and unrelated real photo validated after detached refresh")
 
+    }
+    func testCurrentFeedCorrectionAppliesTwoPairs() {
+        let app = XCUIApplication()
+        app.launchArguments = ["correction"]
+        app.launch()
+        let more = app.buttons["More tools"].firstMatch
+        XCTAssertTrue(more.waitForExistence(timeout:30)); more.tap()
+        let correct = app.buttons["Correct this media"]
+        XCTAssertTrue(correct.waitForExistence(timeout:5)); correct.tap()
+        let pair = app.buttons["This is a thumbnail"]
+        XCTAssertTrue(pair.waitForExistence(timeout:5)); pair.tap()
+        let picker = app.navigationBars["Correct thumbnail"]
+        XCTAssertTrue(picker.waitForExistence(timeout:10))
+        let add = app.buttons["pair.add"]
+        let enabled = NSPredicate(format:"enabled == true")
+        app.buttons["pair.video.1"].tap()
+        expectation(for:enabled,evaluatedWith:add); waitForExpectations(timeout:20)
+        add.tap()
+        app.buttons["pair.photo.1"].tap()
+        app.buttons["pair.video.0"].tap()
+        expectation(for:enabled,evaluatedWith:add); waitForExpectations(timeout:20)
+        add.tap()
+        let apply = app.buttons["pair.confirm"]
+        XCTAssertEqual(apply.label,"Apply 2 pairs")
+        apply.tap()
+        XCTAssertTrue(app.staticTexts["Manual correction playing without navigation"].waitForExistence(timeout:20))
     }
     func testClassifiedCurrentMediaPair() {
         let app=XCUIApplication();app.launchArguments=["classified"];app.launch()
@@ -307,17 +333,25 @@ final class PairUITests: XCTestCase {
         removeRow("List history one");waitState("history=List history two | like=true")
         capture(app,"B18 one history item removed, other item and related like preserved")
         app.tabBars.buttons["Fixture Sources"].tap()
-        let source=app.buttons["Edit website URL: source-list.fixture.test"]
-        XCTAssertTrue(source.waitForExistence(timeout:10));source.tap()
-        XCTAssertTrue(app.navigationBars["Edit source URL"].waitForExistence(timeout:10))
+        func openSourceEditor(_ address:String) {
+            let source = app.buttons["source.row." + address]
+            XCTAssertTrue(source.waitForExistence(timeout:10)); source.tap()
+            let edit = app.buttons["Edit source address"]
+            XCTAssertTrue(edit.waitForExistence(timeout:10)); edit.tap()
+            XCTAssertTrue(app.navigationBars["Edit source URL"].waitForExistence(timeout:10))
+        }
+        openSourceEditor("https://source-list.fixture.test/original")
         replaceURL("https://duplicate-list.fixture.test/reserved")
         let save=app.buttons["Save"]
         XCTAssertFalse(save.isEnabled);XCTAssertTrue(app.staticTexts["This website is already in this profile."].exists)
         app.buttons["Cancel"].tap();waitState("source=https://source-list.fixture.test/original")
-        source.tap();replaceURL("https://source-list.fixture.test/updated");XCTAssertTrue(save.isEnabled);save.tap()
+        app.navigationBars["Source Control"].buttons["Done"].tap()
+        openSourceEditor("https://source-list.fixture.test/original")
+        replaceURL("https://source-list.fixture.test/updated");XCTAssertTrue(save.isEnabled);save.tap()
         waitState("source=https://source-list.fixture.test/updated | session=true | taught=false | sources=2")
         capture(app,"B18 same HTTPS-origin edit preserved session/slot, reset teaching")
-        source.tap();replaceURL("https://other-list.fixture.test/new");XCTAssertTrue(save.isEnabled);save.tap()
+        openSourceEditor("https://source-list.fixture.test/updated")
+        replaceURL("https://other-list.fixture.test/new");XCTAssertTrue(save.isEnabled);save.tap()
         waitState("source=https://other-list.fixture.test/new | session=false | taught=false | sources=2")
         capture(app,"B18 cross-host source edit session off")
         app.tabBars.buttons["Fixture Profiles"].tap()
