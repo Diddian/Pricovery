@@ -4,6 +4,29 @@
 
 **Branch scope.** This documentation branch starts at the published B28 commit. It contains the investigation and fixture measurements only. The B30 files cited below are not in this branch.
 
+## The primary journey is to finish teaching
+
+Open **Source Controls → Teach**. Show the real site with one next action above the fold. After playback, **Use This Stream** opens **Pair Thumbnail** with **Skip** available. Next, record how to move, replay it visibly on a new post (A), add optional labels, check another unseen batch (B), and test everything together on different posts (C). Show the independent automatic loading result, review the actual examples and **Apply to Source**. The user can finish this entire journey without ever seeing a trial prompt.
+
+If the reel stays still, keep the page and proof in place. Show **Teach Movement Again** as the primary action. If the post changed but no playable media appeared, offer **Play This Video**. If a site requires a real swipe, let the user demonstrate again, record an alternative or return later. A manual demonstration cannot certify automatic loading.
+
+### What the user can return to
+
+* After each accepted change, save a private draft under the active profile and canonical listing, including sources still being set up. Store the last completed step, next action, example references, chosen stream method, pair and skip decisions, ordered movement alternatives, labels, exclusions, corrections, validated results and outstanding checks. Keep incomplete work and fully reviewed work awaiting Apply. Never store session secrets, signed media links or an assertion that the old player is still live.
+* Show **Draft saved** only after successful storage. On failure, keep the editor and changes available with **Retry Save**. Back and Close preserve accepted progress without applying it. Discard requires explicit confirmation. Canceling an editor removes only its pending edit.
+* **Sources → [source] → Continue Teaching** opens the unfinished step after closing, switching back to this profile or restarting the app. A source in setup remains listed even before its first successful fetch. Show a short summary such as “Stream selected · 2 pairs saved · Next: test movement” with **Review Examples** for corrections. A fully checked draft opens at **Review & Apply**. From a trial in Tapes or Explore, **Source Controls → Continue Teaching** leads to the same draft.
+* Reopen with a fresh operation and revalidate the session and current post. If the page or stream expired, preserve earlier choices and request only the necessary recheck. Keep the last saved rule version active until explicit Apply. A stale operation or a changed profile must never publish a draft.
+
+### Three separate user intentions
+
+| Action | Meaning | Visible outcome |
+|---|---|---|
+| Continue Teaching | Primary action on an unfinished source. The guided screen names the specific next step. | Resume exactly where progress stopped, with useful earlier work intact. |
+| Add & Try | Optional secondary action once playback is established. Try the source using the current lesson across posts. | Tapes and Explore share the provisional results and a **Teaching incomplete** status. Offer **Continue Teaching**. |
+| Add Post | Explicit manual action for an individual item outside the teaching path. | Save the requested item. No source trial or teaching progress is implied. |
+
+**Example.** A user has selected a stream, paired two thumbnails and taught a title rule. Automatic swiping still fails. On reopening, the next task is to retry movement. If they choose Add & Try, the app uses those stream, pairing and title rules on eligible posts from that source. It can show several fresh results even though continued loading is unproven. If none are available, explain the failure and return to the same step. Never substitute a scanned example, force a trial to proceed, or label the source verified.
+
 ## 1. Baseline and evidence boundary
 
 | Evidence | Observation | Implication |
@@ -49,6 +72,7 @@ All lines below refer to **Palladium/Views/ContentView.swift** at the indicated 
 | B30 14562–14622, 15050–15078, 15121–15142 | Taught vertical JS already attempts to verify scroll or URL change. Next has a signature check. Later passes can rely on a cumulative movement flag within one call. | Force the first move to succeed, block the second and deliver a delayed preload. The second must receive zero credit. A scroll event alone cannot establish a changed post. |
 | B30 19336–19385 | Filtering, deduplication, sampling and field checks happen after discovery. A direction lookup, exclusion, recent item, resource type or scope can remove a candidate before sampling. | Separate raw, in-scope, playable and accepted counts. Explain the first failing boundary and count every rejection. |
 | [B28 16643–16699](https://github.com/Diddian/Pricovery/blob/2288161e25b92bbcf6e4648791d9f14c28484a6e/Palladium/Views/ContentView.swift#L16643-L16699), B30 16937–16987 | Trial precedes controls. Staging and pairing are siblings. Sheet dismissal consumes previously staged pairs conditionally. | Test explicit accept, blank draft, swipe-dismiss, back and double-tap. Dismissal alone must have no commit semantics. |
+| B30 16790–16804, 16208–16209, 19043–19052, 7986–8027, 4477–4500 | Review sends empty accepted and ignored arrays for .add. Both routes use addTrial, which reconstructs a focus-only item and drops the lesson context. Existing refill may resume without those draft rules. | Keep that item path exclusive to Add Post. Check that the source trial passes the full scoped draft into discovery, projection and subsequent fetches. Inspect B31 independently. |
 | B30 3638–3646, 9506, 10843–10884 | Refresh issues work then yields once. The awaited method can finish before discovery settles. | Delay fixture delivery. The indicator should remain tied to the active refresh until new content, an explained stop or cancellation. |
 
 ## 3. Decisions and implementation order
@@ -56,10 +80,12 @@ All lines below refer to **Palladium/Views/ContentView.swift** at the indicated 
 1. **P0.** Bind the visible browser to one lesson owner. Record operation and browser identity at the button, then observe movement on that very page. Retain the autonomous scanner exclusively for explicit background testing and refill. Prove the same failing case passes before expanding UI changes.
 2. **P0.** Make the verified example immutable for the current draft. The live site can autoplay another post while review is open. Do not let a late frame from the previous player item verify its replacement. On return, reconcile current page position separately.
 3. **P0.** Consolidate preview, pairing, movement and review under a single transition owner. Tie fresh batches to rule revisions. Reuse scoped extraction, player, publication and correction services. Remove old competing transitions only after equivalent paths have passed.
-4. **P0.** Commit rules and projections together with rollback and cold readback. Demonstration media must never leak into a verified fresh batch. Keep trial addition explicit and independent of durable source learning.
+4. **P0.** Commit rules and projections together with rollback and cold readback. Demonstration media must never leak into a verified fresh batch. Save resumable drafts independently of publication. A provisional source trial uses those rules without certifying them.
 5. **P1.** Align refresh lifetime, presentation hierarchy, error recovery, accessibility and diagnostics across all entry paths. Measure the combined candidate with the same fixtures.
 
-**Confirmed product decision.** If the site requires a real finger swipe and automatic replay fails, keep the draft. Offer Add & Try only for one playable post. Preserve the last verified rules, label the trial unverified and allow the user to return to teaching. Do not create a permanent manual-only source or credit the human swipe as successful automatic replay.
+**Source trial contract.** Add & Try uses a consistent snapshot of the current draft. Pass every applicable stream method, movement alternative, pairing, selector, exclusion, photo preference and authorized session scope to the existing source pipeline. Keep exact-post decisions scoped to their post. Reuse the same discovery and refill services as normal playback. Validate individual results, skip examples and duplicates, and update eligible loaded projections without replacing unrelated posts or changing selection unexpectedly. Trial success requires a genuinely usable result. Report how many were found and whether more can load. A zero-result trial returns the precise blocker and next teaching action.
+
+Bind the trial to its profile, canonical source and draft revision. Do not broaden session access or replay Like or other account changes. Stopping a trial restores the previous feed rules and preserves the draft. Editing invalidates superseded trial work. Retrying uses the updated lesson. Restore the draft after relaunch without silently restarting automation. Apply promotes only the reviewed version after verification. Never count trial results as fresh verification evidence or present the trial as permanent learning.
 
 **Other failure modes to prevent.** Never record or replay Like, purchase, consent, delete, sign-in or arbitrary form submission as movement. A recycled element can change function between capture and replay. Re-resolve its role in the active card, validate the navigation target and stop on ambiguity. A debug panel or keyboard can resize the viewport and generate scroll events. Invalidate those measurements and reacquire a settled baseline without restarting the WebView. A different browser session must not explain its own access prompt as a failure of the visible site.
 
@@ -71,7 +97,7 @@ Check B31 for the same issue. Keep aliases as negative controls. For positive ca
 
 ## 5. Proposed source-scoped transition contract
 
-One lesson owner per profile, canonical source listing, authorized session generation and draft revision. Navigation expresses intent. Browser and player services execute commands. Observers emit immutable facts. A validator accepts or rejects each fact. Only an explicit Apply can call the publication service. Existing native and browser screens must send the same events. Back, sheet dismissal, debug disclosure and scene reactivation have no write authority.
+One lesson owner per profile, canonical source listing, authorized session generation and draft revision. Navigation expresses intent. Browser and player services execute commands. Observers emit immutable facts. A validator accepts or rejects each fact. Only an explicit Apply can publish verified rules. Draft checkpoints persist separately. Existing native and browser screens must send the same events. Back, sheet dismissal, debug disclosure and scene reactivation cannot apply, delete or verify a lesson.
 
 | State and primary action | Required observation and next state | Blocked, Edit or Back |
 |---|---|---|
@@ -86,7 +112,8 @@ One lesson owner per profile, canonical source listing, authorized session gener
 | Automated refill • Test Automatic Loading | Separate clearly identified background scanner. Require five new playable identities over at least three independently evidenced advances in the proposed preservation test. | A hidden scan cannot complete A. No automatic replay → retain draft and last verified source. Distinguish finite end, expired session and timeout. |
 | Review • Apply to Source | Show scope, verified examples, pairings, extracted values, exceptions and changes. Compare saved revision, persist atomically, read back and update matching loaded and future items. | On conflict reload or rebase the draft. On write failure roll back all changes. No success before readback. |
 | Applied • View in Tapes | Show source receipt and first verified unseen playable post. Explore selects the same identity. Preserve unrelated ordering, preferences, Library and Download references. | If no unseen playback is ready, explain the reason and offer retry. Never present an old queued item as a new result. |
-| Secondary • Add & Try | Only after a playable example. Add that single item with an unverified receipt. | No change to source verification, session policy, rule revision or proof count. Return to the draft. |
+| Revisit • Continue Teaching | Load the saved draft and show the next unfinished action, or Review & Apply if complete. | If evidence is stale, reopen only the affected check. A failed trial must never reset progress. |
+| Secondary • Add & Try | Use the current draft to acquire and validate eligible posts from the source. Keep all results provisional in the shared feed. | No change to verified rules, session authority or proof count. Zero results → explain and resume. Stop Trial preserves the draft. |
 
 ### Per-attempt invariant
 
@@ -119,13 +146,15 @@ This is a route-level inventory based on the screenshots and B30 ContentView.swi
 | Intent and entry → child / alternate exit | Intended owner → state and immediate feedback | Outcome, retry and return |
 |---|---|---|
 | Tapes top-left → Profiles → select, create or delete → cancel confirmation (10995–11026, 19734–19895) | Profile owner switches scope once, cancels old work, shows active profile. | Read back scope after restart. Cancel leaves profile and playhead intact. |
-| Profiles → Sources → add URL / provider → choose feed → preflight → Teach or try post (20400–20660) | Source owner shows intended listing, preview and explicit decision. | Preserve verified listing parent across detail and SPA navigation. Invalid input returns to editable URL. |
+| Profiles → Sources → add URL / provider → choose feed → preflight → Teach or separate Add Post (20400–20660) | Source owner shows intended listing, preview and explicit decision. | Preserve verified listing parent across detail and SPA navigation. Invalid input returns to editable URL. |
 | Sources → reorder / enable / edit address → save or cancel (20233–20369) | Source store applies scoped changes, explains scheduling priority separately from mixed ranking. | Verify durable order and rollback failed edits. No unrelated reset. |
 | Tapes bottom-right → Like / double-tap / less → first-use inspector → pick, no button or close (9728, 11044–11053) | Preference service acknowledges local choice. Separate exact-post website feedback requires the taught control. | Never send a site action to another card. Report partial failure. Preserve existing action bar and return focus. |
 | More → Correct media → ad / thumbnail / hide / real photo → pair → find more (10641–10689, 11028–11043) | Correction owner shows affected item and scope. Pairing uses the same draft as Teach. | Confirm multiple non-adjacent matches. Undo a pair, reopen without losing others, cancel without publication. |
 | More → Source controls → Teach / Open Original → browser back or close (11053, 20250–20284) | Route owner consumes one intent. Open Original stays passive. Teach starts at the appropriate lesson state. | Reuse exact visible source if valid. Explain lost JS context. Return to selected tape. |
 | Source controls → directions / hide images / session / retry / diagnostics / saved lesson → edit / reset feedback (19927–20154, 20233–20399) | Source owner shows current scope and saves explicit edits. Reset requires clear consequence and cancellation. | Verify persistence, retry failed write, return to same source. Avoid treating Done as Apply. |
 | Teach → Review examples → change, retry, exclude or Use This Stream → Pair / Skip (16046, 16542, 16576–16989) | Lesson owner resets preview evidence on selection change. Successful selection leads immediately to the pairing decision. | Reject old frame callbacks. Back restores selected example. Secondary trial leaves draft intact. |
+| Sources → incomplete source / trial → Continue Teaching | Lesson owner restores checkpoint, next step and review summary. | Resume after restart, repair expired evidence and return to the same source. Discard requires confirmation. |
+| Teach → secondary Add & Try → Tapes / Explore → Source Controls | Feed owner uses current scoped draft for provisional discovery and refill. | Stop Trial or Continue Teaching. A blocked trial returns to its failed step. No saved rule replacement. |
 | Pair → photo and video pickers → preview / undo / another pair / find more / swipe-dismiss (2890, 16748, 16976, 17492) | Pair editor previews both sides, exact ownership and unsaved change count. | Explicit confirm or skip only. No commit on generic dismissal. Reopen exact draft. |
 | Movement → Fine Tune → record alternative / replay / stop / retry | Lesson owner shows action, target and actual post change on the visible page. | Preserve previous evidence on failed alternative. Offer manual demonstration without certifying replay. |
 | Labels → role → tap / slider / text → preview / add alternative / remove / cancel (9563, 17155, 18849–18851) | Inspector highlights the selected element, reads actual text and card association. | Escape restores scroll and focus. Wrong selector edits only that rule. Unmatched optional labels remain optional. |
@@ -156,10 +185,10 @@ Use the same seeded profile, fixture manifest, source version, target device, ne
 | G02 | 6 | O | Clean source, play-on-tap video, browse two previews, delay old frame, select second. | One visible primary. Only the current item's advancing decoded frames enable Use This Stream. |
 | G03 | 6 | O | Pair photo 3 to video 1, pair another, undo one, dismiss, reopen, skip. | Immediate pairing choice, valid proof retained, no automatic save or standalone paired covers. |
 | G04 | 14 | O | Three recycled slots, static URL, distinct numbered assets. Teach and replay visible next. Block attempt two and inject a delayed preload. | Independent log and phone show the new post and decoded asset on attempt one. Zero credit on attempt two. |
-| G05 | 8 | U | Record nested vertical swipe, finite horizontal lane, alternate Next and multi-step card-to-player. Also require a trusted gesture. | Correct container and order. No incidental gallery or site reaction. When automation fails, explain why, keep the draft and offer one playable trial. No permanent manual-only source. |
+| G05 | 8 | U | Record nested vertical swipe, finite horizontal lane, alternate Next and multi-step card-to-player. Also require a trusted gesture. | Correct container and order. No incidental gallery or site reaction. When automation fails, explain why and lead with reteaching. Reopen at that step with the draft intact. |
 | G06 | 7 | U | B with text, tap, slider and alternate selectors, duplicate titles, absent fields, swapped cards, wrong associations. | Match correct card only, show real values, keep optional omissions playable, edit only affected proof. |
 | G07 | 8 | U | C on disjoint posts with combined draft. Inject duplicate under new URL, ad, poster, recycled slot and repeated clip. | Correct movement, classification, fresh decoded media and selected fields together. No reused proof. |
-| G08 | 6 | U | Add & Try before completion, then run explicit autonomous test over three loads. | Trial only adds selected playable item. Five unseen playable identities and three independently advanced loads required for automatic proof. |
+| G08 | 6 | U | Finish the full journey without invoking Add & Try. Repeat with an incomplete lesson, then run the separate autonomous test. Exercise G08a–d below. | Trial remains optional and uses the scoped draft across posts. Five unseen playable identities and three independently advanced loads required for automatic proof. |
 | G09 | 9 | U | Apply, interrupt write, retry, race another revision, cold reopen with two profiles and sibling listings. | Atomic rollback or readback. Loaded and future items update under one owner. Preferences, selected tape and other scopes intact. |
 | G10 | 7 | U | Pull Tapes and Gallery, hit both tails, delay response, reconnect, exhaust and relaunch. | Real indicator lifetime, shared selection and append-only order. Exercise 12 initial, nine ahead, five per refill with three successful successive refills where available. |
 | G11 | 6 | U | Zero candidates, prompt, expired URL, offline, timeout, double-tap, back, background, stale callback and switch profile. | One terminal result per operation, useful next action, no stale write, duplicate action or cross-profile state. |
@@ -167,6 +196,13 @@ Use the same seeded profile, fixture manifest, source version, target device, ne
 | G13 | 5 | U | Traverse mapped routes, nested exits, corrections, feedback, Library, Downloads, Share and source edits. | Existing working paths preserved. No unwanted side effects or lost return context. |
 | G14 | 5 | U | Narrow and large-text runs with assistive settings. Observe novice, regular and advanced participants independently. | Primary reachable without scrolling, focus restored, clear recovery. Document where each participant needed help. |
 | G15 | 3 | U | Repeat cold and warm runs with identical fixture timing and seven mixed sources. Measure memory after closing lessons. | No stale leases, growth across repeated close cycles, duplicate browser work or unexplained responsiveness regression. |
+
+### Mandatory G08 checks within its existing weight
+
+* **G08a · Uninterrupted teaching.** Start at Teach and complete A, B, C, verification and Apply without touching Add & Try. Check the primary control after every transition, including errors. No trial action blocks or outranks the next teaching step.
+* **G08b · Resume.** Close and force-quit after pairing, failed movement, corrected labels and completed verification before Apply. Reopen through Sources and from trial media. Assert exact step, selected examples, pair decisions, alternatives and uncommitted changes survive. Repeat with expired access, failed storage, cancel, discard and another profile. No cross-profile display or loss of unrelated edits.
+* **G08c · Provisional source.** Seed a listing where three new clips need the draft stream method, two covers and titles need the draft association rules, and one ad must be excluded. Include a later batch behind a taught movement. Assert the three distinct clips appear once in the shared feed with correct fields and no cover-only entries. Check the next fetch uses the same draft. Repeat with zero new clips and a stalled swipe. No demonstration substitution or success message when empty.
+* **G08d · Reversibility.** Stop a trial, edit a selector and retry. Delay the old callback until the new run starts. Verify stale results are dropped, prior saved rules remain intact, Continue Teaching resumes the correct draft and Apply publishes only the reviewed version. Test the separate Add Post path still adds only its requested item.
 
 ### Measurement and automation protocol
 
