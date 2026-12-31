@@ -71,20 +71,29 @@ check("a previously blocked tail can queue once the source is idle",rounds.offer
 rounds.clear()
 check("reset forgets fallback tail and pending mode",rounds.tailPending.isEmpty && rounds.offerTail("new",owners:[a]))
 
-let sources = (0..<7).map { URL(string:"https://site\\($0).fixture.test/feed")! }
+let sources = (0..<10).map { URL(string:"https://site\\($0).fixture.test/feed")! }
 for interrupted in sources {
     rounds.clear()
     check("all sources queue at this tail",rounds.offerTail("pause",owners:sources))
     let work = rounds.consume(interrupted)!
-    check("starting a job consumes exactly one source",rounds.pending.count == 6)
+    check("starting a job consumes exactly one source",rounds.pending.count == sources.count - 1)
     rounds.resume(work)
     rounds.resume(work)
-    check("pausing requeues once and retains append-only mode",rounds.pending.count == 7 && rounds.tailPending.count == 7)
+    check("pausing requeues once and retains append-only mode",rounds.pending.count == sources.count && rounds.tailPending.count == sources.count)
     for source in sources { check("each resumed source remains append-only",rounds.consume(source)?.appendOnly == true) }
     check("completed tail cannot start again",!rounds.offerTail("pause",owners:sources))
     rounds.clear()
     rounds.resume(work)
     check("work from before a profile/feed reset cannot return",rounds.pending.isEmpty)
+}
+rounds.clear()
+for round in 1...3 {
+    let tail = "ten-source-tail-\\(round)"
+    check("new tail offers round to all ten sources",rounds.offerTail(tail,owners:sources))
+    for source in sources {
+        check("one append-only visit per source per round",rounds.consume(source)?.appendOnly == true && rounds.consume(source) == nil)
+    }
+    check("finished tail cannot repeat",rounds.pending.isEmpty && !rounds.offerTail(tail,owners:sources))
 }
 rounds.clear()
 check("regular refill queues",rounds.offer(a,anchor:"normal",owners:[a]))

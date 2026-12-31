@@ -279,5 +279,5 @@ class Connections(unittest.TestCase):
     def test_L4_upgrade(self):
         self.includes(swift, "var enabled: Bool? = nil", "enabled ?? true", "pricovery.profiles.v1", "Self.postIdentity(clip)", "Self.sameAsset(")
         self.includes(settings,"settingsRow(title:\"Console\"")
-        self.assertIn('"APP_BUILD": "28"',(root/"Palladium.xcodeproj/project.xcproj").read_text())
-        self.assertIn("APP_BUILD = 28;",(root/"Xcode26/project.pbxproj").read_text())
+        self.assertIn('"APP_BUILD": "29"',(root/"Palladium.xcodeproj/project.xcproj").read_text())
+        self.assertIn("APP_BUILD = 29;",(root/"Xcode26/project.pbxproj").read_text())

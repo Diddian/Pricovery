@@ -28,9 +28,11 @@ clip='''struct Clip {
  var displayCaption:String? {caption.map{PricoveryDisplayMetadata.caption($0,site:displaySiteName,addresses:displayAddresses)}}
  '''+method+'}\n'
 # Extract the exact production results expression with only state references substituted.
-results=s.split('    private var results: [PricoveryClip] {',1)[1].split('    @FocusState',1)[0]
+results=s.split('    private var results: [PricoveryClip] {',1)[1].split('\n    }',1)[0]+'\n    }\n' 
 assert 'model.pages' in results and 'model.exploreQuery' in results
-results='func results(_ queryText:String,_ rows:[Clip])->[Clip] {'+results.replace('model.exploreQuery','queryText').replace('model.pages','rows')
+results=('struct Position { let owner:UUID; let query:String; let orderedIDs:[String] }\n'
+         'func results(_ queryText:String,_ rows:[Clip],position:Position?=nil,profileID:UUID=UUID())->[Clip] {'
+         +results.replace('model.exploreQuery','queryText').replace('model.pages','rows').replace('model.profileID','profileID'))
 fixture=r'''
 let a=Clip(id:"a",title:"Vinh-Loi – Café poster",caption:"學習廣東話 #MotionDesign @KÜNSTLER",creator:"Studio I",displayTopics:["packaging"],accountSource:"https://instagram.com/fooddesign/",siteLabel:"Vinh-Loi")
 let b=Clip(id:"b",title:"Street music rehearsal",caption:"Contemporary drums",creator:nil,displayTopics:[],accountSource:"https://www.youtube.com/@drum_Lab/shorts",siteLabel:"YouTube")
@@ -75,7 +77,7 @@ with tempfile.TemporaryDirectory() as d:
  p=Path(d)/'fixture.swift';p.write_text('import Foundation\n'+display+helper+clip+results+fixture)
  # actual source integration is checked independently of host logic
  if has_new:
-  assert 'play(clip.id)' in s and 'GridItem(.flexible(),spacing:2),GridItem(.flexible(),spacing:2)' in s
+  assert ('play(clip.id,results)' in s or 'play(clip.id)' in s) and 'GridItem(.flexible(),spacing:2),GridItem(.flexible(),spacing:2)' in s
   assert 'Search loaded posts' in s and 'No matching loaded posts' in s and '.scrollPosition(id:$model.exploreAnchor,anchor:.top)' in s
   assert 'model.pages.filter { $0.matchesLoadedSearch(query) }' in s
  sys.exit(subprocess.run(['swift',str(p)]).returncode)

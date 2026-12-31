@@ -50,7 +50,9 @@ struct ReviewedFeed {
 struct BrowserFeed {var profile:UUID;var reviewed:ReviewedFeed;var savedOwner:URL?;var page:URL;var itemOnly=true}
 enum PlaybackPolicy{static let bufferSeconds=5.0}
 enum PricoveryTeachingMetadata {static func matches(_ a:PricoveryClip,_ b:PricoveryClip,entry:URL)->Bool{a.stableKey==b.stableKey}}
-enum PricoveryProfilePolicy {static func listingURL(_ url:URL)->URL?{url};static func feedEntry(start:URL,current:URL)->URL?{current.scheme=="https" && current.user==nil ? current:nil}}
+enum PricoveryProfilePolicy {static func listingURL(_ url:URL)->URL? { url.scheme=="https" && url.user==nil ? url:nil }
+ static func singleMediaEntry(_ url:URL)->Bool { ["mp4","png"].contains(url.pathExtension) || url.path.hasPrefix("/shorts/") }
+ static func feedEntry(start:URL,current:URL)->URL? { ["mp4","png"].contains(current.pathExtension) ? nil : listingURL(current) }}
 enum Diagnostics{static func note(_ text:String,_ count:Int=0){}}
 final class Job{func cancel(){}}
 final class Decoded {func add(_ item:Item){}}
@@ -62,7 +64,7 @@ final class Harness {
  var registry=[Source(url:"https://site.test/feed",listing:"https://site.test/feed")]
  var activeProfile:Profile { .init(sources:registry.map{var row=$0;row.isEnabled=row.isEnabled && enabled;return row}) }
  var registryWrites=0;var registryFailure=false;var continuations=0;var replaying=false
- func addSource(_ url:URL)->Bool{guard !registryFailure else{return false};registryWrites+=1;registry.append(.init(url:url.absoluteString,listing:url.absoluteString));return true}
+ func addSource(_ url:URL,useSession:Bool=false)->Bool{guard !registryFailure else{return false};registryWrites+=1;registry.append(.init(url:url.absoluteString,listing:url.absoluteString));return true}
  func continueAddedTrial(owner:URL,focusID:String,profile:UUID){if profile==profileID && pages.contains(where:{$0.id==focusID && $0.accountSource==owner.absoluteString}){continuations+=1}}
  func isPlayableInFeed(_ item:PricoveryClip)->Bool{ item.isImage ? images[item.id] != nil : players[item.id]?.currentItem?.status == .readyToPlay }
  var sourceRuleWriteCount=0;var sourceRuleRevision="old";var message="";var enabled=true;var skipLive=false;var hideImages=false
@@ -170,6 +172,29 @@ if TRIAL {
   guard m.pages.count==1 && m.registryWrites==1 && m.continuations==1 else{return false}
   m.startBrowserFeed(request(m,video()))
   return m.registryWrites==1 && m.pages.count==1 && m.continuations==2 && m.sourceRuleWriteCount==0
+ }
+ observe("standalone direct video accepts the decoded asset without making a source"){
+  let m=Harness();m.registry=[]
+  let b=video(owner:asset.absoluteString)
+  let r=BrowserFeed(profile:m.profileID,reviewed:b,savedOwner:asset,page:asset)
+  m.startBrowserFeed(r)
+  return m.pages.count==1 && m.pages[0].url==asset.absoluteString && m.registryWrites==0 && m.continuations==0
+ }
+ observe("standalone decoded photo has no lesson or registry write"){
+  let m=Harness();m.registry=[]
+  let raw=URL(string:"https://site.test/photo.png")!
+  let b=ReviewedFeed(focus:.init(url:raw.absoluteString,accountSource:raw.absoluteString,isImage:true),image:"decoded")
+  m.startBrowserFeed(.init(profile:m.profileID,reviewed:b,savedOwner:raw,page:raw))
+  return m.pages.count==1 && m.images[b.focus.id]=="decoded" && m.registryWrites==0 && m.sourceRuleWriteCount==0
+ }
+ observe("exact Shorts trial preserves the post and binds the verified stream without a source write"){
+  let m=Harness();m.registry=[]
+  let post=URL(string:"https://site.test/shorts/LabShort001")!
+  var b=video(owner:post.absoluteString)
+  b.focus.url=post.absoluteString;b.focus.postLink=post.absoluteString;b.focus.kind=nil;b.focus.linkedVideo=true
+  m.startBrowserFeed(.init(profile:m.profileID,reviewed:b,savedOwner:post,page:post))
+  return m.pages.count==1 && m.pages[0].postLink==post.absoluteString &&
+    m.pinned[post.absoluteString]==asset && m.registryWrites==0
  }
  observe("new source failed persistence leaves feed and source registry unchanged"){
   let m=Harness();m.registry=[];m.registryFailure=true

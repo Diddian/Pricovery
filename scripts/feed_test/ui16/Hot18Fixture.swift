@@ -5,6 +5,7 @@
     @StateObject private var ledger=PricoveryBookmarks()
     @State private var started=false
     @State private var showFeed=false
+    @State private var blockedRefresh=false
     @State private var result="Preparing two local source feeds"
     @State private var visits=[String:Int]()
     @State private var firstRoundKeys: [URL:Set<String>]?
@@ -16,6 +17,9 @@
     private func fail(_ reason:String) {result="FAIL \(reason) visits \(visits) counts \(owners.map{ready($0).count})";print(result)}
     private func page(_ url:URL)->String {
         let owner=url.absoluteString,visit=visits[owner,default:0]+1;visits[owner]=visit
+        if blockedRefresh {
+            return "<!doctype html><dialog open><p>Sign in to continue</p><input type='password'></dialog>"
+        }
         if visit == 2, firstRoundKeys == nil {
             firstRoundKeys = Dictionary(uniqueKeysWithValues:owners.map { ($0,Set(ready($0).map(\.stableKey))) })
         }
@@ -28,7 +32,8 @@
         .overlay(alignment:.bottom) {
             VStack {
                 if result.hasPrefix("READY initial") { Button("Advance same source") { advance() }.accessibilityIdentifier("hot18.advance").buttonStyle(.borderedProminent) }
-                if result.hasPrefix("READY appended") { Button("Refresh entire feed") { reset() }.accessibilityIdentifier("hot18.refresh").buttonStyle(.borderedProminent) }
+                if result.hasPrefix("READY appended") { Button("Refresh feed") { refresh() }.accessibilityIdentifier("hot18.refresh").buttonStyle(.borderedProminent) }
+                if result.hasPrefix("READY refreshed") { Button("Refresh with access blocked") { refreshBlocked() }.accessibilityIdentifier("hot18.blocked").buttonStyle(.borderedProminent) }
                 Text(result).font(.caption).foregroundStyle(.white).padding(5).background(.black).accessibilityIdentifier("hot18.result")
             }.padding(.bottom,5)
         }.task { guard !started else{return};started=true;await start() }
@@ -90,15 +95,36 @@
     private func currentKeys() -> [URL:Set<String>] {
         Dictionary(uniqueKeysWithValues:owners.map { ($0,Set(ready($0).map(\.stableKey))) })
     }
-    private func reset() {
-        let old=Set(model.pages.map(\.stableKey)),profile=model.profileID,oldGeneration=model.uiGeneration
+    private func refresh() {
+        let old=model.clips.map(\.id), profile=model.profileID, oldGeneration=model.uiGeneration
         let oldSelection=model.selected
         model.refresh(busy:false,manual:true)
-        guard (oldSelection == nil || model.selected == oldSelection),model.uiGeneration != oldGeneration,model.profileID==profile else {fail("manual refresh receipt did not start");return}
+        guard model.clips.map(\.id) == old, model.selected == oldSelection,
+              model.uiGeneration != oldGeneration, model.profileID==profile else {
+            fail("manual refresh discarded prior rows or selection");return
+        }
         Task { @MainActor in
-            guard await wait(40,{model.selected != nil && !model.clips.isEmpty}),let selected=model.selected,model.clips.first?.id==selected,
-                  let first=model.clips.first,!old.contains(first.stableKey),model.profileID==profile,model.activeProfile.sources.filter(\.isEnabled).count==2 else {fail("manual reset new top or ownership");return}
-            result="PASS hot18 mixed source append and manual reset"
+            guard await wait(40,{ model.refreshState?.phase == .firstPlayable }),
+                  old.allSatisfy({ id in model.clips.contains { $0.id == id } }),
+                  model.clips.contains(where:{ !old.contains($0.id) && model.isPlayableInFeed($0) }),
+                  model.selected == oldSelection, model.profileID==profile,
+                  model.activeProfile.sources.filter(\.isEnabled).count==2 else {
+                fail("manual refresh did not append new playable media to existing rows");return
+            }
+            result="READY refreshed without dropping old media"
+        }
+    }
+
+    private func refreshBlocked() {
+        let old=model.clips.map(\.id), selection=model.selected
+        blockedRefresh=true
+        model.refresh(busy:false,manual:true)
+        Task { @MainActor in
+            guard await wait(40,{ model.refreshState?.phase == .blocked }),
+                  model.clips.map(\.id) == old, model.selected == selection else {
+                fail("blocked refresh lost media or failed to report the gate");return
+            }
+            result="PASS hot18 mixed source append, manual and blocked refresh"
         }
     }
 }

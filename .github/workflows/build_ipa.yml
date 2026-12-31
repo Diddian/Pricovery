@@ -67,6 +67,8 @@ jobs:
         python3 scripts/test_b28_provisional_add.py Palladium/Views/ContentView.swift
         python3 scripts/test_trial_continuation.py Palladium/Views/ContentView.swift
         python3 scripts/test_b28_field_controls.py Palladium/Views/ContentView.swift
+        python3 scripts/test_b285_flow.py Palladium/Views/ContentView.swift
+        python3 scripts/test_source_acquisition.py
     - name: Exercise playback with local media on iOS Simulator
       run: python3 scripts/feed_test/run.py
 

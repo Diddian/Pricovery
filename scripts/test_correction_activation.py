@@ -23,7 +23,7 @@ private enum PricoveryBookmarks {
  #endif
  }
 }
-private struct PricoveryClip { let url:String; var postLink:String?=nil; var accountSource:String?=nil; var thumbnail:String?=nil; var isImage=false; var gallery:[PricoveryClip]?=nil; var cardEvidence:FeedCardEvidence?=nil; var linkedVideo:Bool?=nil; func allowsPlayback(_ u:URL)->Bool { true } }
+private struct PricoveryClip { let url:String; var title="";var caption:String?=nil;var labelledTitle:Bool?=nil;var labelledCaption:Bool?=nil; var postLink:String?=nil; var accountSource:String?=nil; var thumbnail:String?=nil; var isImage=false; var gallery:[PricoveryClip]?=nil; var cardEvidence:FeedCardEvidence?=nil; var linkedVideo:Bool?=nil; func allowsPlayback(_ u:URL)->Bool { true } }
 private struct SnapshotPair { let poster:PricoveryClip; let video:PricoveryClip; let actual:URL; let post:URL?; let group:String? }
 private enum PricoveryProfilePolicy {
  static func playlist(_ u:URL)->Bool { false }

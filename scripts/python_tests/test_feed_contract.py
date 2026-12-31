@@ -48,7 +48,7 @@ class FeedContract(unittest.TestCase):
         self.assertIn("let appendOnly = request?.appendOnly == true", model)
         self.assertIn("(exploreBrowsing || appendOnly) && cursors[url]?.canAdvance != true", model)
         self.assertIn("if refills[owner]?.request?.appendOnly != true", model)
-        self.assertIn("if !appendOnly { rankPending() }", model)
+        self.assertIn("if !appendOnly && !refreshInProgress { rankPending() }", model)
         tail = model.split("private func queueTailRefill(", 1)[1].split("private func scheduleRefill(", 1)[0]
         self.assertNotIn("refresh(", tail)
         self.assertNotIn("selected =", tail)
@@ -253,7 +253,7 @@ class FeedContract(unittest.TestCase):
         self.assertIn('refills[$0.key] == nil',model)
         pump=model.split('private func pump()')[1].split('@Published var waitingID')[0]
         self.assertNotIn('await self.fetch(',pump)
-        self.assertIn('guard !self.pending.isEmpty, self.exploreBrowsing || playableAhead < limit else { break }',pump)
+        self.assertIn('guard !self.pending.isEmpty, firstRefresh != nil || self.exploreBrowsing || playableAhead < limit else { break }',pump)
         retry=model.split('func retryListing')[1].split('private var cursors')[0]
         self.assertIn('cancelRefill(owner)',retry)
         self.assertNotIn('cancelRefills()',retry)
