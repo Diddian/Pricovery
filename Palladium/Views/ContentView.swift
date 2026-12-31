@@ -7914,6 +7914,10 @@ private final class PricoveryFeedModel: ObservableObject {
     // Both teaching surfaces share this single commit boundary. Keep the old
     // model/source untouched until the journal has written/read back the
     // candidate receipt AND a fresh exact, installable focus has been prepared.
+    // Xcode 26.6 (Swift 6.3.3) crashes in OwnershipModelEliminator for this
+    // journal publication function at -O. This cold, synchronous commit path
+    // must keep its exact transaction semantics; leave the rest of the app optimized.
+    @_optimize(none)
     fileprivate func commitVerifiedTeaching(entry:URL,profile:UUID,configuredOwner:URL?,rules:SitePrivacy.Rules,fields:[String:String],
         revision:SitePrivacy.LessonRevision,receipt:SitePrivacy.LessonVerificationReceipt,session:Bool,play:Bool,
         demonstration:Set<String>,batch:ReviewedFeed) -> VerifiedTeachingPublication? {
@@ -21001,10 +21005,10 @@ final class PricoveryBookmarks: ObservableObject {
     fileprivate func contains(_ clip: PricoveryClip, profile: UUID) -> Bool {
         storedKey(clip,profile:profile) != nil
     }
-    nonisolated static func postIdentity(_ clip: PricoveryClip) -> String {
+    fileprivate nonisolated static func postIdentity(_ clip: PricoveryClip) -> String {
         fingerprint(["post-v2",clip.accountSource ?? "",clip.stableKey].joined(separator:"\u{1f}"))
     }
-    nonisolated static func assetIdentity(_ clip: PricoveryClip) -> String {
+    fileprivate nonisolated static func assetIdentity(_ clip: PricoveryClip) -> String {
         let resource = PricoveryClip(url:clip.url,title:"",thumbnail:nil).stableKey
         return fingerprint(["asset-v2",postIdentity(clip),String(clip.child ?? (clip.gallery == nil ? -1 : 0)),
                             clip.isImage ? "image" : "video",resource].joined(separator:"\u{1f}"))
@@ -21027,14 +21031,14 @@ final class PricoveryBookmarks: ObservableObject {
         let y = PricoveryClip(url:b.target,title:"",thumbnail:nil).stableKey
         return x == y
     }
-    nonisolated static func sourceTitle(_ clip: PricoveryClip) -> String {
+    fileprivate nonisolated static func sourceTitle(_ clip: PricoveryClip) -> String {
         let host = PricoveryDisplayMetadata.nonblank(clip.siteLabel) ?? clip.accountSource.flatMap { URL(string:$0)?.host } ?? URL(string:clip.url)?.host ?? "Saved media"
         return PricoveryProfilePolicy.topicText(clip.title).trimmingCharacters(in:.whitespacesAndNewlines).isEmpty ||
             clip.title.contains("://") || clip.title == "/" ? host : String(clip.title.prefix(200))
     }
     // Strict stored-asset matching, not the broad post-level reaction key.
     // Old entries only qualify when both exact post and resource can be proven.
-    nonisolated static func matchesProjection(_ entry:Entry, clip:PricoveryClip, profile:UUID) -> Bool {
+    fileprivate nonisolated static func matchesProjection(_ entry:Entry, clip:PricoveryClip, profile:UUID) -> Bool {
         guard entry.owner == profile, let source = clip.accountSource,
               entry.sourceKey == fingerprint(source),
               entry.child == (clip.child ?? (clip.gallery == nil ? nil : 0)),
@@ -21138,9 +21142,13 @@ final class PricoveryBookmarks: ObservableObject {
         var identityClip=clip
         if directory {
             guard target != url else { return nil }
-            identityClip.url=target.absoluteString
-            if identityClip.postLink == url.absoluteString || identityClip.postLink == clip.accountSource { identityClip.postLink=nil }
-            identityClip.galleryID=nil
+            // Construct a dedicated immutable-resource identity; never mutate
+            // the scanned clip's URL or silently reuse a rotating listing.
+            identityClip=PricoveryClip(url:target.absoluteString,title:clip.title,thumbnail:clip.thumbnail,
+                kind:clip.isImage ? "image" : "directVideo",accountSource:clip.accountSource)
+            if clip.postLink != url.absoluteString && clip.postLink != clip.accountSource { identityClip.postLink=clip.postLink }
+            identityClip.gallery=clip.gallery
+            identityClip.child=clip.child
         }
         let key=Self.assetIdentity(identityClip)
         let kind: String? = clip.isImage ? "image" : useDirect ? "directVideo" : nil
