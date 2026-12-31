@@ -8062,6 +8062,7 @@ private final class PricoveryFeedModel: ObservableObject {
             var plan = rules.continuation ?? FeedContinuation.pattern(page)
             plan.setMovements([batch.direction] + (batch.additionalDirections ?? []))
             rules.continuation = plan
+            if let tested = batch.testedRules, let media = tested.media { rules.media = media; rules.previewMode = tested.previewMode }
             if SitePrivacy.save(rules,page,profileID) {
                 cursors[canonical]?.draftRules=nil
                 cursors[canonical]?.draftFields=nil
@@ -19608,9 +19609,10 @@ private struct PricoveryBrowserView: View {
                     proof.exclude(excluded,assets:current.demonstrationMedia)
                     verified.removeAll {
                         !PricoveryTeachingIdentity.keys($0.clip).isDisjoint(with:excluded) ||
-                            current.demonstrationMedia.contains($0.asset)
+                            current.demonstrationMedia.contains($0.asset) || excluded.contains(PricoveryTeachingIdentity.mediaDigest($0.asset))
                     }
                     guard keys.isDisjoint(with:excluded), !current.demonstrationMedia.contains(identity),
+                          !excluded.contains(PricoveryTeachingIdentity.mediaDigest(identity)),
                           proof.record(keys,asset:identity,round:round) else { continue }
                     verified.append((clip,identity))
                     continuationStatus = "\(verified.count) new videos played · \(proof.rounds) automatic loads"
