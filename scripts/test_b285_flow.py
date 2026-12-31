@@ -65,7 +65,7 @@ private final class Fixture {
 }
 private let fixture = Fixture()
 fixture.beginRefresh(manual:true)
-let token = generation
+let token = fixture.generation
 precondition(fixture.pages.map(\.id) == ["a","b","c","d"])
 precondition(fixture.selected == "b" && fixture.query == "motion" && fixture.anchor == "c")
 precondition(fixture.refreshExistingIDs == Set(["a","b","c","d"]))

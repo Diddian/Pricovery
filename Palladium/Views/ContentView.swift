@@ -18931,11 +18931,7 @@ private struct PricoveryBrowserView: View {
     private func feedEntry(from page: URL) -> URL? {
         var parent = openedPost == page ? parentListing : nil
         if let listing = confirmedFeedEntry, PortraitScanner.sameListing(listing,page,detail:false) {
-            if PricoveryProfilePolicy.listingURL(page) == listing ||
-                PricoveryProfilePolicy.singleMediaEntry(page) ||
-                PricoveryProfilePolicy.feedEntry(start:listing,current:page) == listing {
-                parent = listing
-            }
+            parent = listing
         }
         // A visible post may follow a listing visited after the user opened
         // the homepage. Require a recognized route or the original entry.
