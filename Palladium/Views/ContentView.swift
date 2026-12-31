@@ -7423,7 +7423,7 @@ private final class PricoveryFeedModel: ObservableObject {
         if PricoveryProfilePolicy.playlist(entry) {
             let cookies = await PricoverySessions.temporaryCookieFile(profileID:profile,url:entry,authorized:signedIn)
             defer { PricoverySessions.remove(cookies) }
-            guard profileID == profile, !Task.isCancelled, await Self.acquirePython() else { return [] }
+            guard profileID == profile, !Task.isCancelled, await acquireFeedPython() else { return [] }
             defer { Self.pythonBusy = false }
             guard profileID == profile, !Task.isCancelled else { return [] }
             let raw = await PythonFlowRunner.pricoveryDiscover(url:entry.absoluteString,resolve:false,

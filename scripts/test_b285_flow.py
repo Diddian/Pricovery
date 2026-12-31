@@ -104,3 +104,9 @@ live_trial = section("    private func previewCurrentTrial()", "    private var 
 assert "readTeachingCheck(page,entry:entry)" in live_trial and "PricoveryTeachingMetadata.matches(previous,clip,entry:entry)" in live_trial
 assert "LiveTeachingCheck.self" in section("private func readTeachingCheck(", "private func readyTeachingPage(")
 print("PASS alternate preview cannot confirm its cover; current-post trial rereads media on an unchanged URL")
+
+# Playlist preflight must use the existing shared interpreter lock, not the removed legacy helper.
+preflight = section("    fileprivate func preflightCandidates(", "    private func fetch(")
+assert "await acquireFeedPython()" in preflight and "defer { Self.pythonBusy = false }" in preflight
+assert "Self.acquirePython()" not in source
+print("PASS playlist preview uses the same shared Python ownership gate and releases it")
